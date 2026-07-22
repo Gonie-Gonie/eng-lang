@@ -1065,12 +1065,13 @@ pub fn recheck_schema_block_and_scalar_suffix_incrementally(
 /// Integrations should prefer this entry point. It accepts the declaration-only scalar suffix
 /// handled by recheck_sampling_block_and_scalar_suffix_incrementally and also a strict workflow form
 /// where every line outside the sampling block is unchanged. The workflow-tail form preserves
-/// downstream case, model, write, and database records only when the block keeps the same line
-/// range, option keys, distribution names, order, kinds, and units. Canonical method, count, seed,
-/// and bound values may change width; exact root-source spans in the supported unchanged workflow
-/// tail are rebased by the resulting byte delta. Unsupported source-ranged workflow families, any
-/// ownership, parameter-contract, source-span, diagnostic, or stale-report ambiguity return None
-/// for a normal full check.
+/// downstream case, model, write, and database records only when the block keeps the same start
+/// line, option keys, distribution names, order, kinds, and units. Canonical method, count, seed,
+/// and bound values may change width. Token-free blank or comment lines may also be inserted or
+/// removed inside the block when the report has no static file imports. Exact root-source spans and
+/// line metadata in the supported unchanged workflow tail are rebased by the resulting deltas.
+/// Unsupported source-ranged workflow families, any ownership, parameter-contract, source-span,
+/// diagnostic, or stale-report ambiguity return None for a normal full check.
 pub fn recheck_sampling_block_incrementally(
     report: &CheckReport,
     previous_source: &str,
@@ -1195,9 +1196,7 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
 
     let previous_lines = source::source_lines(previous_source);
     let source_lines = source::source_lines(source);
-    if previous_lines.len() != source_lines.len()
-        || report.syntax_summary.lines != previous_lines.len()
-    {
+    if report.syntax_summary.lines != previous_lines.len() {
         return None;
     }
     let changed_index =
@@ -1209,10 +1208,11 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
     let source_tail_offset =
         source_line_boundary_offset(source, &source_lines, source_block.end_index)?;
     if previous_block.start_index != source_block.start_index
-        || previous_block.end_index != source_block.end_index
         || previous_block.end_index >= previous_lines.len()
+        || source_block.end_index >= source_lines.len()
         || changed_index < previous_block.start_index
         || changed_index >= previous_block.end_index
+        || changed_index >= source_block.end_index
         || !incremental_source_line_ranges_equal(
             previous_source,
             source,
@@ -1220,12 +1220,13 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
             &source_lines,
             previous_block.start_index,
         )
-        || !incremental_source_line_suffixes_equal(
+        || !incremental_source_line_suffix_ranges_equal(
             previous_source,
             source,
             &previous_lines,
             &source_lines,
             previous_block.end_index,
+            source_block.end_index,
         )
         || previous_block.ast_item_count != source_block.ast_item_count
     {
@@ -1253,13 +1254,16 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
 
     let source_hash = hash_text(source);
     let mut reused = report.clone();
-    if previous_tail_offset != source_tail_offset {
+    let previous_tail_line = previous_block.end_index + 1;
+    let source_tail_line = source_block.end_index + 1;
+    if previous_tail_offset != source_tail_offset || previous_tail_line != source_tail_line {
         let rebaser = IncrementalRootSpanRebaser {
             previous_source,
             source,
             previous_lines: &previous_lines,
             source_lines: &source_lines,
-            tail_line: previous_block.end_index + 1,
+            previous_tail_line,
+            source_tail_line,
             previous_tail_offset,
             source_tail_offset,
         };
@@ -1287,6 +1291,7 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
         .tokens
         .checked_sub(previous_block.token_count)?
         .checked_add(source_block.token_count)?;
+    reused.syntax_summary.lines = source_lines.len();
     reused.source_hash = source_hash;
     reused.source_lines = source.lines().map(str::to_owned).collect();
     Some(reused)
@@ -1697,7 +1702,6 @@ fn incremental_sampling_workflow_contract_is_stable(
         && previous_typed.semantic_type == source_typed.semantic_type
         && previous_typed.is_top_level == source_typed.is_top_level
         && previous.with_block.owner_line == source.with_block.owner_line
-        && previous.with_block.line == source.with_block.line
         && previous.with_block.options.len() == source.with_block.options.len()
         && previous
             .with_block
@@ -1705,9 +1709,7 @@ fn incremental_sampling_workflow_contract_is_stable(
             .iter()
             .zip(&source.with_block.options)
             .all(|(previous, source)| {
-                previous.key == source.key
-                    && previous.status == source.status
-                    && previous.line == source.line
+                previous.key == source.key && previous.status == source.status
             })
         && previous.generation.distributions.len() == source.generation.distributions.len()
         && previous
@@ -1721,7 +1723,6 @@ fn incremental_sampling_workflow_contract_is_stable(
                     && previous.quantity_kind == source.quantity_kind
                     && previous.display_unit == source.display_unit
                     && previous.canonical_unit == source.canonical_unit
-                    && previous.line == source.line
             })
 }
 
@@ -1785,7 +1786,8 @@ struct IncrementalRootSpanRebaser<'a> {
     source: &'a str,
     previous_lines: &'a [source::SourceLine],
     source_lines: &'a [source::SourceLine],
-    tail_line: usize,
+    previous_tail_line: usize,
+    source_tail_line: usize,
     previous_tail_offset: usize,
     source_tail_offset: usize,
 }
@@ -1799,7 +1801,7 @@ impl IncrementalRootSpanRebaser<'_> {
             return None;
         }
         let starts_in_tail = span.start >= self.previous_tail_offset;
-        let line_in_tail = span.line >= self.tail_line;
+        let line_in_tail = span.line >= self.previous_tail_line;
         if starts_in_tail != line_in_tail
             || span.start > span.end
             || (!starts_in_tail && span.end > self.previous_tail_offset)
@@ -1813,13 +1815,15 @@ impl IncrementalRootSpanRebaser<'_> {
         let previous_text = self.previous_source.get(span.start..span.end)?;
         let start = self.rebase_offset(span.start)?;
         let end = self.rebase_offset(span.end)?;
-        if !Self::position_matches(self.source_lines, start, span.line, span.column)
+        let line = self.rebased_line(span.line)?;
+        if !Self::position_matches(self.source_lines, start, line, span.column)
             || self.source.get(start..end)? != previous_text
         {
             return None;
         }
         span.start = start;
         span.end = end;
+        span.line = line;
         Some(())
     }
 
@@ -1852,11 +1856,57 @@ impl IncrementalRootSpanRebaser<'_> {
         }
     }
 
+    fn rebase_with_line(&self, span: &mut SourceSpan, line: &mut usize) -> Option<()> {
+        if *line != span.line {
+            return None;
+        }
+        self.rebase(span)?;
+        *line = span.line;
+        Some(())
+    }
+
+    fn rebase_matching_with_line(
+        &self,
+        span: &mut SourceSpan,
+        expected: &str,
+        line: &mut usize,
+    ) -> Option<()> {
+        if *line != span.line {
+            return None;
+        }
+        self.rebase_matching(span, expected)?;
+        *line = span.line;
+        Some(())
+    }
+
+    fn rebase_line(&self, line: &mut usize) -> Option<()> {
+        *line = self.rebased_line(*line)?;
+        Some(())
+    }
+
+    fn rebase_optional_line(&self, line: &mut Option<usize>) -> Option<()> {
+        if let Some(line) = line {
+            self.rebase_line(line)?;
+        }
+        Some(())
+    }
+
     fn rebase_offset(&self, offset: usize) -> Option<usize> {
         if self.source_tail_offset >= self.previous_tail_offset {
             offset.checked_add(self.source_tail_offset - self.previous_tail_offset)
         } else {
             offset.checked_sub(self.previous_tail_offset - self.source_tail_offset)
+        }
+    }
+
+    fn rebased_line(&self, line: usize) -> Option<usize> {
+        if line < self.previous_tail_line {
+            return Some(line);
+        }
+        if self.source_tail_line >= self.previous_tail_line {
+            line.checked_add(self.source_tail_line - self.previous_tail_line)
+        } else {
+            line.checked_sub(self.previous_tail_line - self.source_tail_line)
         }
     }
 
@@ -1883,26 +1933,27 @@ fn rebase_sampling_workflow_tail_spans(
     rebaser: &IncrementalRootSpanRebaser<'_>,
 ) -> Option<()> {
     let semantic = &report.semantic_program;
-    if semantic
-        .imports
-        .iter()
-        .any(|item| item.line >= rebaser.tail_line)
+    if (rebaser.previous_tail_line != rebaser.source_tail_line && report.source_files.len() != 1)
+        || semantic
+            .imports
+            .iter()
+            .any(|item| item.line >= rebaser.previous_tail_line)
         || semantic
             .consts
             .iter()
-            .any(|item| item.line >= rebaser.tail_line)
+            .any(|item| item.line >= rebaser.previous_tail_line)
         || semantic
             .functions
             .iter()
-            .any(|item| item.line >= rebaser.tail_line)
+            .any(|item| item.line >= rebaser.previous_tail_line)
         || semantic
             .schemas
             .iter()
-            .any(|item| item.line >= rebaser.tail_line)
+            .any(|item| item.line >= rebaser.previous_tail_line)
         || semantic
             .args_blocks
             .iter()
-            .any(|item| item.line >= rebaser.tail_line)
+            .any(|item| item.line >= rebaser.previous_tail_line)
         || !semantic.csv_promotions.is_empty()
         || !semantic.config_promotions.is_empty()
         || !semantic.net_requests.is_empty()
@@ -1928,47 +1979,102 @@ fn rebase_sampling_workflow_tail_spans(
     }
 
     for declaration in &mut report.inferred_declarations {
-        rebaser.rebase(&mut declaration.expression_span)?;
+        rebaser.rebase_with_line(&mut declaration.expression_span, &mut declaration.line)?;
     }
 
     let semantic = &mut report.semantic_program;
     for binding in &mut semantic.typed_bindings {
-        rebaser.rebase_matching(&mut binding.span, &binding.name)?;
+        rebaser.rebase_matching_with_line(&mut binding.span, &binding.name, &mut binding.line)?;
     }
     for expected in &mut semantic.expected_types {
-        rebaser.rebase_matching(&mut expected.span, &expected.name)?;
+        rebaser.rebase_matching_with_line(
+            &mut expected.span,
+            &expected.name,
+            &mut expected.line,
+        )?;
     }
     for hover in &mut semantic.hover_hints {
-        rebaser.rebase_matching(&mut hover.span, &hover.name)?;
+        if hover.column != hover.span.column {
+            return None;
+        }
+        rebaser.rebase_matching_with_line(&mut hover.span, &hover.name, &mut hover.line)?;
+        hover.column = hover.span.column;
     }
     for info in &mut semantic.type_infos {
-        rebaser.rebase_matching(&mut info.span, &info.name)?;
+        rebaser.rebase_matching_with_line(&mut info.span, &info.name, &mut info.line)?;
+    }
+    for derivation in &mut semantic.unit_derivations {
+        rebaser.rebase_line(&mut derivation.line)?;
     }
     for generation in &mut semantic.sample_generations {
-        rebaser.rebase_matching(&mut generation.binding_span, &generation.binding)?;
+        rebaser.rebase_matching_with_line(
+            &mut generation.binding_span,
+            &generation.binding,
+            &mut generation.line,
+        )?;
         rebaser.rebase_matching(&mut generation.expression_span, &generation.expression)?;
+        if generation.expression_span.line != generation.line {
+            return None;
+        }
         for distribution in &mut generation.distributions {
-            rebaser.rebase_matching(&mut distribution.key_span, &distribution.name)?;
+            rebaser.rebase_matching_with_line(
+                &mut distribution.key_span,
+                &distribution.name,
+                &mut distribution.line,
+            )?;
             rebaser.rebase_matching(&mut distribution.value_span, &distribution.value)?;
+            if distribution.value_span.line != distribution.line {
+                return None;
+            }
         }
     }
     for transform in &mut semantic.table_transforms {
-        rebaser.rebase_matching(&mut transform.binding_span, &transform.binding)?;
+        rebaser.rebase_matching_with_line(
+            &mut transform.binding_span,
+            &transform.binding,
+            &mut transform.line,
+        )?;
+        for column in &mut transform.selected_columns {
+            rebaser.rebase_line(&mut column.line)?;
+        }
+        for key in &mut transform.sort_keys {
+            rebaser.rebase_line(&mut key.line)?;
+        }
+        for column in &mut transform.derived_columns {
+            rebaser.rebase_line(&mut column.line)?;
+        }
+        for predicate in &mut transform.predicates {
+            rebaser.rebase_line(&mut predicate.line)?;
+        }
+        for key in &mut transform.join_keys {
+            rebaser.rebase_line(&mut key.line)?;
+        }
     }
     for run in &mut semantic.case_runs {
+        rebaser.rebase_line(&mut run.line)?;
         for output in &mut run.outputs {
-            rebaser.rebase_matching(&mut output.name_span, &output.name)?;
+            rebaser.rebase_matching_with_line(
+                &mut output.name_span,
+                &output.name,
+                &mut output.line,
+            )?;
             rebaser.rebase_matching(&mut output.expression_span, &output.expression)?;
+            if output.expression_span.line != output.line {
+                return None;
+            }
         }
     }
     for info in &mut semantic.ml_infos {
-        rebaser.rebase_matching(&mut info.binding_span, &info.binding)?;
+        rebaser.rebase_matching_with_line(&mut info.binding_span, &info.binding, &mut info.line)?;
         rebaser.rebase_optional_matching(&mut info.source_span, info.source.as_deref())?;
         rebaser.rebase_optional_matching(
             &mut info.prediction_input_span,
             info.prediction_input.as_deref(),
         )?;
         rebaser.rebase_matching(&mut info.expression_span, &info.expression)?;
+        if info.expression_span.line != info.line {
+            return None;
+        }
         for argument in &mut info.arguments {
             rebaser.rebase_matching(&mut argument.key_span, &argument.name)?;
             rebaser.rebase_matching(&mut argument.value_span, &argument.value)?;
@@ -1976,24 +2082,46 @@ fn rebase_sampling_workflow_tail_spans(
         for feature in &mut info.feature_items {
             rebaser.rebase_matching(&mut feature.span, &feature.name)?;
         }
+        rebaser.rebase_optional_line(&mut info.target_line)?;
+        rebaser.rebase_optional_line(&mut info.features_line)?;
+        rebaser.rebase_optional_line(&mut info.algorithm_line)?;
+        rebaser.rebase_optional_line(&mut info.test_fraction_line)?;
+        rebaser.rebase_optional_line(&mut info.seed_line)?;
+        rebaser.rebase_optional_line(&mut info.hidden_line)?;
+        rebaser.rebase_optional_line(&mut info.epochs_line)?;
     }
     for print in &mut semantic.prints {
-        rebaser.rebase(&mut print.keyword_span)?;
+        rebaser.rebase_with_line(&mut print.keyword_span, &mut print.line)?;
         rebaser.rebase_optional(&mut print.level_span)?;
         rebaser.rebase(&mut print.template_span)?;
+        if print.template_span.line != print.line
+            || print.level_span.is_some_and(|span| span.line != print.line)
+        {
+            return None;
+        }
         for field in &mut print.fields {
-            rebaser.rebase_optional(&mut field.expression_span)?;
+            if let Some(expression_span) = &mut field.expression_span {
+                rebaser.rebase_with_line(expression_span, &mut field.line)?;
+            } else {
+                rebaser.rebase_line(&mut field.line)?;
+            }
             rebaser.rebase_optional(&mut field.requested_unit_span)?;
+            if field
+                .requested_unit_span
+                .is_some_and(|span| span.line != field.line)
+            {
+                return None;
+            }
         }
     }
     for export in &mut semantic.csv_exports {
+        rebaser.rebase_with_line(&mut export.export_span, &mut export.line)?;
         rebaser.rebase(&mut export.source_span)?;
         rebaser.rebase(&mut export.format_span)?;
         rebaser.rebase(&mut export.path_span)?;
-        rebaser.rebase(&mut export.export_span)?;
         rebaser.rebase(&mut export.to_span)?;
         for field in &mut export.fields {
-            rebaser.rebase(&mut field.expression_span)?;
+            rebaser.rebase_with_line(&mut field.expression_span, &mut field.line)?;
             rebaser.rebase_optional(&mut field.requested_unit_span)?;
             rebaser.rebase_optional(&mut field.format_span)?;
             rebaser.rebase(&mut field.as_span)?;
@@ -2001,17 +2129,17 @@ fn rebase_sampling_workflow_tail_spans(
         }
     }
     for write in &mut semantic.writes {
+        rebaser.rebase_with_line(&mut write.write_span, &mut write.line)?;
         rebaser.rebase_optional(&mut write.format_span)?;
         rebaser.rebase_optional(&mut write.path_span)?;
         if let Some(target) = &mut write.db_target {
             rebase_db_table_target_spans(rebaser, target)?;
         }
         rebaser.rebase(&mut write.expression_span)?;
-        rebaser.rebase(&mut write.write_span)?;
         rebaser.rebase_optional(&mut write.to_span)?;
     }
     for read in &mut semantic.db_reads {
-        rebaser.rebase(&mut read.binding_span)?;
+        rebaser.rebase_with_line(&mut read.binding_span, &mut read.line)?;
         rebaser.rebase(&mut read.expression_span)?;
         rebaser.rebase(&mut read.read_span)?;
         rebaser.rebase(&mut read.sqlite_span)?;
@@ -2021,25 +2149,46 @@ fn rebase_sampling_workflow_tail_spans(
     }
     for command in &mut semantic.command_styles {
         rebaser.rebase_optional(&mut command.target_span)?;
-        rebaser.rebase(&mut command.expression_span)?;
+        rebaser.rebase_with_line(&mut command.expression_span, &mut command.line)?;
         for clause in &mut command.clauses {
             rebaser.rebase(&mut clause.name_span)?;
             rebaser.rebase(&mut clause.value_span)?;
         }
     }
     for block in &mut semantic.where_blocks {
-        rebaser.rebase(&mut block.span)?;
+        rebaser.rebase_with_line(&mut block.span, &mut block.line)?;
+        rebaser.rebase_optional_line(&mut block.owner_line)?;
         for binding in &mut block.bindings {
-            rebaser.rebase(&mut binding.span)?;
+            rebaser.rebase_with_line(&mut binding.span, &mut binding.line)?;
         }
     }
     for block in &mut semantic.with_blocks {
-        rebaser.rebase(&mut block.span)?;
+        rebaser.rebase_with_line(&mut block.span, &mut block.line)?;
+        rebaser.rebase_optional_line(&mut block.owner_line)?;
         for option in &mut block.options {
-            rebaser.rebase(&mut option.key_span)?;
+            rebaser.rebase_with_line(&mut option.key_span, &mut option.line)?;
             rebaser.rebase(&mut option.value_span)?;
+            if option.value_span.line != option.line {
+                return None;
+            }
         }
     }
+    for value in &mut semantic.arg_values {
+        rebaser.rebase_line(&mut value.line)?;
+    }
+    for dependency in &mut semantic.environment_dependencies {
+        rebaser.rebase_line(&mut dependency.line)?;
+    }
+    for info in &mut semantic.stats_infos {
+        rebaser.rebase_line(&mut info.line)?;
+    }
+    for integration in &mut semantic.integrations {
+        rebaser.rebase_line(&mut integration.line)?;
+    }
+    for kernel in &mut semantic.timeseries_kernels {
+        rebaser.rebase_line(&mut kernel.line)?;
+    }
+    rebaser.rebase_line(&mut semantic.workflow.line)?;
     Some(())
 }
 
@@ -5194,20 +5343,31 @@ fn incremental_source_line_ranges_equal(
         })
 }
 
-fn incremental_source_line_suffixes_equal(
+fn incremental_source_line_suffix_ranges_equal(
     previous_source: &str,
     source: &str,
     previous_lines: &[source::SourceLine],
     source_lines: &[source::SourceLine],
-    start_index: usize,
+    previous_start_index: usize,
+    source_start_index: usize,
 ) -> bool {
-    previous_lines.len() == source_lines.len()
-        && start_index <= previous_lines.len()
-        && (start_index..previous_lines.len()).all(|index| {
-            previous_lines[index].text == source_lines[index].text
-                && source_line_ending(previous_source, previous_lines, index)
-                    == source_line_ending(source, source_lines, index)
-        })
+    let Some(previous_suffix) = previous_lines.get(previous_start_index..) else {
+        return false;
+    };
+    let Some(source_suffix) = source_lines.get(source_start_index..) else {
+        return false;
+    };
+    previous_suffix.len() == source_suffix.len()
+        && previous_suffix.iter().zip(source_suffix).enumerate().all(
+            |(offset, (previous_line, source_line))| {
+                previous_line.text == source_line.text
+                    && source_line_ending(
+                        previous_source,
+                        previous_lines,
+                        previous_start_index + offset,
+                    ) == source_line_ending(source, source_lines, source_start_index + offset)
+            },
+        )
 }
 
 fn source_line_boundary_offset(
@@ -17222,6 +17382,47 @@ factor = 0.5
                 .start,
             "the independent downstream sampling span must contract with the tail"
         );
+        let expanded_lines = previous_source.replacen(
+            "    count = 8\n    seed = 42",
+            "    count = 8\n\n    seed = 42",
+            1,
+        );
+        let expanded_reused =
+            recheck_sampling_block_incrementally(&previous, &previous_source, &expanded_lines)
+                .expect("sampling trivia insertion should rebase the unchanged workflow tail");
+        let expanded_fresh = check_source(&path, &expanded_lines, &CheckOptions::default());
+        assert_fresh_equivalent(&expanded_reused, &expanded_fresh, &expanded_lines);
+        assert_eq!(
+            expanded_reused.syntax_summary.lines,
+            previous.syntax_summary.lines + 1
+        );
+        assert_eq!(
+            expanded_reused.semantic_program.sample_generations[1]
+                .binding_span
+                .line,
+            previous.semantic_program.sample_generations[1]
+                .binding_span
+                .line
+                + 1,
+            "the independent downstream sampling line must move with inserted trivia"
+        );
+        let contracted_reused = recheck_sampling_block_incrementally(
+            &expanded_fresh,
+            &expanded_lines,
+            &previous_source,
+        )
+        .expect("sampling trivia removal should contract the unchanged workflow tail");
+        assert_fresh_equivalent(&contracted_reused, &previous, &previous_source);
+        let commented_lines = previous_source.replacen(
+            "    count = 8\n    seed = 42",
+            "    count = 8\n    // editor trivia\n    seed = 42",
+            1,
+        );
+        let commented_reused =
+            recheck_sampling_block_incrementally(&previous, &previous_source, &commented_lines)
+                .expect("sampling comment insertion should rebase the workflow tail");
+        let commented_fresh = check_source(&path, &commented_lines, &CheckOptions::default());
+        assert_fresh_equivalent(&commented_reused, &commented_fresh, &commented_lines);
         let mut stale_downstream_span = previous.clone();
         stale_downstream_span.semantic_program.sample_generations[1]
             .binding_span
@@ -17285,6 +17486,7 @@ factor = 0.5
             "}\n",
         );
         let process_changed = process_source.replacen("count = 4", "count = 12", 1);
+        let process_shifted = process_source.replacen("    count = 4\n", "    count = 4\n\n", 1);
         let process_report = check_source(
             "incremental-sampling-process-tail.eng",
             process_source,
@@ -17300,6 +17502,52 @@ factor = 0.5
             .is_none(),
             "unsupported source-ranged process tails must retain full analysis"
         );
+        assert!(
+            recheck_sampling_block_incrementally(
+                &process_report,
+                process_source,
+                &process_shifted,
+            )
+            .is_none(),
+            "unsupported process tails must reject sampling line-count reuse"
+        );
+
+        let import_root = std::env::temp_dir().join(format!(
+            "eng_compiler_sampling_line_import_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&import_root);
+        std::fs::create_dir_all(&import_root).expect("sampling import fixture directory");
+        std::fs::write(
+            import_root.join("shared.eng"),
+            "const imported_factor: Ratio [1] = 1\n",
+        )
+        .expect("sampling import fixture module");
+        let imported_path = import_root.join("main.eng");
+        let imported_source = concat!(
+            "use \"shared.eng\"\n",
+            "samples = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    value = uniform(1, 2)\n",
+            "}\n",
+            "print \"samples = {samples.rows}\"\n",
+        );
+        let imported_shifted = imported_source.replacen("    count = 4\n", "    count = 4\n\n", 1);
+        let imported_report =
+            check_source(&imported_path, imported_source, &CheckOptions::default());
+        assert!(imported_report.diagnostics.is_empty());
+        assert_eq!(imported_report.source_files.len(), 2);
+        assert!(
+            recheck_sampling_block_incrementally(
+                &imported_report,
+                imported_source,
+                &imported_shifted,
+            )
+            .is_none(),
+            "static file imports must retain full analysis for sampling line movement"
+        );
+        std::fs::remove_dir_all(&import_root).expect("sampling import fixture cleanup");
     }
 
     #[test]

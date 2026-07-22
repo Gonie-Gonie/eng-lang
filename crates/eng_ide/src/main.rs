@@ -6134,13 +6134,14 @@ mod tests {
             "designs = sample grid\n",
             "with {\n",
             "    count = 12\n",
+            "\n",
             "    seed = 7\n",
             "    cooling_cop = uniform(2.8, 4.8)\n",
             "}\n",
             "sample_count = designs.sample_count\n",
             "print \"sample count = {sample_count}\"\n",
         );
-        assert_eq!(initial_source.len() + 1, source.len());
+        assert_eq!(initial_source.len() + 2, source.len());
 
         let initial = ide_analysis_report(&state, path, initial_source, &documents)
             .expect("initial sampling workflow analysis");

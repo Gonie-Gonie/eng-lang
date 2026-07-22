@@ -135,15 +135,18 @@ Editor
   `method`, `generation`, `seed`, `status`, `source_hash`, `case_id_column`, and
   `row_preview`. The same sampling edit can retain unchanged native
   workflow statements after the block, including case, model, prediction,
-  write, and DB metadata, when the block occupies the same lines and keeps the
-  same option keys and parameter names/order/kinds/units. Count, seed, method,
-  and bound text may change width; supported downstream spans are validated
-  against the unchanged text and moved automatically.
+  write, and DB metadata, when the block keeps its start line, option keys, and
+  parameter names/order/kinds/units. Count, seed, method, and bound text may
+  change width, and token-free blank/comment lines may be inserted or removed
+  inside the block; supported downstream spans and line metadata are validated
+  against the unchanged text and moved automatically. Sampling line movement
+  uses full analysis when static file imports are present.
   Redacted CLI
   values, runtime-dependent or invalid defaults,
   invalid returns, side effects, policies or nested blocks, additional root
   functions/schemas, schema-dependent promotions, changed workflow tails,
-  unsupported source-ranged tail families, sampling parameter-contract edits, nested sampling options,
+  unsupported source-ranged tail families, static-import sampling line shifts,
+  sampling parameter-contract edits, nested sampling options,
   changed sample members embedded in larger expressions, and unsupported
   expression shapes select a normal full analysis.
   A different selected file, modified import snapshot, broader syntax edit, or

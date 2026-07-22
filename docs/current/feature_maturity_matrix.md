@@ -335,12 +335,15 @@ separate.
   The integrated entry point also accepts an unchanged native workflow tail.
   It locates and replaces the exact sampling records in place, preserving later
   case-run, model, prediction, write, and DB records when all outside lines,
-  the block line range, option keys, and parameter names/order/kinds/units
-  remain stable. Variable-width block edits validate and rebase supported
-  downstream root-source spans. Invalid sampling specifications, warning-producing
+  the block start line, option keys, and parameter names/order/kinds/units
+  remain stable. Variable-width block edits and token-free blank/comment line
+  insertion or removal validate and rebase supported downstream root-source
+  spans and line metadata. Line movement requires a root-only source registry.
+  Invalid sampling specifications, warning-producing
   compatibility aliases, nested option objects, changed compound sample-member
-  expressions, unsupported source-ranged tail families, parameter-contract
-  edits, and changed workflow statements use full analysis.
+  expressions, static file imports during line movement, unsupported source-ranged
+  tail families, parameter-contract edits, and changed workflow statements use
+  full analysis.
   Axis metadata is rebuilt and cache records are rekeyed
   with the new source hash after a successful patch. The richer root-edit
   contract may retain unchanged supported `eng.*` module and static file

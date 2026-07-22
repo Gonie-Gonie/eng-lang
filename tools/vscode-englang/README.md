@@ -320,12 +320,15 @@ objects, sample members embedded in larger expressions, additional workflow
 statements, and stale sampling metadata select full analysis in the
 scalar-suffix compatibility path. The integrated entry point can instead
 preserve an unchanged native workflow tail when all outside lines, the block
-line range, option keys, and parameter names/order/kinds/units remain
+start line, option keys, and parameter names/order/kinds/units remain
 stable. It replaces only the verified sampling records, retaining later
 case/model/prediction/write/DB ownership. Variable-width method/count/seed/bound
-edits validate and rebase supported root-source tail spans. Unsupported
-source-ranged tail families, parameter-contract edits, changed workflow
-statements, diagnostics, or ambiguous records select full analysis.
+edits and token-free blank/comment insertion or removal inside the block
+validate and rebase supported root-source tail spans and line metadata.
+Sampling line movement requires a root-only source registry. Unsupported
+source-ranged tail families, static file imports during line movement,
+parameter-contract edits, changed workflow statements, diagnostics, or
+ambiguous records select full analysis.
 Axis metadata is rebuilt after the suffix patch, and cache records are rekeyed
 with the changed source hash. Suffix expressions cannot use preserved
 non-scalar values as scalar aliases or operands. Outside the strict changed-Args

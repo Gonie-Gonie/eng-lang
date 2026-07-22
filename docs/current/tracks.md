@@ -75,14 +75,15 @@ and next cleanup action.
   or one native sampling owner plus its flat `with` block, and reanalyze the
   complete following suffix of independent scalars and direct primitive sample
   metadata aliases in strict documents. Sampling edits can additionally retain
-  an unchanged native workflow tail when its line shape and sampling parameter
-  contract remain stable. Supported downstream root-source spans are validated
-  and rebased for variable-width block edits. This
+  an unchanged native workflow tail when its outside lines and sampling
+  parameter contract remain stable. Supported downstream root-source spans and
+  line metadata are validated and rebased for variable-width edits and
+  token-free blank/comment insertion or removal inside the block. This
   includes Args field/default/unit changes with reproducible non-secret CLI
   overrides; function name/signature/unit/local/line-count changes; and schema
   name/column/type/unit/default/constraint/missing-policy changes; and canonical
   sampling method/count/seed/distribution/unit/line-count changes, plus
-  variable-width method/count/seed/bound changes before native
+  variable-width method/count/seed/bound and token-free block line changes before native
   case/model/prediction/write/DB workflow tails.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
@@ -90,8 +91,8 @@ and next cleanup action.
   assembly ownership, then broaden changed-block parsing from
   Args/function/schema/native-sampling + supported suffixes to schema-dependent
   promotions, changed sample metadata embedded in compound expressions,
-  unsupported source-ranged tail families, line-count and parameter-shape
-  changes, and changed downstream workflow blocks while keeping module API
+  unsupported source-ranged tail families, token-bearing line-count and
+  parameter-shape changes, static-import line rebasing, and changed downstream workflow blocks while keeping module API
   contracts and runtime behavior aligned.
 
 ## T6 Uncertainty

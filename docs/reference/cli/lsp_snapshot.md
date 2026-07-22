@@ -763,13 +763,15 @@ larger expressions, additional workflow statements, and stale sampling
   metadata retain full analysis. Integrations call
   `recheck_sampling_block_incrementally`, which also admits a strict
   unchanged native workflow tail. When every outside line, the sampling block
-  line range, option keys, and parameter names/order/kinds/units stay
+  start line, option keys, and parameter names/order/kinds/units stay
   stable, the compiler replaces the sampling records at their verified indices
   and preserves later case-run, model, prediction, write, and database records.
-  Variable-width edits validate and rebase supported downstream root-source
-  spans. Unsupported source-ranged tail families, parameter-contract edits,
-  changed workflow statements, diagnostics, and stale or ambiguous records
-  retain full analysis.
+  Variable-width edits and token-free blank/comment insertion or removal inside
+  the block validate and rebase supported downstream root-source spans and line
+  metadata. Sampling line movement requires a root-only source registry.
+  Unsupported source-ranged tail families, static file imports during line
+  movement, parameter-contract edits, changed workflow statements, diagnostics,
+  and stale or ambiguous records retain full analysis.
   This richer root-edit contract may retain unchanged supported
 `eng.*` module and static file imports after exact root line, span, kind, and
 status verification. Static imports additionally require the complete recursive
@@ -789,8 +791,8 @@ Open or watched import changes invalidate cached dependent reports before these
 paths are considered. Args, one pure scalar function, one schema, and one
 native sampling owner plus flat `with` block are the supported multi-line
   changed-block parses; schema-dependent promotions, changed compound
-  sample-member expressions, line-count and parameter-shape changes, unsupported
-  span families, and downstream workflow block recomputation remain outside
-  this contract.
+  sample-member expressions, token-bearing line-count and parameter-shape
+  changes, unsupported span families, static-import line rebasing, and
+  downstream workflow block recomputation remain outside this contract.
 
 This JSON contract is not a replacement for full LSP editor validation.
