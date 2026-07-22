@@ -4211,6 +4211,7 @@ function Assert-VscodeExtensionContract {
     $DecorationsPath = Join-Path $ExtensionRoot "decorations.js"
     $CompletionProviderPath = Join-Path $ExtensionRoot "completionProvider.js"
     $DiagnosticsProviderPath = Join-Path $ExtensionRoot "diagnosticsProvider.js"
+    $DiagnosticsStatusPath = Join-Path $ExtensionRoot "diagnosticsStatus.js"
     $HoverProviderPath = Join-Path $ExtensionRoot "hoverProvider.js"
     $SignatureHelpProviderPath = Join-Path $ExtensionRoot "signatureHelpProvider.js"
     $CodeActionProviderPath = Join-Path $ExtensionRoot "codeActionProvider.js"
@@ -4238,6 +4239,7 @@ function Assert-VscodeExtensionContract {
     $CodeActionsTestPath = Join-Path $ExtensionRoot "test\codeActions.test.js"
     $DecorationsTestPath = Join-Path $ExtensionRoot "test\decorations.test.js"
     $DiagnosticsBackendTestPath = Join-Path $ExtensionRoot "test\diagnosticsBackend.test.js"
+    $DiagnosticsStatusTestPath = Join-Path $ExtensionRoot "test\diagnosticsStatus.test.js"
     $FormattingProviderTestPath = Join-Path $ExtensionRoot "test\formattingProvider.test.js"
     $HoverProviderTestPath = Join-Path $ExtensionRoot "test\hoverProvider.test.js"
     $SignatureHelpProviderTestPath = Join-Path $ExtensionRoot "test\signatureHelpProvider.test.js"
@@ -4288,6 +4290,9 @@ function Assert-VscodeExtensionContract {
     }
     if (-not (Test-Path $DiagnosticsProviderPath)) {
         throw "missing VS Code diagnostics provider at $DiagnosticsProviderPath"
+    }
+    if (-not (Test-Path $DiagnosticsStatusPath)) {
+        throw "missing VS Code diagnostics status presenter at $DiagnosticsStatusPath"
     }
     if (-not (Test-Path $HoverProviderPath)) {
         throw "missing VS Code hover provider at $HoverProviderPath"
@@ -4369,6 +4374,9 @@ function Assert-VscodeExtensionContract {
     }
     if (-not (Test-Path $DiagnosticsBackendTestPath)) {
         throw "missing VS Code fake eng.exe diagnostics backend smoke at $DiagnosticsBackendTestPath"
+    }
+    if (-not (Test-Path $DiagnosticsStatusTestPath)) {
+        throw "missing VS Code diagnostics status presentation smoke at $DiagnosticsStatusTestPath"
     }
     if (-not (Test-Path $FormattingProviderTestPath)) {
         throw "missing VS Code compiler-backed formatting provider smoke at $FormattingProviderTestPath"
@@ -5414,6 +5422,7 @@ function Assert-VscodeExtensionContract {
     $DecorationsSource = Get-Content -LiteralPath $DecorationsPath -Raw
     $CompletionProviderSource = Get-Content -LiteralPath $CompletionProviderPath -Raw
     $DiagnosticsProviderSource = Get-Content -LiteralPath $DiagnosticsProviderPath -Raw
+    $DiagnosticsStatusSource = Get-Content -LiteralPath $DiagnosticsStatusPath -Raw
     $HoverProviderSource = Get-Content -LiteralPath $HoverProviderPath -Raw
     $SignatureHelpProviderSource = Get-Content -LiteralPath $SignatureHelpProviderPath -Raw
     $CodeActionProviderSource = Get-Content -LiteralPath $CodeActionProviderPath -Raw
@@ -5438,7 +5447,7 @@ function Assert-VscodeExtensionContract {
     $EditorRequestRaceTestSource = Get-Content -LiteralPath $EditorRequestRaceTestPath -Raw
     $PersistentLspClientTestSource = Get-Content -LiteralPath $PersistentLspClientTestPath -Raw
     $SignatureHelpProviderTestSource = Get-Content -LiteralPath $SignatureHelpProviderTestPath -Raw
-    $DiagnosticsSource = $ExtensionSource + "`n" + $DiagnosticsProviderSource
+    $DiagnosticsSource = $ExtensionSource + "`n" + $DiagnosticsProviderSource + "`n" + $DiagnosticsStatusSource
     foreach ($RequiredStatusBarToken in @(
         "createStatusBarItem",
         'diagnosticsStatusBar.name = "EngLang Problems"',
@@ -5447,16 +5456,19 @@ function Assert-VscodeExtensionContract {
         "function updateDiagnosticsStatusBarForDocument",
         "diagnosticSeverityCounts",
         "diagnosticsStatusBarCountText",
+        "diagnosticsStatusBarText",
         "diagnosticsStatusBarUpdateState",
+        "languageClient.onStatus",
         "vscode.languages.onDidChangeDiagnostics",
         "updateDiagnosticsStatusBarForDocument(event.document)",
         "updateDiagnosticsStatusBar(editor?.document)",
-        'EngLang Problems: ${countText}',
-        "Click to open EngLang: Show Tooling Status.",
+        "Last published EngLang Problems",
+        "EngLang: Restart Live Editor",
         "run EngLang: Refresh Problems for an unsaved-buffer check",
-        "File diagnostics use the saved file; save before refreshing"
+        "File diagnostics use the saved file; save before refreshing",
+        "Live editor is offline"
     )) {
-        if (-not $ExtensionSource.Contains($RequiredStatusBarToken)) {
+        if (-not $DiagnosticsSource.Contains($RequiredStatusBarToken)) {
             throw "VS Code extension missing EngLang Problems status bar token $RequiredStatusBarToken"
         }
     }
@@ -7728,6 +7740,7 @@ function Assert-VscodeExtensionContract {
         $CompletionProviderPath,
         $CodeActionProviderPath,
         $DiagnosticsProviderPath,
+        $DiagnosticsStatusPath,
         $FoldingRangeProviderPath,
         $FormattingProviderPath,
         $HoverProviderPath,
@@ -7753,6 +7766,7 @@ function Assert-VscodeExtensionContract {
         $CodeActionsTestPath,
         $DecorationsTestPath,
         $DiagnosticsBackendTestPath,
+        $DiagnosticsStatusTestPath,
         $FormattingProviderTestPath,
         $HoverProviderTestPath,
         $SignatureHelpProviderTestPath,
@@ -7771,6 +7785,7 @@ function Assert-VscodeExtensionContract {
     Invoke-JavaScriptProgram -Path $CodeActionsTestPath -Label "VS Code compiler code action smoke"
     Invoke-JavaScriptProgram -Path $DecorationsTestPath -Label "VS Code review decoration smoke"
     Invoke-JavaScriptProgram -Path $DiagnosticsBackendTestPath -Label "VS Code fake eng.exe diagnostics backend smoke"
+    Invoke-JavaScriptProgram -Path $DiagnosticsStatusTestPath -Label "VS Code diagnostics status presentation smoke"
     Invoke-JavaScriptProgram -Path $FormattingProviderTestPath -Label "VS Code compiler-backed formatting provider smoke"
     Invoke-JavaScriptProgram -Path $HoverProviderTestPath -Label "VS Code semantic role hover smoke"
     Invoke-JavaScriptProgram -Path $SignatureHelpProviderTestPath -Label "VS Code signature help provider smoke"
@@ -10458,6 +10473,9 @@ function Invoke-PackageSmoke {
         if (-not (Test-Path (Join-Path $SmokeRoot "tools\vscode-englang\diagnosticsProvider.js"))) {
             throw "portable package did not include VS Code diagnostics provider"
         }
+        if (-not (Test-Path (Join-Path $SmokeRoot "tools\vscode-englang\diagnosticsStatus.js"))) {
+            throw "portable package did not include VS Code diagnostics status presenter"
+        }
         if (-not (Test-Path (Join-Path $SmokeRoot "tools\vscode-englang\hoverProvider.js"))) {
             throw "portable package did not include VS Code hover provider"
         }
@@ -10505,6 +10523,9 @@ function Invoke-PackageSmoke {
         }
         if (-not (Test-Path (Join-Path $SmokeRoot "tools\vscode-englang\test\persistentLspClient.test.js"))) {
             throw "portable package did not include VS Code persistent LSP client smoke"
+        }
+        if (-not (Test-Path (Join-Path $SmokeRoot "tools\vscode-englang\test\diagnosticsStatus.test.js"))) {
+            throw "portable package did not include VS Code diagnostics status presentation smoke"
         }
         if (-not (Test-Path (Join-Path $SmokeRoot "tools\vscode-englang\test\signatureHelpProvider.test.js"))) {
             throw "portable package did not include VS Code signature help provider smoke"

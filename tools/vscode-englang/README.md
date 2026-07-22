@@ -46,7 +46,8 @@ embedding compiler logic in JavaScript.
   or a closed workspace `.eng` import is created, changed, or deleted by Git,
   formatters, or other disk tools; generated trees are ignored
 - a clickable EngLang Problems status bar item showing file/live mode,
-  current error/warning/info/hint counts, and a Tooling Status shortcut
+  current error/warning/info/hint counts, live editor startup/restart/offline
+  health, and a Tooling Status shortcut
 - role-aware highlighting for unsaved buffers, covering roles such as
   variables, parameters, properties, built-in workflow helpers, module
   namespaces, quantities, units, reports, validations, and side-effect/external
@@ -136,6 +137,8 @@ embedding compiler logic in JavaScript.
   lists, and plot SVGs
 - `EngLang: Switch Diagnostics Mode...` for choosing quieter saved-file checks
   or live unsaved-buffer checks from the Command Palette
+- `EngLang: Restart Live Editor` for recovering live Problems, checked-code
+  colors, hover, completion, navigation, and quick fixes after a tool failure
 - `EngLang: Refresh Problems` for rerunning the active-file linter from the
   Command Palette or `.eng` editor context menu
 - `EngLang: Copy Problem at Cursor` for copying the current or nearest same-line
@@ -461,7 +464,10 @@ changes, while request cancellation interrupts only the matching JSON-RPC
 request and leaves the shared language-server session available to other editor
 features.
 The status bar shows the active `.eng` file's EngLang Problems mode and current
-error/warning/info/hint counts; click it to open `EngLang: Show Tooling Status`.
+error/warning/info/hint counts. In live mode it shows `starting`, `restarting`,
+or `offline` instead of reporting stale diagnostics as `clean`; click it to
+open `EngLang: Show Tooling Status`. Run `EngLang: Restart Live Editor` to
+restart live Problems and the shared editor features without reloading VS Code.
 Use `EngLang: Refresh Problems` from the Command Palette or `.eng` editor
 context menu to run the active-file check immediately. The refresh follows the
 selected diagnostics mode: file mode checks the saved file, while live mode can

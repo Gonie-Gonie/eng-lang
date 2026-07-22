@@ -918,6 +918,10 @@
         "title": "EngLang: Switch Diagnostics Mode..."
       },
       {
+        "command": "englang.restartLiveEditor",
+        "title": "EngLang: Restart Live Editor"
+      },
+      {
         "command": "englang.showToolingStatus",
         "title": "EngLang: Show Tooling Status"
       },

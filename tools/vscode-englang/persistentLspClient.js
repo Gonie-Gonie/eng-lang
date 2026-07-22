@@ -56,9 +56,11 @@ class PersistentLspClient {
     this.pendingRequests = new Map();
     this.syncedDocuments = new Map();
     this.diagnosticsListeners = new Set();
+    this.statusListeners = new Set();
     this.stdoutBuffer = Buffer.alloc(0);
     this.expectedBodyLength = undefined;
     this.serverCapabilities = {};
+    this.lastError = undefined;
   }
 
   onDiagnostics(listener) {
@@ -68,12 +70,42 @@ class PersistentLspClient {
     };
   }
 
+  onStatus(listener) {
+    this.statusListeners.add(listener);
+    try {
+      listener(this.status());
+    } catch (error) {
+      this.appendOutputLine(`EngLang status listener failed: ${error.message}`);
+    }
+    return {
+      dispose: () => this.statusListeners.delete(listener)
+    };
+  }
+
   status() {
     return {
-      state: this.state,
+      state: this.restartTimer ? "restarting" : this.state,
       runtime: this.runtime,
-      serverCapabilities: this.serverCapabilities
+      serverCapabilities: this.serverCapabilities,
+      restartScheduled: Boolean(this.restartTimer),
+      lastError: this.lastError
     };
+  }
+
+  setState(state) {
+    this.state = state;
+    this.emitStatus();
+  }
+
+  emitStatus() {
+    const status = this.status();
+    for (const listener of this.statusListeners) {
+      try {
+        listener(status);
+      } catch (error) {
+        this.appendOutputLine(`EngLang status listener failed: ${error.message}`);
+      }
+    }
   }
 
   async start(document) {
@@ -90,9 +122,8 @@ class PersistentLspClient {
       await this.stopPromise;
     }
 
-    this.clearRestartTimer();
+    this.clearRestartTimer(false);
     this.intentionalStop = false;
-    this.state = "starting";
     this.stdoutBuffer = Buffer.alloc(0);
     this.expectedBodyLength = undefined;
     this.syncedDocuments.clear();
@@ -103,6 +134,8 @@ class PersistentLspClient {
     const root = this.initialWorkspaceRoot(anchorDocument);
     const runtime = this.resolveRuntime(anchorDocument, root);
     this.runtime = runtime;
+    this.lastError = undefined;
+    this.setState("starting");
 
     let child;
     try {
@@ -112,8 +145,11 @@ class PersistentLspClient {
         windowsHide: true
       });
     } catch (error) {
-      this.state = "stopped";
-      throw new LspConnectionError(`Unable to start ${runtime}: ${error.message}`);
+      const failure = new LspConnectionError(`Unable to start ${runtime}: ${error.message}`);
+      this.lastError = failure.message;
+      this.setState("stopped");
+      this.scheduleRestart();
+      throw failure;
     }
     this.child = child;
     this.closePromise = new Promise((resolve) => {
@@ -135,7 +171,8 @@ class PersistentLspClient {
         throw new LspConnectionError("EngLang language server changed while initializing");
       }
       this.serverCapabilities = result?.capabilities ?? {};
-      this.state = "running";
+      this.lastError = undefined;
+      this.setState("running");
       this.sendNotification("initialized", {}, { allowStarting: true });
       for (const openDocument of this.openEngDocuments()) {
         this.syncDocumentNow(openDocument);
@@ -169,6 +206,10 @@ class PersistentLspClient {
 
   async stop() {
     if (this.state === "stopped") {
+      this.intentionalStop = true;
+      this.lastError = undefined;
+      this.clearRestartTimer(false);
+      this.setState("stopped");
       return;
     }
     if (this.state === "stopping" && this.stopPromise) {
@@ -180,7 +221,7 @@ class PersistentLspClient {
     const child = this.child;
     const generation = this.generation;
     const wasRunning = this.state === "running";
-    this.state = "stopping";
+    this.setState("stopping");
     const stopPromise = (async () => {
       if (child && wasRunning) {
         try {
@@ -213,6 +254,7 @@ class PersistentLspClient {
   dispose() {
     this.disposed = true;
     this.diagnosticsListeners.clear();
+    this.statusListeners.clear();
     void this.stop();
   }
 
@@ -524,7 +566,6 @@ class PersistentLspClient {
       this.settlePendingRequest(key, "reject", detail);
     }
     this.child = undefined;
-    this.state = "stopped";
     this.startPromise = undefined;
     this.syncedDocuments.clear();
     this.stdoutBuffer = Buffer.alloc(0);
@@ -533,6 +574,8 @@ class PersistentLspClient {
     this.resolveClose?.();
     this.resolveClose = undefined;
     this.closePromise = undefined;
+    this.lastError = wasIntentional ? undefined : detail.message;
+    this.setState("stopped");
     if (!wasIntentional) {
       this.scheduleRestart();
     }
@@ -551,12 +594,16 @@ class PersistentLspClient {
       });
     }, this.restartDelayMs);
     this.restartTimer.unref?.();
+    this.emitStatus();
   }
 
-  clearRestartTimer() {
+  clearRestartTimer(notify = true) {
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = undefined;
+      if (notify) {
+        this.emitStatus();
+      }
     }
   }
 
@@ -909,7 +956,9 @@ function createPersistentLspRequests(options = {}) {
       state: status.state,
       runtime: status.runtime ?? null,
       protocol_semantic_tokens: Boolean(status.serverCapabilities?.semanticTokensProvider),
-      snapshot_provider: status.serverCapabilities?.experimental?.englangSnapshotProvider === true
+      snapshot_provider: status.serverCapabilities?.experimental?.englangSnapshotProvider === true,
+      restart_scheduled: status.restartScheduled === true,
+      last_error: status.lastError ?? null
     };
   }
 

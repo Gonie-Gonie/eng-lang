@@ -340,7 +340,10 @@ async function main() {
   });
 
   const published = [];
+  const statuses = [];
   client.onDiagnostics((params) => published.push(params));
+  const statusSubscription = client.onStatus((status) => statuses.push(status));
+  assert.strictEqual(statuses[0].state, "stopped");
   await client.start({
     fileName: "C:\\workspace\\README.md",
     languageId: "markdown",
@@ -354,6 +357,8 @@ async function main() {
   assert.strictEqual(initialized.params.initializationOptions.diagnosticsDebounceMs, 125);
   assert.strictEqual(initialized.params.workspaceFolders[0].uri, workspaceFolder.uri.toString());
   assert.ok(servers[0].messages.some((message) => message.method === "initialized"));
+  assert.ok(statuses.some((status) => status.state === "starting"));
+  assert.strictEqual(statuses.at(-1).state, "running");
   assert.strictEqual(
     servers[0].messages.filter((message) => message.method === "textDocument/didOpen").length,
     1
@@ -390,7 +395,9 @@ async function main() {
     state: "running",
     runtime: "C:\\extension\\bin\\eng-lsp.exe",
     protocol_semantic_tokens: true,
-    snapshot_provider: true
+    snapshot_provider: true,
+    restart_scheduled: false,
+    last_error: null
   });
 
   document.version = 2;
@@ -442,15 +449,22 @@ async function main() {
   provider.dispose();
 
   servers[0].close(7, null);
+  assert.strictEqual(client.status().state, "restarting");
+  assert.match(client.status().lastError, /code 7/);
+  assert.ok(statuses.some((status) => status.state === "restarting"));
   await wait(25);
   assert.strictEqual(spawnCalls.length, 2);
   assert.ok(servers[1].messages.some((message) => message.method === "textDocument/didOpen"));
   assert.ok(output.some((line) => line.includes("will restart")));
+  assert.strictEqual(client.status().state, "running");
+  assert.strictEqual(client.status().lastError, undefined);
 
   await client.stop();
   assert.ok(servers[1].messages.some((message) => message.method === "shutdown"));
   assert.ok(servers[1].messages.some((message) => message.method === "exit"));
   assert.strictEqual(client.status().state, "stopped");
+  assert.ok(statuses.some((status) => status.state === "stopping"));
+  statusSubscription.dispose();
   console.log("persistent LSP client smoke passed");
 }
 

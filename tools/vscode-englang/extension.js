@@ -2,6 +2,13 @@ const vscode = require("vscode");
 const { createArtifactOpeners } = require("./artifactOpeners");
 const { createCommandHandlers } = require("./commandHandlers");
 const { createDecorationController } = require("./decorations");
+const {
+  diagnosticsStatusBarCountText,
+  diagnosticsStatusBarIcon,
+  diagnosticsStatusBarText,
+  diagnosticsStatusBarUpdateState,
+  liveEditorStatusLabel
+} = require("./diagnosticsStatus");
 const { createLspRequests } = require("./lspRequests");
 const {
   PersistentLspClient,
@@ -184,6 +191,9 @@ function activate(context) {
   const diagnosticsSubscription = languageClient.onDiagnostics((params) => {
     void applyPublishedLanguageServerDiagnostics(params);
   });
+  const languageClientStatusSubscription = languageClient.onStatus(() => {
+    updateDiagnosticsStatusBar();
+  });
 
   async function applyPublishedLanguageServerDiagnostics(params) {
     const document = documentForLanguageServerUri(params?.uri);
@@ -263,6 +273,26 @@ function activate(context) {
       return;
     }
     refreshActiveDiagnosticsForSettings("diagnostics mode command");
+  }
+
+  async function restartLiveEditor() {
+    const document = vscode.window.activeTextEditor?.document;
+    try {
+      await languageClient.restart(document);
+      semanticTokensProvider.refresh();
+      updateDiagnosticsStatusBar(document);
+      vscode.window.showInformationMessage("EngLang live editor restarted.");
+    } catch (error) {
+      appendOutputLine(`Unable to restart EngLang live editor: ${error.message}`);
+      updateDiagnosticsStatusBar(document);
+      const action = await vscode.window.showErrorMessage(
+        "EngLang live editor could not restart. Open Tooling Status to inspect the selected tool path.",
+        "Show Tooling Status"
+      );
+      if (action === "Show Tooling Status") {
+        await vscode.commands.executeCommand("englang.showToolingStatus");
+      }
+    }
   }
 
   function clearCachedWorkspaceEditorSnapshots(document) {
@@ -359,17 +389,24 @@ function activate(context) {
     const config = engConfig(document);
     const mode = diagnosticsMode(document);
     const source = diagnosticsRuntimeLabel(diagnosticsRuntime(document));
+    const clientStatus = lspRequests.clientStatus();
     const problems = Array.from(diagnostics.get(document.uri) ?? []);
     const counts = diagnosticSeverityCounts(problems);
     const countText = diagnosticsStatusBarCountText(counts);
-    const updateState = diagnosticsStatusBarUpdateState(document, mode, config);
-    diagnosticsStatusBar.text = `${diagnosticsStatusBarIcon(counts, updateState)} EngLang ${mode} ${countText}`;
+    const updateState = diagnosticsStatusBarUpdateState(document, mode, config, clientStatus);
+    const statusText = diagnosticsStatusBarText(mode, counts, clientStatus);
+    const currentProblemsLabel = mode === "live" && clientStatus.state !== "running"
+      ? "Last published EngLang Problems"
+      : "EngLang Problems";
+    diagnosticsStatusBar.text = `${diagnosticsStatusBarIcon(counts, updateState, mode, clientStatus)} EngLang ${mode} ${statusText}`;
     diagnosticsStatusBar.tooltip = [
-      `EngLang Problems: ${countText}`,
+      `${currentProblemsLabel}: ${countText}`,
       `Source: ${source}`,
       `Mode: ${mode}`,
+      `Live editor: ${liveEditorStatusLabel(clientStatus)}`,
+      clientStatus.last_error ? `Last live editor error: ${clientStatus.last_error}` : undefined,
       updateState,
-      "Click to open EngLang: Show Tooling Status."
+      "Click to open EngLang: Show Tooling Status. Run EngLang: Restart Live Editor to restart live checks and editor features."
     ].filter(Boolean).join("\n");
     diagnosticsStatusBar.show();
   }
@@ -391,7 +428,8 @@ function activate(context) {
     semanticTokensProvider,
     engSourceWatcher,
     languageClient,
-    diagnosticsSubscription
+    diagnosticsSubscription,
+    languageClientStatusSubscription
   );
   context.subscriptions.push(...decorationController.disposables);
 
@@ -504,6 +542,7 @@ function activate(context) {
     vscode.commands.registerCommand("englang.switchProfile", () => commandHandlers.switchExecutionProfile()),
     vscode.commands.registerCommand("englang.switchDiagnosticsMode", refreshAfterDiagnosticsModeCommand),
     vscode.commands.registerCommand("englang.switchProblemsSource", refreshAfterDiagnosticsModeCommand),
+    vscode.commands.registerCommand("englang.restartLiveEditor", restartLiveEditor),
     vscode.commands.registerCommand("englang.showToolingStatus", () => commandHandlers.showToolingStatus(context)),
     vscode.commands.registerCommand("englang.showProblemAtCursor", () => commandHandlers.showProblemAtCursor()),
     vscode.commands.registerCommand("englang.copyProblemAtCursor", () => commandHandlers.copyProblemAtCursor()),
@@ -749,53 +788,6 @@ function diagnosticSeverityCounts(problems) {
   return counts;
 }
 
-function diagnosticsStatusBarCountText(counts) {
-  const parts = [];
-  if (counts.errors > 0) parts.push(`${counts.errors}E`);
-  if (counts.warnings > 0) parts.push(`${counts.warnings}W`);
-  if (counts.infos > 0) parts.push(`${counts.infos}I`);
-  if (counts.hints > 0) parts.push(`${counts.hints}H`);
-  return parts.length > 0 ? parts.join(" ") : "clean";
-}
-
-function diagnosticsStatusBarIcon(counts, updateState) {
-  if (/off|disabled/.test(updateState)) {
-    return "$(circle-slash)";
-  }
-  if (/last saved/.test(updateState)) {
-    return "$(circle-large-outline)";
-  }
-  if (counts.errors > 0) {
-    return "$(error)";
-  }
-  if (counts.warnings > 0) {
-    return "$(warning)";
-  }
-  return "$(check)";
-}
-
-function diagnosticsStatusBarUpdateState(document, mode, config) {
-  const lintOnSave = config.get("lintOnSave", true);
-  const lintOnChange = config.get("lintOnChange", true);
-  if (mode === "live") {
-    if (document.isDirty && !lintOnChange) {
-      return "Live typing diagnostics are off; run EngLang: Refresh Problems for an unsaved-buffer check.";
-    }
-    if (!document.isDirty && !lintOnSave) {
-      return "Saved-file diagnostics are off; run EngLang: Refresh Problems for a manual check.";
-    }
-    return lintOnChange
-      ? "Live typing diagnostics update after a short pause."
-      : "Live diagnostics are selected; saved files refresh on open, save, or manual check.";
-  }
-  if (!lintOnSave) {
-    return "Saved-file diagnostics are off; run EngLang: Refresh Problems for a manual check.";
-  }
-  if (document.isDirty) {
-    return "File diagnostics use the saved file; save before refreshing, or switch Diagnostics Mode to live for unsaved Problems.";
-  }
-  return "File diagnostics refresh on open, save, or manual check.";
-}
 module.exports = {
   activate,
   deactivate

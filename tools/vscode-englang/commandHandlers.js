@@ -1350,13 +1350,15 @@ function createCommandHandlers(options = {}) {
       state: "unavailable",
       runtime: null,
       protocol_semantic_tokens: false,
-      snapshot_provider: false
+      snapshot_provider: false,
+      restart_scheduled: false,
+      last_error: null
     };
     return {
       summary: {
         check_and_run_tool: toolStatusSummary(checkAndRunTool, "saved-file checks and program runs"),
         live_editor_tool: toolStatusSummary(liveEditorTool, "live editor checks"),
-        language_client: `Persistent language client state: ${persistentClientStatus.state}.`,
+        language_client: languageClientStatusSummary(persistentClientStatus),
         diagnostics: diagnosticsSummary,
         role_aware_colors: roleAwareColorSummary,
         highlighting: highlightingSummary,
@@ -1391,6 +1393,9 @@ function createCommandHandlers(options = {}) {
         long_running_language_server: true,
         connection_state: persistentClientStatus.state,
         connected: persistentClientStatus.state === "running",
+        restart_scheduled: persistentClientStatus.restart_scheduled === true,
+        last_error: persistentClientStatus.last_error,
+        restart_command: "EngLang: Restart Live Editor",
         process_path: persistentClientStatus.runtime,
         protocol_semantic_tokens: persistentClientStatus.protocol_semantic_tokens,
         snapshot_provider: persistentClientStatus.snapshot_provider,
@@ -2493,6 +2498,26 @@ function createCommandHandlers(options = {}) {
   function diagnosticsProblemsSource(mode) {
     return mode === "live" ? "eng/live" : "eng/file";
   }
+
+  function languageClientStatusSummary(status) {
+    switch (status?.state) {
+      case "running":
+        return "Live editor is running.";
+      case "starting":
+        return "Live editor is starting.";
+      case "restarting":
+        return "Live editor stopped unexpectedly and a restart is scheduled.";
+      case "stopping":
+        return "Live editor is stopping.";
+      case "stopped":
+        return status.last_error
+          ? `Live editor is offline after an error: ${status.last_error}`
+          : "Live editor is offline; use EngLang: Restart Live Editor to start it.";
+      default:
+        return "Live editor status is unavailable.";
+    }
+  }
+
   function diagnosticsModeChangeSummary(mode, lintOnChange) {
     const sourceLabel = diagnosticsProblemsSource(mode);
     if (mode !== "live") {
