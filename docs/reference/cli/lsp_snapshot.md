@@ -763,11 +763,13 @@ larger expressions, additional workflow statements, and stale sampling
   metadata retain full analysis. Integrations call
   `recheck_sampling_block_incrementally`, which also admits a strict
   unchanged native workflow tail. When every outside line, the sampling block
-  line/byte range, option keys, and parameter names/order/kinds/units stay
+  line range, option keys, and parameter names/order/kinds/units stay
   stable, the compiler replaces the sampling records at their verified indices
   and preserves later case-run, model, prediction, write, and database records.
-  Byte-shifting sampling edits, parameter-contract edits, changed workflow
-  statements, diagnostics, and stale or ambiguous records retain full analysis.
+  Variable-width edits validate and rebase supported downstream root-source
+  spans. Unsupported source-ranged tail families, parameter-contract edits,
+  changed workflow statements, diagnostics, and stale or ambiguous records
+  retain full analysis.
   This richer root-edit contract may retain unchanged supported
 `eng.*` module and static file imports after exact root line, span, kind, and
 status verification. Static imports additionally require the complete recursive
@@ -787,7 +789,8 @@ Open or watched import changes invalidate cached dependent reports before these
 paths are considered. Args, one pure scalar function, one schema, and one
 native sampling owner plus flat `with` block are the supported multi-line
   changed-block parses; schema-dependent promotions, changed compound
-  sample-member expressions, source-span rebasing, parameter-shape changes, and
-  downstream workflow block recomputation remain outside this contract.
+  sample-member expressions, line-count and parameter-shape changes, unsupported
+  span families, and downstream workflow block recomputation remain outside
+  this contract.
 
 This JSON contract is not a replacement for full LSP editor validation.

@@ -1065,10 +1065,12 @@ pub fn recheck_schema_block_and_scalar_suffix_incrementally(
 /// Integrations should prefer this entry point. It accepts the declaration-only scalar suffix
 /// handled by recheck_sampling_block_and_scalar_suffix_incrementally and also a strict workflow form
 /// where every line outside the sampling block is unchanged. The workflow-tail form preserves
-/// downstream case, model, write, and database records only when the block keeps the same line and
-/// byte range, option keys, distribution names, order, kinds, and units. Canonical method, count,
-/// seed, and bound values may change. Any ownership, parameter-contract, source-span, diagnostic, or
-/// stale-report ambiguity returns None for a normal full check.
+/// downstream case, model, write, and database records only when the block keeps the same line
+/// range, option keys, distribution names, order, kinds, and units. Canonical method, count, seed,
+/// and bound values may change width; exact root-source spans in the supported unchanged workflow
+/// tail are rebased by the resulting byte delta. Unsupported source-ranged workflow families, any
+/// ownership, parameter-contract, source-span, diagnostic, or stale-report ambiguity return None
+/// for a normal full check.
 pub fn recheck_sampling_block_incrementally(
     report: &CheckReport,
     previous_source: &str,
@@ -1202,6 +1204,10 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
         first_changed_source_line_index(previous_source, source, &previous_lines, &source_lines)?;
     let previous_block = parse_incremental_sampling_block(&previous_lines, changed_index)?;
     let source_block = parse_incremental_sampling_block(&source_lines, changed_index)?;
+    let previous_tail_offset =
+        source_line_boundary_offset(previous_source, &previous_lines, previous_block.end_index)?;
+    let source_tail_offset =
+        source_line_boundary_offset(source, &source_lines, source_block.end_index)?;
     if previous_block.start_index != source_block.start_index
         || previous_block.end_index != source_block.end_index
         || previous_block.end_index >= previous_lines.len()
@@ -1221,8 +1227,6 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
             &source_lines,
             previous_block.end_index,
         )
-        || source_line_boundary_offset(previous_source, &previous_lines, previous_block.end_index)?
-            != source_line_boundary_offset(source, &source_lines, source_block.end_index)?
         || previous_block.ast_item_count != source_block.ast_item_count
     {
         return None;
@@ -1249,6 +1253,18 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
 
     let source_hash = hash_text(source);
     let mut reused = report.clone();
+    if previous_tail_offset != source_tail_offset {
+        let rebaser = IncrementalRootSpanRebaser {
+            previous_source,
+            source,
+            previous_lines: &previous_lines,
+            source_lines: &source_lines,
+            tail_line: previous_block.end_index + 1,
+            previous_tail_offset,
+            source_tail_offset,
+        };
+        rebase_sampling_workflow_tail_spans(&mut reused, &rebaser)?;
+    }
     reused.inferred_declarations[offsets.inferred] =
         source_sampling.records.inferred_declarations[0].clone();
     let semantic = &mut reused.semantic_program;
@@ -1762,6 +1778,279 @@ fn unique_record_index<T: PartialEq>(records: &[T], expected: &T) -> Option<usiz
         .filter_map(|(index, record)| (record == expected).then_some(index));
     let index = matches.next()?;
     matches.next().is_none().then_some(index)
+}
+
+struct IncrementalRootSpanRebaser<'a> {
+    previous_source: &'a str,
+    source: &'a str,
+    previous_lines: &'a [source::SourceLine],
+    source_lines: &'a [source::SourceLine],
+    tail_line: usize,
+    previous_tail_offset: usize,
+    source_tail_offset: usize,
+}
+
+impl IncrementalRootSpanRebaser<'_> {
+    fn rebase(&self, span: &mut SourceSpan) -> Option<()> {
+        if !span.is_root_source() {
+            return Some(());
+        }
+        if !Self::position_matches(self.previous_lines, span.start, span.line, span.column) {
+            return None;
+        }
+        let starts_in_tail = span.start >= self.previous_tail_offset;
+        let line_in_tail = span.line >= self.tail_line;
+        if starts_in_tail != line_in_tail
+            || span.start > span.end
+            || (!starts_in_tail && span.end > self.previous_tail_offset)
+        {
+            return None;
+        }
+        if !starts_in_tail {
+            return Some(());
+        }
+
+        let previous_text = self.previous_source.get(span.start..span.end)?;
+        let start = self.rebase_offset(span.start)?;
+        let end = self.rebase_offset(span.end)?;
+        if !Self::position_matches(self.source_lines, start, span.line, span.column)
+            || self.source.get(start..end)? != previous_text
+        {
+            return None;
+        }
+        span.start = start;
+        span.end = end;
+        Some(())
+    }
+
+    fn rebase_optional(&self, span: &mut Option<SourceSpan>) -> Option<()> {
+        if let Some(span) = span {
+            self.rebase(span)?;
+        }
+        Some(())
+    }
+
+    fn rebase_matching(&self, span: &mut SourceSpan, expected: &str) -> Option<()> {
+        if span.is_root_source() {
+            let actual = self.previous_source.get(span.start..span.end)?;
+            if actual != expected {
+                return None;
+            }
+        }
+        self.rebase(span)
+    }
+
+    fn rebase_optional_matching(
+        &self,
+        span: &mut Option<SourceSpan>,
+        expected: Option<&str>,
+    ) -> Option<()> {
+        match (span, expected) {
+            (Some(span), Some(expected)) => self.rebase_matching(span, expected),
+            (None, None) => Some(()),
+            _ => None,
+        }
+    }
+
+    fn rebase_offset(&self, offset: usize) -> Option<usize> {
+        if self.source_tail_offset >= self.previous_tail_offset {
+            offset.checked_add(self.source_tail_offset - self.previous_tail_offset)
+        } else {
+            offset.checked_sub(self.previous_tail_offset - self.source_tail_offset)
+        }
+    }
+
+    fn position_matches(
+        lines: &[source::SourceLine],
+        start: usize,
+        line: usize,
+        column: usize,
+    ) -> bool {
+        let Some(line_index) = line.checked_sub(1) else {
+            return false;
+        };
+        let Some(column_offset) = column.checked_sub(1) else {
+            return false;
+        };
+        lines.get(line_index).is_some_and(|source_line| {
+            source_line.line == line && source_line.start.checked_add(column_offset) == Some(start)
+        })
+    }
+}
+
+fn rebase_sampling_workflow_tail_spans(
+    report: &mut CheckReport,
+    rebaser: &IncrementalRootSpanRebaser<'_>,
+) -> Option<()> {
+    let semantic = &report.semantic_program;
+    if semantic
+        .imports
+        .iter()
+        .any(|item| item.line >= rebaser.tail_line)
+        || semantic
+            .consts
+            .iter()
+            .any(|item| item.line >= rebaser.tail_line)
+        || semantic
+            .functions
+            .iter()
+            .any(|item| item.line >= rebaser.tail_line)
+        || semantic
+            .schemas
+            .iter()
+            .any(|item| item.line >= rebaser.tail_line)
+        || semantic
+            .args_blocks
+            .iter()
+            .any(|item| item.line >= rebaser.tail_line)
+        || !semantic.csv_promotions.is_empty()
+        || !semantic.config_promotions.is_empty()
+        || !semantic.net_requests.is_empty()
+        || !semantic.net_downloads.is_empty()
+        || !semantic.uncertainty_infos.is_empty()
+        || !semantic.systems.is_empty()
+        || !semantic.state_space_type_blocks.is_empty()
+        || !semantic.state_space_vectors.is_empty()
+        || !semantic.linear_operators.is_empty()
+        || !semantic.domains.is_empty()
+        || !semantic.component_templates.is_empty()
+        || !semantic.component_instances.is_empty()
+        || !semantic.connections.is_empty()
+        || !semantic.component_assemblies.is_empty()
+        || !semantic.classes.is_empty()
+        || !semantic.class_objects.is_empty()
+        || !semantic.file_operations.is_empty()
+        || !semantic.process_runs.is_empty()
+        || !semantic.tests.is_empty()
+        || !semantic.expectation_suites.is_empty()
+    {
+        return None;
+    }
+
+    for declaration in &mut report.inferred_declarations {
+        rebaser.rebase(&mut declaration.expression_span)?;
+    }
+
+    let semantic = &mut report.semantic_program;
+    for binding in &mut semantic.typed_bindings {
+        rebaser.rebase_matching(&mut binding.span, &binding.name)?;
+    }
+    for expected in &mut semantic.expected_types {
+        rebaser.rebase_matching(&mut expected.span, &expected.name)?;
+    }
+    for hover in &mut semantic.hover_hints {
+        rebaser.rebase_matching(&mut hover.span, &hover.name)?;
+    }
+    for info in &mut semantic.type_infos {
+        rebaser.rebase_matching(&mut info.span, &info.name)?;
+    }
+    for generation in &mut semantic.sample_generations {
+        rebaser.rebase_matching(&mut generation.binding_span, &generation.binding)?;
+        rebaser.rebase_matching(&mut generation.expression_span, &generation.expression)?;
+        for distribution in &mut generation.distributions {
+            rebaser.rebase_matching(&mut distribution.key_span, &distribution.name)?;
+            rebaser.rebase_matching(&mut distribution.value_span, &distribution.value)?;
+        }
+    }
+    for transform in &mut semantic.table_transforms {
+        rebaser.rebase_matching(&mut transform.binding_span, &transform.binding)?;
+    }
+    for run in &mut semantic.case_runs {
+        for output in &mut run.outputs {
+            rebaser.rebase_matching(&mut output.name_span, &output.name)?;
+            rebaser.rebase_matching(&mut output.expression_span, &output.expression)?;
+        }
+    }
+    for info in &mut semantic.ml_infos {
+        rebaser.rebase_matching(&mut info.binding_span, &info.binding)?;
+        rebaser.rebase_optional_matching(&mut info.source_span, info.source.as_deref())?;
+        rebaser.rebase_optional_matching(
+            &mut info.prediction_input_span,
+            info.prediction_input.as_deref(),
+        )?;
+        rebaser.rebase_matching(&mut info.expression_span, &info.expression)?;
+        for argument in &mut info.arguments {
+            rebaser.rebase_matching(&mut argument.key_span, &argument.name)?;
+            rebaser.rebase_matching(&mut argument.value_span, &argument.value)?;
+        }
+        for feature in &mut info.feature_items {
+            rebaser.rebase_matching(&mut feature.span, &feature.name)?;
+        }
+    }
+    for print in &mut semantic.prints {
+        rebaser.rebase(&mut print.keyword_span)?;
+        rebaser.rebase_optional(&mut print.level_span)?;
+        rebaser.rebase(&mut print.template_span)?;
+        for field in &mut print.fields {
+            rebaser.rebase_optional(&mut field.expression_span)?;
+            rebaser.rebase_optional(&mut field.requested_unit_span)?;
+        }
+    }
+    for export in &mut semantic.csv_exports {
+        rebaser.rebase(&mut export.source_span)?;
+        rebaser.rebase(&mut export.format_span)?;
+        rebaser.rebase(&mut export.path_span)?;
+        rebaser.rebase(&mut export.export_span)?;
+        rebaser.rebase(&mut export.to_span)?;
+        for field in &mut export.fields {
+            rebaser.rebase(&mut field.expression_span)?;
+            rebaser.rebase_optional(&mut field.requested_unit_span)?;
+            rebaser.rebase_optional(&mut field.format_span)?;
+            rebaser.rebase(&mut field.as_span)?;
+            rebaser.rebase_optional(&mut field.with_span)?;
+        }
+    }
+    for write in &mut semantic.writes {
+        rebaser.rebase_optional(&mut write.format_span)?;
+        rebaser.rebase_optional(&mut write.path_span)?;
+        if let Some(target) = &mut write.db_target {
+            rebase_db_table_target_spans(rebaser, target)?;
+        }
+        rebaser.rebase(&mut write.expression_span)?;
+        rebaser.rebase(&mut write.write_span)?;
+        rebaser.rebase_optional(&mut write.to_span)?;
+    }
+    for read in &mut semantic.db_reads {
+        rebaser.rebase(&mut read.binding_span)?;
+        rebaser.rebase(&mut read.expression_span)?;
+        rebaser.rebase(&mut read.read_span)?;
+        rebaser.rebase(&mut read.sqlite_span)?;
+        rebase_db_table_target_spans(rebaser, &mut read.target)?;
+        rebaser.rebase(&mut read.as_span)?;
+        rebaser.rebase(&mut read.schema_span)?;
+    }
+    for command in &mut semantic.command_styles {
+        rebaser.rebase_optional(&mut command.target_span)?;
+        rebaser.rebase(&mut command.expression_span)?;
+        for clause in &mut command.clauses {
+            rebaser.rebase(&mut clause.name_span)?;
+            rebaser.rebase(&mut clause.value_span)?;
+        }
+    }
+    for block in &mut semantic.where_blocks {
+        rebaser.rebase(&mut block.span)?;
+        for binding in &mut block.bindings {
+            rebaser.rebase(&mut binding.span)?;
+        }
+    }
+    for block in &mut semantic.with_blocks {
+        rebaser.rebase(&mut block.span)?;
+        for option in &mut block.options {
+            rebaser.rebase(&mut option.key_span)?;
+            rebaser.rebase(&mut option.value_span)?;
+        }
+    }
+    Some(())
+}
+
+fn rebase_db_table_target_spans(
+    rebaser: &IncrementalRootSpanRebaser<'_>,
+    target: &mut DbTableTargetInfo,
+) -> Option<()> {
+    rebaser.rebase(&mut target.expression_span)?;
+    rebaser.rebase(&mut target.connection_span)?;
+    rebaser.rebase(&mut target.table_method_span)?;
+    rebaser.rebase(&mut target.table_span)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -16898,10 +17187,66 @@ factor = 0.5
         );
 
         let shifted_tail = previous_source.replacen("    count = 8", "    count = 12", 1);
+        let shifted_reused =
+            recheck_sampling_block_incrementally(&previous, &previous_source, &shifted_tail)
+                .expect("a one-byte sampling edit should rebase the unchanged workflow tail");
+        let shifted_fresh = check_source(&path, &shifted_tail, &CheckOptions::default());
+        assert_fresh_equivalent(&shifted_reused, &shifted_fresh, &shifted_tail);
+        assert_eq!(
+            shifted_reused.semantic_program.sample_generations[0].count,
+            12
+        );
+        assert_eq!(
+            shifted_reused.semantic_program.sample_generations[1]
+                .binding_span
+                .start,
+            previous.semantic_program.sample_generations[1]
+                .binding_span
+                .start
+                + 1,
+            "the independent downstream sampling span must move with the tail"
+        );
+        let shortened_tail = previous_source.replacen("    seed = 42", "    seed = 7", 1);
+        let shortened_reused =
+            recheck_sampling_block_incrementally(&previous, &previous_source, &shortened_tail)
+                .expect("a one-byte sampling contraction should rebase the workflow tail");
+        let shortened_fresh = check_source(&path, &shortened_tail, &CheckOptions::default());
+        assert_fresh_equivalent(&shortened_reused, &shortened_fresh, &shortened_tail);
+        assert_eq!(
+            shortened_reused.semantic_program.sample_generations[1]
+                .binding_span
+                .start
+                + 1,
+            previous.semantic_program.sample_generations[1]
+                .binding_span
+                .start,
+            "the independent downstream sampling span must contract with the tail"
+        );
+        let mut stale_downstream_span = previous.clone();
+        stale_downstream_span.semantic_program.sample_generations[1]
+            .binding_span
+            .start += 1;
         assert!(
-            recheck_sampling_block_incrementally(&previous, &previous_source, &shifted_tail,)
-                .is_none(),
-            "a shifted workflow tail requires a full check until spans can be rebased"
+            recheck_sampling_block_incrementally(
+                &stale_downstream_span,
+                &previous_source,
+                &shifted_tail,
+            )
+            .is_none(),
+            "a stale downstream span must reject byte-width rebasing"
+        );
+        let mut stale_downstream_position = previous.clone();
+        stale_downstream_position.semantic_program.prints[0]
+            .keyword_span
+            .column += 1;
+        assert!(
+            recheck_sampling_block_incrementally(
+                &stale_downstream_position,
+                &previous_source,
+                &shifted_tail,
+            )
+            .is_none(),
+            "a stale downstream span position must reject byte-width rebasing"
         );
         let renamed_parameter =
             previous_source.replacen("    cooling_cop =", "    cooling_eff =", 1);
@@ -16926,6 +17271,34 @@ factor = 0.5
         assert!(
             recheck_sampling_block_incrementally(&stale, &previous_source, &source).is_none(),
             "stale sampling ownership metadata must reject workflow-tail reuse"
+        );
+
+        let process_source = concat!(
+            "samples = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    value = uniform(1, 2)\n",
+            "}\n",
+            "result = run command \"cmd\"\n",
+            "with {\n",
+            "    args = [\"/C\", \"echo\", \"ok\"]\n",
+            "}\n",
+        );
+        let process_changed = process_source.replacen("count = 4", "count = 12", 1);
+        let process_report = check_source(
+            "incremental-sampling-process-tail.eng",
+            process_source,
+            &CheckOptions::default(),
+        );
+        assert!(process_report.diagnostics.is_empty());
+        assert!(
+            recheck_sampling_block_incrementally(
+                &process_report,
+                process_source,
+                &process_changed,
+            )
+            .is_none(),
+            "unsupported source-ranged process tails must retain full analysis"
         );
     }
 

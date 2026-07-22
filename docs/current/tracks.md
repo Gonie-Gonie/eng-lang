@@ -75,22 +75,24 @@ and next cleanup action.
   or one native sampling owner plus its flat `with` block, and reanalyze the
   complete following suffix of independent scalars and direct primitive sample
   metadata aliases in strict documents. Sampling edits can additionally retain
-  an unchanged native workflow tail when its source spans and sampling
-  parameter contract remain stable. This
+  an unchanged native workflow tail when its line shape and sampling parameter
+  contract remain stable. Supported downstream root-source spans are validated
+  and rebased for variable-width block edits. This
   includes Args field/default/unit changes with reproducible non-secret CLI
   overrides; function name/signature/unit/local/line-count changes; and schema
   name/column/type/unit/default/constraint/missing-policy changes; and canonical
   sampling method/count/seed/distribution/unit/line-count changes, plus
-  byte-range-stable method/count/seed/bound changes before native case/model/DB
-  workflow tails.
+  variable-width method/count/seed/bound changes before native
+  case/model/prediction/write/DB workflow tails.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system
   assembly ownership, then broaden changed-block parsing from
   Args/function/schema/native-sampling + supported suffixes to schema-dependent
   promotions, changed sample metadata embedded in compound expressions,
-  byte-shifting sampling edits, parameter-shape changes, and changed downstream
-  workflow blocks while keeping module API contracts and runtime behavior aligned.
+  unsupported source-ranged tail families, line-count and parameter-shape
+  changes, and changed downstream workflow blocks while keeping module API
+  contracts and runtime behavior aligned.
 
 ## T6 Uncertainty
 

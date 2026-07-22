@@ -162,12 +162,14 @@ review material. It is not a broad solver claim.
   primitive sample metadata aliases. The editor-facing
   `recheck_sampling_block_incrementally` entry point can also preserve an
   unchanged native workflow tail, including case-run, model, prediction, write,
-  and database records, when the sampling block keeps its line/byte range and
-  parameter names, order, kinds, and units. All four paths
+  and database records, when the sampling block keeps its line range and
+  parameter names, order, kinds, and units. Variable-width method/count/seed/
+  bound edits rebase supported downstream root-source spans after validating
+  that each still selects the same unchanged text. All four paths
   retain the original cache deadline. Redacted CLI values,
   runtime-dependent or invalid defaults, changed paths/import snapshots,
-  schema-dependent promotions, changed or byte-shifted workflow tails, sampling
-  parameter-contract changes, nested sampling options, changed sample members
+  schema-dependent promotions, changed workflow tails, unsupported source-ranged
+  tail families, sampling parameter-contract changes, nested sampling options, changed sample members
   embedded in larger suffix expressions, invalid
   function/schema bodies, and expired entries use full analysis.
 - Packaged editor-tooling binary plus an internal persistent VS Code stdio

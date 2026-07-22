@@ -6133,14 +6133,14 @@ mod tests {
         let source = concat!(
             "designs = sample grid\n",
             "with {\n",
-            "    count = 6\n",
+            "    count = 12\n",
             "    seed = 7\n",
             "    cooling_cop = uniform(2.8, 4.8)\n",
             "}\n",
             "sample_count = designs.sample_count\n",
             "print \"sample count = {sample_count}\"\n",
         );
-        assert_eq!(initial_source.len(), source.len());
+        assert_eq!(initial_source.len() + 1, source.len());
 
         let initial = ide_analysis_report(&state, path, initial_source, &documents)
             .expect("initial sampling workflow analysis");
@@ -6168,7 +6168,7 @@ mod tests {
             "workflow-tail reuse must retain the original hard validation deadline"
         );
         assert_eq!(reused.semantic_program.sample_generations[0].method, "grid");
-        assert_eq!(reused.semantic_program.sample_generations[0].count, 6);
+        assert_eq!(reused.semantic_program.sample_generations[0].count, 12);
         assert_eq!(reused.semantic_program.sample_generations[0].seed, Some(7));
         assert_eq!(reused.semantic_program.prints.len(), 1);
     }

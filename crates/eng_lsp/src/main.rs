@@ -11632,14 +11632,14 @@ mod tests {
         let source = concat!(
             "designs = sample grid\n",
             "with {\n",
-            "    count = 6\n",
+            "    count = 12\n",
             "    seed = 7\n",
             "    cooling_cop = uniform(2.8, 4.8)\n",
             "}\n",
             "sample_count = designs.sample_count\n",
             "print \"sample count = {sample_count}\"\n",
         );
-        assert_eq!(initial_source.len(), source.len());
+        assert_eq!(initial_source.len() + 1, source.len());
         std::fs::write(&path, initial_source).expect("sampling workflow source should be written");
         let path = path
             .canonicalize()
@@ -11687,7 +11687,7 @@ mod tests {
             .expect("sampling workflow analysis should be cached")
             .report;
         assert_eq!(report.semantic_program.sample_generations[0].method, "grid");
-        assert_eq!(report.semantic_program.sample_generations[0].count, 6);
+        assert_eq!(report.semantic_program.sample_generations[0].count, 12);
         assert_eq!(report.semantic_program.sample_generations[0].seed, Some(7));
         assert_eq!(report.semantic_program.prints.len(), 1);
         drop(cache);

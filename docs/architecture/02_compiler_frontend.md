@@ -267,16 +267,20 @@ from the verified sample-table owner. Invalid
   workflow statements fall back to a full check in this compatibility path.
 
 The editor-facing `recheck_sampling_block_incrementally` entry point adds a
-second strict sampling shape for a line- and byte-range-stable block followed by
+second strict sampling shape for a line-shape-stable block followed by
 an unchanged native workflow tail. It finds the old sampling records at unique
 indices and replaces only those records instead of truncating the semantic
 vectors. This preserves downstream case-run, model, prediction, write, and
 database ownership while regenerating axis metadata, cache keys, source hash,
-review JSON, and bytecode projections. Method, count, seed, and bound values may
-change, but option keys and parameter names, order, distribution kinds, quantity
-kinds, and units must remain stable. A shifted tail, stale/ambiguous ownership,
-parameter-contract edit, diagnostic, or any changed outside line falls back to
-a full check.
+review JSON, and bytecode projections. When method, count, seed, or bound text
+changes width, a checked visitor rebases supported root-source spans only after
+the old and new slices match exactly. Scalar parallel metadata, later sampling,
+table/case/model, print/export/write/DB, command, and where/with records are
+covered. Other source-ranged semantic families retain full analysis. Option keys
+and parameter names, order, distribution kinds, quantity kinds, and units must
+remain stable. Stale/ambiguous ownership, parameter-contract edits,
+diagnostics, line-count changes, or any changed outside line fall back to a full
+check.
 
 The strict scalar-suffix recheck may preserve unchanged imported state-space,
 class-object, and component-graph prefixes only after replaying their source
