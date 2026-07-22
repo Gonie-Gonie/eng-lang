@@ -117,8 +117,12 @@ Editor
   That suffix path includes valid dimensionless scalar math in fast, explicit,
   and `const` declarations, plus registry quantity `args.<field>` values from
   an unchanged typed Args block. Args fields, units, resolved values, redaction,
-  and source spans must remain consistent; editing the Args block, invalid
-  calls, and unsupported expression shapes select a normal full analysis.
+  and source spans must remain consistent. When the file has only supported
+  imports, one root Args block, and scalar declarations after it, changing an
+  Args field, default, or unit reparses that block and rechecks every dependent
+  scalar declaration without extending the two-second window. Redacted CLI
+  values, runtime-dependent or invalid defaults, invalid calls, and unsupported
+  expression or block shapes select a normal full analysis.
   A different selected file, modified import snapshot, broader syntax edit, or
   expired window receives a normal full analysis. Check and Run still force an
   immediate refresh. A fixed line-number gutter stays aligned with the editable

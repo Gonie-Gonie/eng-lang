@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use eng_compiler::{
     all_quantity_completions, all_unit_infos, bundled_module_registry, check_source,
     check_source_with_import_overrides, format_source,
+    recheck_args_block_and_scalar_suffix_incrementally,
     recheck_scalar_declaration_suffix_incrementally, retarget_check_report_for_token_stable_trivia,
     review_semantic_diff, CheckOptions, CheckReport, ImportSourceOverrides, Severity,
     BEHAVIOR_CONTRACT_RESOLVED, BEHAVIOR_IDENTITY_CONTRACT, BEHAVIOR_RELATIONSHIP_RESOLVED,
@@ -663,9 +664,17 @@ fn incrementally_recheck_ide_analysis(
     {
         return None;
     }
-    retarget_check_report_for_token_stable_trivia(&cached.report, &cached.source, source).or_else(
-        || recheck_scalar_declaration_suffix_incrementally(&cached.report, &cached.source, source),
-    )
+    retarget_check_report_for_token_stable_trivia(&cached.report, &cached.source, source)
+        .or_else(|| {
+            recheck_args_block_and_scalar_suffix_incrementally(
+                &cached.report,
+                &cached.source,
+                source,
+            )
+        })
+        .or_else(|| {
+            recheck_scalar_declaration_suffix_incrementally(&cached.report, &cached.source, source)
+        })
 }
 
 fn signature_help_view(report: &CheckReport, source: &str, line: usize, character: usize) -> Value {
@@ -5704,30 +5713,38 @@ mod tests {
         let args_source = scalar_source.replace("5 kW", "6 kW");
         {
             let cache = state.analysis.lock().expect("analysis cache");
-            assert!(
-                incrementally_recheck_ide_analysis(
-                    cache.as_ref().expect("cached scalar analysis"),
-                    path,
-                    &args_source,
-                    &documents,
-                )
-                .is_none(),
-                "an edit inside the Args block must use a full check"
-            );
+            let args_incremental = incrementally_recheck_ide_analysis(
+                cache.as_ref().expect("cached scalar analysis"),
+                path,
+                &args_source,
+                &documents,
+            )
+            .expect("an Args edit should use changed-block analysis");
+            let args_fresh = check_source(path, &args_source, &CheckOptions::default());
+            assert_fresh_equivalent(&args_incremental, &args_fresh);
         }
         let args = ide_analysis_report(&state, path, &args_source, &documents)
             .expect("changed Args block analysis");
         let args_fresh = check_source(path, &args_source, &CheckOptions::default());
         assert_fresh_equivalent(&args, &args_fresh);
-        assert!(
+        assert_eq!(
             state
                 .analysis
                 .lock()
                 .expect("analysis cache")
                 .as_ref()
-                .expect("refreshed Args analysis")
-                .validated_at
-                > validated_at
+                .expect("incremental Args analysis")
+                .validated_at,
+            validated_at,
+            "changed-block reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(
+            args.semantic_program
+                .arg_values
+                .iter()
+                .find(|value| value.name == "power")
+                .map(|value| value.value.as_str()),
+            Some("6 kW")
         );
     }
 

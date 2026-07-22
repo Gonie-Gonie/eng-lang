@@ -146,9 +146,13 @@ review material. It is not a broad solver claim.
   final scalar-declaration suffix edits use the compiler's bounded incremental
   recheck without extending that window. An unchanged typed Args block may
   supply registry quantity `args.<field>` values to that suffix after its
-  fields, units, resolved values, and spans are verified. Changed paths,
-  open-document snapshots, Args declarations, broader edits, and expired
-  entries use full analysis.
+  fields, units, resolved values, and spans are verified. In a strict document
+  containing only unchanged supported imports, one root Args block, and a
+  scalar declaration suffix, edits to Args fields, defaults, and units reparse
+  that block and reanalyze the complete dependent suffix. Reproducible
+  non-secret CLI values are replayed; redacted CLI values, runtime-dependent or
+  invalid defaults, changed paths/import snapshots, broader block edits, and
+  expired entries use full analysis.
 - Packaged editor-tooling binary plus an internal persistent VS Code stdio
   client for document sync, diagnostics, semantic tokens, typed signature help
   for user functions, zero-argument class-object methods, and compiler-owned
@@ -168,9 +172,11 @@ review material. It is not a broad solver claim.
   semantic vector must own an exact independent tail, prior cache and axis
   metadata must regenerate exactly, and isolated old-suffix analysis must match
   the report. Axis metadata is rebuilt and cache records are rekeyed with the
-  new source hash after the patch. Except for individually verified root import
-  declaration lines, richer prefix constructs are not reparsed or reanalyzed;
-  suffix expressions cannot
+  new source hash after the patch. The strict changed-Args path separately
+  reparses one root Args block, rebuilds its values, and reanalyzes every
+  following supported scalar declaration. Except for that path and individually
+  verified root import declaration lines, richer prefix constructs are not
+  reparsed or reanalyzed; suffix expressions cannot
   use preserved non-scalar bindings as aliases or operands, and edits inside
   the prefix use full analysis. This richer root-edit contract may retain
   unchanged supported `eng.*` module and static file imports after exact

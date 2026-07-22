@@ -275,12 +275,18 @@ cached process or data boundaries, a pure scalar `fn` helper, `print`, and an
 unchanged typed root Args block. After the compiler verifies each Args field's
 type, unit, and source-span ownership and confirms its resolved-value/redaction
 metadata agrees, registry quantity `args.<field>` values may feed direct aliases
-or arithmetic in the changed scalar suffix. Editing the Args block itself still
-selects full analysis.
+or arithmetic in the changed scalar suffix. A separate strict changed-block
+path accepts unchanged supported imports, one root Args block, and only scalar
+declarations after it. It reparses changed Args fields/defaults/units with
+absolute spans, rebuilds resolved values, and reanalyzes the complete scalar
+suffix. Verified non-secret CLI overrides are replayed across compatible unit
+changes; redacted CLI values and runtime-dependent or invalid defaults select
+full analysis.
 Axis metadata is rebuilt after the suffix patch, and cache records are rekeyed
 with the changed source hash. Suffix expressions cannot use preserved
-non-scalar values as scalar aliases or operands. An edit inside that richer
-prefix still uses full analysis. The richer root-edit contract may retain
+non-scalar values as scalar aliases or operands. Outside the strict changed-Args
+shape, an edit inside that richer prefix still uses full analysis. The richer
+root-edit contract may retain
 unchanged supported `eng.*` module and static file imports whose compiler
 records exactly match their root source lines, spans, kinds, and statuses.
 Static imports additionally require the complete recursive path-to-source-ID

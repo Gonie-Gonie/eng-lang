@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use eng_compiler::{
     bundled_module_registry, check_source_with_import_overrides, format_source, parse_source,
+    recheck_args_block_and_scalar_suffix_incrementally,
     recheck_scalar_declaration_suffix_incrementally, retarget_check_report_for_token_stable_trivia,
     AstItem, CheckOptions, CheckReport, ImportSourceOverrides, ParseContext,
     UNCERTAINTY_ARGUMENT_ALIASES,
@@ -1070,6 +1071,7 @@ struct DocumentAnalysisCache {
     hits: usize,
     misses: usize,
     trivia_reuses: usize,
+    args_block_reuses: usize,
     scalar_declaration_reuses: usize,
 }
 
@@ -1163,6 +1165,27 @@ impl DocumentState {
         Some(analysis)
     }
 
+    fn recheck_args_block_and_scalar_suffix(&self, source: &str) -> Option<CachedDocumentAnalysis> {
+        let mut cache = self
+            .analysis_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous = cache.analysis.as_ref()?;
+        let report = Arc::new(recheck_args_block_and_scalar_suffix_incrementally(
+            &previous.report,
+            &previous.source,
+            source,
+        )?);
+        let analysis = CachedDocumentAnalysis {
+            source: source.to_owned(),
+            report,
+            snapshot: None,
+        };
+        cache.analysis = Some(analysis.clone());
+        cache.args_block_reuses += 1;
+        Some(analysis)
+    }
+
     fn store_analysis(&self, analysis: &CachedDocumentAnalysis) {
         let mut cache = self
             .analysis_cache
@@ -1236,6 +1259,14 @@ impl DocumentState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .scalar_declaration_reuses
+    }
+
+    #[cfg(test)]
+    fn args_block_reuse_count(&self) -> usize {
+        self.analysis_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .args_block_reuses
     }
 }
 
@@ -6942,6 +6973,9 @@ fn analysis_for_open_documents(
         if let Some(analysis) = state.reuse_analysis_for_token_stable_trivia(source) {
             return analysis;
         }
+        if let Some(analysis) = state.recheck_args_block_and_scalar_suffix(source) {
+            return analysis;
+        }
         if let Some(analysis) = state.recheck_scalar_declaration_suffix(source) {
             return analysis;
         }
@@ -10936,6 +10970,7 @@ mod tests {
             snapshot_for_source(&path, initial_source)
         );
         assert_eq!(documents[&uri].scalar_binding_reuse_count(), 0);
+        assert_eq!(documents[&uri].args_block_reuse_count(), 0);
 
         let scalar_source = concat!(
             "args {\n",
@@ -10968,6 +11003,7 @@ mod tests {
             1,
             "the unchanged Args block should feed the incremental scalar suffix"
         );
+        assert_eq!(documents[&uri].args_block_reuse_count(), 0);
         {
             let cache = documents[&uri]
                 .analysis_cache
@@ -11010,12 +11046,37 @@ mod tests {
         assert_eq!(
             documents[&uri].scalar_binding_reuse_count(),
             1,
-            "an Args declaration edit must still use a full compiler analysis"
+            "the Args-block path must not increment the scalar-only counter"
+        );
+        assert_eq!(
+            documents[&uri].args_block_reuse_count(),
+            1,
+            "an Args default edit should reparse the block and recheck its scalar dependents"
         );
         assert_eq!(
             documents[&uri].analysis_cache_stats(),
             (0, 3, 0, true, true)
         );
+        {
+            let cache = documents[&uri]
+                .analysis_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let report = &cache
+                .analysis
+                .as_ref()
+                .expect("changed Args analysis should be cached")
+                .report;
+            assert_eq!(
+                report
+                    .semantic_program
+                    .arg_values
+                    .iter()
+                    .find(|value| value.name == "power")
+                    .map(|value| value.value.as_str()),
+                Some("6 kW")
+            );
+        }
 
         std::fs::remove_dir_all(&root).expect("Args scalar fixture should be removed");
     }

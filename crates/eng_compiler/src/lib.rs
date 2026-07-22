@@ -730,6 +730,108 @@ pub fn recheck_scalar_declaration_suffix_incrementally(
     )
 }
 
+/// Rechecks a changed root Args block and the scalar declaration suffix that depends on it.
+///
+/// This path accepts a strict root shape: unchanged supported imports and trivia, exactly one
+/// `args { ... }` block, then only top-level fast, explicit, or pure scalar `const` declarations.
+/// The Args block is reparsed with absolute source spans and semantically rebuilt; the entire scalar
+/// suffix is then reanalyzed against the new field types and units. Imported definitions remain
+/// trusted only after the same ownership checks used by scalar-suffix reuse.
+///
+/// Existing non-secret CLI overrides are reconstructed from the verified prior report and resolved
+/// again against both the old and new Args declarations. Changed defaults, field additions and
+/// removals, display-unit changes, line shifts, and dependent scalar declarations are patched
+/// atomically only when the result remains diagnostic-free and exactly reproducible. Secret CLI
+/// values, runtime-dependent or invalid defaults, edits outside the Args block, unsupported suffix
+/// statements, stale metadata, and unresolved dependencies return `None` for a normal full check.
+pub fn recheck_args_block_and_scalar_suffix_incrementally(
+    report: &CheckReport,
+    previous_source: &str,
+    source: &str,
+) -> Option<CheckReport> {
+    if report.source_hash != hash_text(previous_source)
+        || report.source_lines
+            != previous_source
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+    {
+        return None;
+    }
+
+    let previous_lines = source::source_lines(previous_source);
+    let source_lines = source::source_lines(source);
+    if report.syntax_summary.lines != previous_lines.len() {
+        return None;
+    }
+    let changed_index =
+        first_changed_source_line_index(previous_source, source, &previous_lines, &source_lines)?;
+    let previous_document = parse_args_scalar_incremental_document(&previous_lines)?;
+    let source_document = parse_args_scalar_incremental_document(&source_lines)?;
+    if previous_document.args.start_index != source_document.args.start_index
+        || changed_index < previous_document.args.start_index
+        || changed_index >= previous_document.args.end_index
+        || changed_index >= source_document.args.end_index
+        || previous_document.prefix.imports != source_document.prefix.imports
+        || previous_document.prefix.token_count != source_document.prefix.token_count
+        || !incremental_source_line_ranges_equal(
+            previous_source,
+            source,
+            &previous_lines,
+            &source_lines,
+            previous_document.args.start_index,
+        )
+        || !report.semantic_program.environment_dependencies.is_empty()
+    {
+        return None;
+    }
+
+    let previous_args_blocks = analyze_incremental_args_block(&previous_document.args.program)?;
+    if previous_args_blocks != report.semantic_program.args_blocks {
+        return None;
+    }
+    let options = incremental_arg_options_from_report(report)?;
+    let source_args_blocks = analyze_incremental_args_block(&source_document.args.program)?;
+    if !incremental_args_blocks_are_well_formed(&source_args_blocks, source_document.args.end_index)
+    {
+        return None;
+    }
+    let mut source_args_program = report.semantic_program.clone();
+    source_args_program.args_blocks = source_args_blocks.clone();
+    source_args_program.arg_values.clear();
+    let (source_arg_values, source_arg_diagnostics) =
+        resolve_arg_values(&source_args_program, &options);
+    if !source_arg_diagnostics.is_empty()
+        || !incremental_arg_values_match_fields(&source_args_blocks, &source_arg_values)
+    {
+        return None;
+    }
+
+    recheck_parsed_scalar_declaration_suffix(
+        report,
+        source,
+        hash_text(source),
+        &source_lines,
+        IncrementalScalarDeclarationMode::Any,
+        None,
+        &previous_lines[..previous_document.args.end_index],
+        &previous_document.suffix,
+        &source_document.suffix,
+        Some(IncrementalArgsBlockReplacement {
+            args_blocks: source_args_blocks,
+            arg_values: source_arg_values,
+            previous_token_count: previous_document.args.token_count,
+            source_token_count: source_document.args.token_count,
+            previous_ast_item_count: previous_document.args.ast_item_count,
+            source_ast_item_count: source_document.args.ast_item_count,
+            previous_block_count: 1,
+            source_block_count: 1,
+            previous_field_count: previous_document.args.field_count,
+            source_field_count: source_document.args.field_count,
+        }),
+    )
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum IncrementalScalarDeclarationMode {
     Any,
@@ -846,6 +948,46 @@ fn recheck_scalar_declaration_suffix_incrementally_with_mode(
         return None;
     }
 
+    recheck_parsed_scalar_declaration_suffix(
+        report,
+        source,
+        source_hash,
+        &source_lines,
+        mode,
+        previous_prefix.as_ref(),
+        &previous_lines[..changed_index],
+        &previous_suffix,
+        &source_suffix,
+        None,
+    )
+}
+
+struct IncrementalArgsBlockReplacement {
+    args_blocks: Vec<ArgsBlockInfo>,
+    arg_values: Vec<ArgValueInfo>,
+    previous_token_count: usize,
+    source_token_count: usize,
+    previous_ast_item_count: usize,
+    source_ast_item_count: usize,
+    previous_block_count: usize,
+    source_block_count: usize,
+    previous_field_count: usize,
+    source_field_count: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn recheck_parsed_scalar_declaration_suffix(
+    report: &CheckReport,
+    source: &str,
+    source_hash: String,
+    source_lines: &[source::SourceLine],
+    mode: IncrementalScalarDeclarationMode,
+    previous_prefix: Option<&ParsedScalarDeclarationPrefix>,
+    previous_prefix_lines: &[source::SourceLine],
+    previous_suffix: &ParsedScalarDeclarationSuffix,
+    source_suffix: &ParsedScalarDeclarationSuffix,
+    args_replacement: Option<IncrementalArgsBlockReplacement>,
+) -> Option<CheckReport> {
     let previous_annotated_declaration_count = previous_suffix
         .explicit_declaration_count
         .checked_add(previous_suffix.const_declaration_count)?;
@@ -887,7 +1029,6 @@ fn recheck_scalar_declaration_suffix_incrementally_with_mode(
             .checked_sub(previous_declaration_count)?,
     };
     let scalar_only_contract = previous_prefix
-        .as_ref()
         .and_then(|prefix| {
             let empty_semantic_program = semantic::analyze(&ParsedProgram {
                 lines: Vec::new(),
@@ -907,7 +1048,7 @@ fn recheck_scalar_declaration_suffix_incrementally_with_mode(
                 .syntax_summary
                 .const_declarations
                 .checked_sub(shape.imported_const_count)?;
-            (incremental_scalar_prefix_matches_report(report, prefix, &previous_suffix, shape)
+            (incremental_scalar_prefix_matches_report(report, prefix, previous_suffix, shape)
                 && mode.accepts(
                     root_fast_binding_count,
                     report.syntax_summary.explicit_declarations,
@@ -922,9 +1063,9 @@ fn recheck_scalar_declaration_suffix_incrementally_with_mode(
             || incremental_report_requires_rich_prefix_contract(report, record_offsets))
         && incremental_rich_prefix_supports_scalar_suffix(
             report,
-            &previous_suffix,
+            previous_suffix,
             record_offsets,
-            &previous_lines[..changed_index],
+            previous_prefix_lines,
         );
     if !scalar_only_contract && !rich_prefix_contract {
         return None;
@@ -969,10 +1110,14 @@ fn recheck_scalar_declaration_suffix_incrementally_with_mode(
         &report.semantic_program.classes,
         &report.semantic_program.class_objects,
     )?;
+    let source_args_blocks = args_replacement
+        .as_ref()
+        .map(|replacement| replacement.args_blocks.as_slice())
+        .unwrap_or(&report.semantic_program.args_blocks);
     let source_analysis = semantic::analyze_incremental_scalar_declarations(
         &source_suffix.program,
         &scalar_prefix_environment,
-        &report.semantic_program.args_blocks,
+        source_args_blocks,
         &report.semantic_program.functions,
         &report.semantic_program.classes,
         &report.semantic_program.class_objects,
@@ -1031,22 +1176,72 @@ fn recheck_scalar_declaration_suffix_incrementally_with_mode(
     semantic
         .unit_derivations
         .extend(source_analysis.unit_derivations);
+    let args_syntax_delta = args_replacement.as_ref().map(|replacement| {
+        (
+            replacement.previous_token_count,
+            replacement.source_token_count,
+            replacement.previous_ast_item_count,
+            replacement.source_ast_item_count,
+            replacement.previous_block_count,
+            replacement.source_block_count,
+            replacement.previous_field_count,
+            replacement.source_field_count,
+        )
+    });
+    if let Some(replacement) = args_replacement {
+        semantic.args_blocks = replacement.args_blocks;
+        semantic.arg_values = replacement.arg_values;
+        if !uncertainty::resolved_argument_diagnostics(semantic).is_empty() {
+            return None;
+        }
+    }
     semantic.axis_infos = crate::stats::axis_infos(&semantic.typed_bindings);
     let cache_analysis = cache::analyze_cache_records(semantic, &source_hash);
     if !cache_analysis.diagnostics.is_empty() {
         return None;
     }
     semantic.cache_records = cache_analysis.records;
+    let (
+        previous_args_tokens,
+        source_args_tokens,
+        previous_args_ast_items,
+        source_args_ast_items,
+        previous_args_blocks,
+        source_args_blocks,
+        previous_args_fields,
+        source_args_fields,
+    ) = args_syntax_delta.unwrap_or((0, 0, 0, 0, 0, 0, 0, 0));
     reused.syntax_summary.tokens = reused
         .syntax_summary
         .tokens
-        .checked_sub(previous_suffix.token_count)?
-        .checked_add(source_suffix.token_count)?;
+        .checked_sub(
+            previous_suffix
+                .token_count
+                .checked_add(previous_args_tokens)?,
+        )?
+        .checked_add(source_suffix.token_count)?
+        .checked_add(source_args_tokens)?;
     reused.syntax_summary.ast_items = reused
         .syntax_summary
         .ast_items
-        .checked_sub(previous_suffix.declarations.len())?
-        .checked_add(source_suffix.declarations.len())?;
+        .checked_sub(
+            previous_suffix
+                .declarations
+                .len()
+                .checked_add(previous_args_ast_items)?,
+        )?
+        .checked_add(source_suffix.declarations.len())?
+        .checked_add(source_args_ast_items)?;
+    reused.syntax_summary.args_blocks = reused
+        .syntax_summary
+        .args_blocks
+        .checked_sub(previous_args_blocks)?
+        .checked_add(source_args_blocks)?;
+    reused.syntax_summary.args_fields = reused
+        .syntax_summary
+        .args_fields
+        .checked_sub(previous_args_fields)?
+        .checked_add(source_args_fields)?;
     reused.syntax_summary.fast_bindings = reused
         .syntax_summary
         .fast_bindings
@@ -1115,6 +1310,167 @@ struct ParsedScalarDeclarationSuffix {
     explicit_declaration_count: usize,
     const_declaration_count: usize,
     token_count: usize,
+}
+
+struct ParsedIncrementalArgsBlock {
+    program: ParsedProgram,
+    start_index: usize,
+    end_index: usize,
+    token_count: usize,
+    ast_item_count: usize,
+    field_count: usize,
+}
+
+struct ParsedArgsScalarDocument {
+    prefix: ParsedScalarDeclarationPrefix,
+    args: ParsedIncrementalArgsBlock,
+    suffix: ParsedScalarDeclarationSuffix,
+}
+
+fn parse_args_scalar_incremental_document(
+    lines: &[source::SourceLine],
+) -> Option<ParsedArgsScalarDocument> {
+    let mut args_start = None;
+    for (index, line) in lines.iter().enumerate() {
+        let parsed = parser::parse_top_level_source_line(line);
+        if parsed.lines.first()?.tokens.is_empty() {
+            continue;
+        }
+        match parsed.items.as_slice() {
+            [AstItem::Import(import)] if incremental_import_is_supported(import) => {}
+            [AstItem::Args(_)] => {
+                args_start = Some(index);
+                break;
+            }
+            _ => return None,
+        }
+    }
+    let args_start = args_start?;
+    let prefix = parse_scalar_declaration_prefix(&lines[..args_start])?;
+    if prefix.fast_binding_count != 0
+        || prefix.explicit_declaration_count != 0
+        || prefix.const_declaration_count != 0
+    {
+        return None;
+    }
+
+    let header = parser::parse_top_level_source_line(lines.get(args_start)?);
+    if !matches!(header.items.as_slice(), [AstItem::Args(_)])
+        || incremental_brace_delta(&header.lines.first()?.tokens)? != 1
+    {
+        return None;
+    }
+    let mut args_program = header;
+    let mut depth = 1i32;
+    let mut args_end = None;
+    for (index, line) in lines.iter().enumerate().skip(args_start + 1) {
+        let mut parsed = parser::parse_args_source_line(line);
+        let tokens = &parsed.lines.first()?.tokens;
+        let delta = incremental_brace_delta(tokens)?;
+        let next_depth = depth.checked_add(delta)?;
+        if next_depth == 0 {
+            if !parsed.items.is_empty()
+                || tokens.len() != 1
+                || !matches!(tokens[0].kind, TokenKind::Symbol(Symbol::RBrace))
+            {
+                return None;
+            }
+            args_program.lines.append(&mut parsed.lines);
+            args_end = Some(index + 1);
+            break;
+        }
+        if next_depth != 1
+            || (tokens.is_empty() && !parsed.items.is_empty())
+            || (!tokens.is_empty() && !matches!(parsed.items.as_slice(), [AstItem::ArgsField(_)]))
+        {
+            return None;
+        }
+        args_program.lines.append(&mut parsed.lines);
+        args_program.items.append(&mut parsed.items);
+        depth = next_depth;
+    }
+    let args_end = args_end?;
+    let args_summary = args_program.summary();
+    if args_summary.args_blocks != 1
+        || args_summary.ast_items != args_summary.args_fields.checked_add(1)?
+        || args_program.items.len() != args_summary.ast_items
+    {
+        return None;
+    }
+    let suffix = parse_scalar_declaration_suffix(&lines[args_end..])?;
+
+    Some(ParsedArgsScalarDocument {
+        prefix,
+        args: ParsedIncrementalArgsBlock {
+            program: args_program,
+            start_index: args_start,
+            end_index: args_end,
+            token_count: args_summary.tokens,
+            ast_item_count: args_summary.ast_items,
+            field_count: args_summary.args_fields,
+        },
+        suffix,
+    })
+}
+
+fn incremental_brace_delta(tokens: &[Token]) -> Option<i32> {
+    tokens
+        .iter()
+        .try_fold(0i32, |depth, token| match token.kind {
+            TokenKind::Symbol(Symbol::LBrace) => depth.checked_add(1),
+            TokenKind::Symbol(Symbol::RBrace) => depth.checked_sub(1),
+            _ => Some(depth),
+        })
+}
+
+fn analyze_incremental_args_block(program: &ParsedProgram) -> Option<Vec<ArgsBlockInfo>> {
+    let mut output = semantic::analyze(program);
+    if !output.diagnostics.is_empty() || !output.inferred_declarations.is_empty() {
+        return None;
+    }
+    let args_blocks = std::mem::take(&mut output.semantic_program.args_blocks);
+    if args_blocks.len() != 1 {
+        return None;
+    }
+
+    let empty = semantic::analyze(&ParsedProgram {
+        lines: Vec::new(),
+        items: Vec::new(),
+    })
+    .semantic_program;
+    output.semantic_program.workflow = empty.workflow.clone();
+    (output.semantic_program == empty).then_some(args_blocks)
+}
+
+fn incremental_arg_options_from_report(report: &CheckReport) -> Option<CheckOptions> {
+    if !incremental_args_blocks_are_well_formed(
+        &report.semantic_program.args_blocks,
+        report.syntax_summary.lines,
+    ) || !incremental_arg_values_match_fields(
+        &report.semantic_program.args_blocks,
+        &report.semantic_program.arg_values,
+    ) {
+        return None;
+    }
+    let mut args = Vec::new();
+    for value in &report.semantic_program.arg_values {
+        if value.source != "cli" {
+            continue;
+        }
+        if value.redacted {
+            return None;
+        }
+        args.push(ArgOverride {
+            name: value.name.clone(),
+            value: value.value.clone(),
+        });
+    }
+    let options = CheckOptions {
+        args,
+        ..CheckOptions::default()
+    };
+    let (resolved, diagnostics) = resolve_arg_values(&report.semantic_program, &options);
+    (diagnostics.is_empty() && resolved == report.semantic_program.arg_values).then_some(options)
 }
 
 fn parse_scalar_declaration_suffix(
@@ -1682,21 +2038,12 @@ fn incremental_report_requires_rich_prefix_contract(
         })
 }
 
-fn incremental_args_prefix_matches_report(report: &CheckReport, prefix_line_count: usize) -> bool {
-    let program = &report.semantic_program;
-    if report.syntax_summary.args_blocks != program.args_blocks.len()
-        || report.syntax_summary.args_fields
-            != program
-                .args_blocks
-                .iter()
-                .map(|args_block| args_block.fields.len())
-                .sum::<usize>()
-    {
-        return false;
-    }
-
+fn incremental_args_blocks_are_well_formed(
+    args_blocks: &[ArgsBlockInfo],
+    prefix_line_count: usize,
+) -> bool {
     let mut field_names = HashSet::new();
-    let fields_match = program.args_blocks.iter().all(|args_block| {
+    args_blocks.iter().all(|args_block| {
         args_block.name == "Args"
             && args_block.span.is_root_source()
             && args_block.line == args_block.span.line
@@ -1726,15 +2073,16 @@ fn incremental_args_prefix_matches_report(report: &CheckReport, prefix_line_coun
                                 &field.display_unit,
                             )))
             })
-    });
-    if !fields_match {
-        return false;
-    }
+    })
+}
 
+fn incremental_arg_values_match_fields(
+    args_blocks: &[ArgsBlockInfo],
+    arg_values: &[ArgValueInfo],
+) -> bool {
     let mut value_names = HashSet::new();
-    program.arg_values.iter().all(|value| {
-        let Some(field) = program
-            .args_blocks
+    arg_values.iter().all(|value| {
+        let Some(field) = args_blocks
             .iter()
             .flat_map(|args_block| &args_block.fields)
             .find(|field| field.name == value.name)
@@ -1750,6 +2098,19 @@ fn incremental_args_prefix_matches_report(report: &CheckReport, prefix_line_coun
             && matches!(value.source.as_str(), "default" | "cli")
             && (value.source != "default" || field.default_value.is_some())
     })
+}
+
+fn incremental_args_prefix_matches_report(report: &CheckReport, prefix_line_count: usize) -> bool {
+    let program = &report.semantic_program;
+    report.syntax_summary.args_blocks == program.args_blocks.len()
+        && report.syntax_summary.args_fields
+            == program
+                .args_blocks
+                .iter()
+                .map(|args_block| args_block.fields.len())
+                .sum::<usize>()
+        && incremental_args_blocks_are_well_formed(&program.args_blocks, prefix_line_count)
+        && incremental_arg_values_match_fields(&program.args_blocks, &program.arg_values)
 }
 
 fn incremental_rich_prefix_definition_ownership_matches_report(report: &CheckReport) -> bool {
@@ -2799,6 +3160,40 @@ fn incremental_scalar_declaration_analysis_matches_report(
             .unit_derivations
             .get(offsets.unit_derivation..)
             == Some(analysis.unit_derivations.as_slice())
+}
+
+fn first_changed_source_line_index(
+    previous_source: &str,
+    source: &str,
+    previous_lines: &[source::SourceLine],
+    source_lines: &[source::SourceLine],
+) -> Option<usize> {
+    for index in 0..previous_lines.len().min(source_lines.len()) {
+        if previous_lines[index].text != source_lines[index].text
+            || source_line_ending(previous_source, previous_lines, index)?
+                != source_line_ending(source, source_lines, index)?
+        {
+            return Some(index);
+        }
+    }
+    (previous_lines.len() != source_lines.len())
+        .then_some(previous_lines.len().min(source_lines.len()))
+}
+
+fn incremental_source_line_ranges_equal(
+    previous_source: &str,
+    source: &str,
+    previous_lines: &[source::SourceLine],
+    source_lines: &[source::SourceLine],
+    line_count: usize,
+) -> bool {
+    previous_lines.get(..line_count).is_some()
+        && source_lines.get(..line_count).is_some()
+        && (0..line_count).all(|index| {
+            previous_lines[index].text == source_lines[index].text
+                && source_line_ending(previous_source, previous_lines, index)
+                    == source_line_ending(source, source_lines, index)
+        })
 }
 
 fn source_line_ending<'a>(
@@ -13592,6 +13987,187 @@ factor = 0.5
             )
             .is_none(),
             "missing Args metadata must reject incremental reuse"
+        );
+    }
+
+    #[test]
+    fn incrementally_rechecks_changed_args_blocks_and_scalar_dependents() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "args {\n",
+            "    power: HeatRate [kW] = 5 kW\n",
+            "    efficiency: Ratio [1] = 80 %\n",
+            "}\n",
+            "\n",
+            "base = args.power\n",
+            "adjusted = base * args.efficiency\n",
+        );
+        let source = concat!(
+            "args {\n",
+            "    power: HeatRate [W] = 6000 W\n",
+            "    efficiency: Ratio [1] = 75 %\n",
+            "    offset: HeatRate [W] = 250 W\n",
+            "}\n",
+            "\n",
+            "base: HeatRate [W] = args.power + args.offset\n",
+            "adjusted: HeatRate [W] = base * args.efficiency\n",
+        );
+        let options = CheckOptions {
+            args: vec![ArgOverride {
+                name: "power".to_owned(),
+                value: "750 W".to_owned(),
+            }],
+            ..CheckOptions::default()
+        };
+        let previous = check_source("incremental-changed-args.eng", previous_source, &options);
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous Args diagnostics: {:#?}",
+            previous.diagnostics
+        );
+
+        let reused =
+            recheck_args_block_and_scalar_suffix_incrementally(&previous, previous_source, source)
+                .expect("the changed Args block and dependent scalar suffix should be rechecked");
+        let fresh = check_source("incremental-changed-args.eng", source, &options);
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(
+            reused
+                .semantic_program
+                .arg_values
+                .iter()
+                .map(|value| {
+                    (
+                        value.name.as_str(),
+                        value.value.as_str(),
+                        value.source.as_str(),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            vec![
+                ("power", "750 W", "cli"),
+                ("efficiency", "0.75", "default"),
+                ("offset", "250 W", "default"),
+            ]
+        );
+        assert_eq!(reused.syntax_summary.args_fields, 3);
+        assert_eq!(
+            reused
+                .semantic_program
+                .typed_bindings
+                .iter()
+                .find(|binding| binding.name == "adjusted")
+                .map(|binding| (
+                    binding.semantic_type.quantity_kind.as_str(),
+                    binding.semantic_type.display_unit.as_str(),
+                    binding.line,
+                )),
+            Some(("HeatRate", "W", 8))
+        );
+        assert!(
+            recheck_scalar_declaration_suffix_incrementally(&previous, previous_source, source)
+                .is_none(),
+            "the scalar-only API must not claim ownership of an Args edit"
+        );
+
+        let args_only_previous_source = "args {\n    samples: Count = 4\n}\n";
+        let args_only_source =
+            "args {\n    samples: Count = 8\n    tolerance: Ratio [1] = 5 %\n}\n";
+        let args_only_previous = check_source(
+            "incremental-args-only.eng",
+            args_only_previous_source,
+            &CheckOptions::default(),
+        );
+        let args_only_reused = recheck_args_block_and_scalar_suffix_incrementally(
+            &args_only_previous,
+            args_only_previous_source,
+            args_only_source,
+        )
+        .expect("an Args-only document should recheck without a synthetic scalar suffix");
+        let args_only_fresh = check_source(
+            "incremental-args-only.eng",
+            args_only_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&args_only_reused, &args_only_fresh, args_only_source);
+
+        let invalid_source = source.replace("75 %", "\"invalid\"");
+        assert!(
+            recheck_args_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &invalid_source,
+            )
+            .is_none(),
+            "an invalid changed Args default must use full analysis"
+        );
+        assert!(
+            recheck_args_block_and_scalar_suffix_incrementally(
+                &reused,
+                source,
+                &source.replace(
+                    "args.power + args.offset",
+                    "args.power + args.offset + 50 W",
+                ),
+            )
+            .is_none(),
+            "a scalar-only edit belongs to the scalar suffix path"
+        );
+
+        let mut stale_value = previous.clone();
+        stale_value.semantic_program.arg_values[1].value = "0.99".to_owned();
+        assert!(
+            recheck_args_block_and_scalar_suffix_incrementally(
+                &stale_value,
+                previous_source,
+                source,
+            )
+            .is_none(),
+            "tampered resolved Args values must reject changed-block reuse"
+        );
+
+        let secret_previous_source = "args {\n    token: Secret[String] = \"default\"\n}\n";
+        let secret_source = "args {\n    token: Secret[String] = \"changed\"\n}\n";
+        let secret_options = CheckOptions {
+            args: vec![ArgOverride {
+                name: "token".to_owned(),
+                value: "private".to_owned(),
+            }],
+            ..CheckOptions::default()
+        };
+        let secret_previous = check_source(
+            "incremental-secret-args.eng",
+            secret_previous_source,
+            &secret_options,
+        );
+        assert!(
+            recheck_args_block_and_scalar_suffix_incrementally(
+                &secret_previous,
+                secret_previous_source,
+                secret_source,
+            )
+            .is_none(),
+            "redacted CLI values cannot be reconstructed by incremental analysis"
         );
     }
 

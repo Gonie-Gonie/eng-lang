@@ -227,23 +227,25 @@ pub fn parse_source(source: &str) -> ParsedProgram {
 }
 
 pub(crate) fn parse_top_level_source_line(source_line: &SourceLine) -> ParsedProgram {
+    parse_source_line_in_context(source_line, ParseContext::TopLevel)
+}
+
+pub(crate) fn parse_args_source_line(source_line: &SourceLine) -> ParsedProgram {
+    parse_source_line_in_context(source_line, ParseContext::Args)
+}
+
+fn parse_source_line_in_context(source_line: &SourceLine, context: ParseContext) -> ParsedProgram {
     let tokens = lex_line(source_line.line, source_line.start, &source_line.text);
     let mut items = Vec::new();
     if !tokens.is_empty() {
-        parse_line_items(
-            &mut items,
-            &tokens,
-            &source_line.text,
-            ParseContext::TopLevel,
-            None,
-        );
+        parse_line_items(&mut items, &tokens, &source_line.text, context, None);
     }
     ParsedProgram {
         lines: vec![ParsedLine {
             line: source_line.line,
             text: source_line.text.clone(),
             tokens,
-            context: ParseContext::TopLevel,
+            context,
         }],
         items,
     }

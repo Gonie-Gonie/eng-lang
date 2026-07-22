@@ -730,7 +730,14 @@ and axis metadata must regenerate exactly. A successful patch rebuilds axis
 metadata and rekeys cache records with the new source hash. Suffix expressions
 cannot use a preserved non-scalar binding as an alias or operand. Changes inside
 that richer prefix and token-bearing non-declarations in the affected suffix use
-full analysis. This richer root-edit contract may retain unchanged supported
+full analysis. A separate changed-block path accepts unchanged supported imports,
+one root Args block, and only supported scalar declarations after it. The
+compiler reparses that Args block with absolute spans, rebuilds its fields,
+defaults, units, and resolved values, replays reproducible non-secret CLI
+overrides, and semantically reanalyzes the complete dependent suffix. Redacted
+CLI values, runtime-dependent or invalid defaults, and edits to function,
+schema, or workflow blocks retain full analysis. This richer root-edit contract
+may retain unchanged supported
 `eng.*` module and static file imports after exact root line, span, kind, and
 status verification. Static imports additionally require the complete recursive
 path-to-source-ID registry to reproduce exactly. Preserved imported semantic
@@ -745,8 +752,9 @@ metadata are verified together; imported state-space structures, components,
 and class objects use full analysis. Only root import declaration lines are
 reparsed for verification; supported imported definitions and other
 richer-prefix constructs are preserved without reparsing or semantic reanalysis.
-Open or watched import changes invalidate cached dependent reports before this
-path is considered. This is not general incremental parsing or semantic
-recomputation.
+Open or watched import changes invalidate cached dependent reports before these
+paths are considered. Changed Args is the first supported multi-line
+changed-block parse; general function, schema, and workflow block recomputation
+remains outside this contract.
 
 This JSON contract is not a replacement for full LSP editor validation.

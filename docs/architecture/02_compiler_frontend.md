@@ -214,6 +214,17 @@ source annotation, while `display_unit` is the resolved display unit. Import
 and const diagnostics, semantic tokens, and outline selection ranges consume
 these fields directly.
 
+The first multi-line changed-block compiler path owns a strict root shape:
+unchanged supported imports, one `args { ... }` block, and a suffix containing
+only supported scalar declarations. It parses the Args header, fields, and
+closing line against their original absolute line/byte positions, locally
+rebuilds `ArgsBlockInfo`, re-resolves defaults and reproducible non-secret CLI
+values, then passes the new field types and units into the shared scalar-suffix
+semantic analyzer. Args metadata, scalar vectors, syntax counts, workflow line,
+axis/cache state, review JSON, and bytecode therefore change as one verified
+transaction. Runtime-dependent/invalid defaults, redacted CLI overrides, and
+non-scalar suffix statements fall back to a full check.
+
 The strict scalar-suffix recheck may preserve unchanged imported state-space,
 class-object, and component-graph prefixes only after replaying their source
 registry. State-space
