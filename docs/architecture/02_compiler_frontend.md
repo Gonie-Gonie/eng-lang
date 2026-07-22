@@ -251,16 +251,20 @@ nested blocks fall back to a full check.
 
 A fourth changed-block path owns one native sampling declaration,
 `name = sample lhs|random|grid`, its immediately attached multi-line `with`
-block, and an optional independent scalar suffix. The compiler reparses the
+block, and an optional suffix of independent scalar declarations and direct
+primitive sample metadata aliases. The compiler reparses the
 sampling owner and flat options at absolute spans, reruns native count, seed,
 distribution, bound, and unit analysis, then replaces the matching inferred,
 typed, hover, type, unit, `SampleGenerationInfo`, and `WithBlockInfo` records
 before reanalyzing the scalar suffix. Canonical method changes, option
 additions/removals, distribution renames, unit changes, and block line shifts
-are supported while the sampling binding remains stable. Invalid sampling
-specifications, compatibility aliases that emit warnings, nested option
-objects, sample-member-dependent suffixes, and additional workflow statements
-fall back to a full check.
+are supported while the sampling binding remains stable. Direct aliases of
+`sample_count`, `parameter_count`, `row_hash_count`, `method`, `generation`,
+`seed`, `status`, `source_hash`, `case_id_column`, and `row_preview` are retyped
+from the verified sample-table owner. Invalid
+sampling specifications, compatibility aliases that emit warnings, nested
+option objects, sample members embedded in larger expressions, and additional
+workflow statements fall back to a full check.
 
 The strict scalar-suffix recheck may preserve unchanged imported state-space,
 class-object, and component-graph prefixes only after replaying their source

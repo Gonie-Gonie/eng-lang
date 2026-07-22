@@ -1461,12 +1461,15 @@ pub(crate) struct IncrementalScalarDeclarationAnalysis {
 /// bindings to the returned semantic vectors.
 /// When the caller supplies verified class and object metadata, a fast binding may also use one
 /// direct scalar object-field access or zero-argument method call. That member-derived binding may
-/// feed later aliases and arithmetic in the same suffix; member access embedded inside a larger
-/// expression remains outside this path.
+/// feed later aliases and arithmetic in the same suffix. Verified root sample-table bindings may
+/// expose one direct primitive metadata member such as `sample_count`, `method`, or `row_preview`;
+/// those `Count` or `String` results cannot feed later suffix expressions. Member access embedded
+/// inside a larger expression remains outside this path.
 /// An empty suffix is accepted so the caller can remove the final affected declarations atomically.
 pub(crate) fn analyze_incremental_scalar_declarations(
     program: &ParsedProgram,
     prefix_typed_bindings: &[TypedBinding],
+    sample_table_bindings: &[TypedBinding],
     args_blocks: &[ArgsBlockInfo],
     functions: &[FunctionInfo],
     classes: &[ClassInfo],
@@ -1482,12 +1485,31 @@ pub(crate) fn analyze_incremental_scalar_declarations(
         return None;
     }
 
+    let mut trusted_names = HashSet::new();
+    if !prefix_typed_bindings
+        .iter()
+        .all(|binding| trusted_names.insert(binding.name.as_str()))
+        || !sample_table_bindings.iter().all(|binding| {
+            binding.is_top_level
+                && binding.span.is_root_source()
+                && binding.span.line == binding.line
+                && binding.semantic_type.quantity_kind == "Table[Sample]"
+                && binding.semantic_type.display_unit == "schema-defined"
+                && trusted_names.insert(binding.name.as_str())
+        })
+    {
+        return None;
+    }
+
     let mut diagnostics = Vec::new();
     let mut inferred_declarations = Vec::new();
     let mut consts = Vec::new();
     let mut expected_types = Vec::new();
-    let prefix_count = prefix_typed_bindings.len();
+    let prefix_count = prefix_typed_bindings
+        .len()
+        .checked_add(sample_table_bindings.len())?;
     let mut typed_bindings = prefix_typed_bindings.to_vec();
+    typed_bindings.extend_from_slice(sample_table_bindings);
     let mut hover_hints = Vec::new();
     let mut type_infos = Vec::new();
     let mut unit_derivations = Vec::new();
@@ -1504,13 +1526,14 @@ pub(crate) fn analyze_incremental_scalar_declarations(
         let available_bindings = scalar_bindings_with_args(&typed_bindings, args_blocks);
         match item {
             AstItem::FastBinding(binding) if binding.context == ParseContext::TopLevel => {
-                if !supports_incremental_fast_binding_expression_with_class_metadata(
+                if !supports_incremental_fast_binding_expression_with_member_metadata(
                     &binding.expression,
                     binding.expression_span,
                     &available_bindings,
                     functions,
                     classes,
                     class_objects,
+                    sample_table_bindings,
                 ) {
                     return None;
                 }
@@ -1596,6 +1619,23 @@ pub(crate) fn analyze_incremental_scalar_declarations(
     let annotated_declaration_count =
         explicit_declaration_count.checked_add(const_declaration_count)?;
     let declaration_count = fast_binding_count.checked_add(annotated_declaration_count)?;
+    let output_types_are_supported = program
+        .items
+        .iter()
+        .zip(&typed_bindings[prefix_count..])
+        .all(|(item, binding)| {
+            registered_scalar_quantity_kind(&binding.semantic_type.quantity_kind)
+                || matches!(
+                    item,
+                    AstItem::FastBinding(declaration)
+                        if incremental_sample_table_member_semantic_type(
+                            &declaration.expression,
+                            sample_table_bindings,
+                        )
+                        .as_ref()
+                            == Some(&binding.semantic_type)
+                )
+        });
     if !diagnostics.is_empty()
         || inferred_declarations.len() != fast_binding_count
         || consts.len() != const_declaration_count
@@ -1604,9 +1644,7 @@ pub(crate) fn analyze_incremental_scalar_declarations(
         || hover_hints.len() != declaration_count
         || type_infos.len() != declaration_count
         || unit_derivations.len() != declaration_count
-        || !typed_bindings[prefix_count..]
-            .iter()
-            .all(|binding| registered_scalar_quantity_kind(&binding.semantic_type.quantity_kind))
+        || !output_types_are_supported
         || !integrations.is_empty()
         || !uncertainty_infos.is_empty()
         || !ml_infos.is_empty()
@@ -1688,13 +1726,14 @@ pub(crate) fn supports_incremental_fast_binding_expression(
         .is_some_and(|(_, _, function_call_count, _)| function_call_count > 0)
 }
 
-fn supports_incremental_fast_binding_expression_with_class_metadata(
+fn supports_incremental_fast_binding_expression_with_member_metadata(
     expression: &str,
     expression_span: SourceSpan,
     available_bindings: &[TypedBinding],
     functions: &[FunctionInfo],
     classes: &[ClassInfo],
     class_objects: &[ClassObjectInfo],
+    sample_table_bindings: &[TypedBinding],
 ) -> bool {
     supports_incremental_fast_binding_expression(expression, available_bindings, functions)
         || incremental_class_member_semantic_type(
@@ -1704,6 +1743,16 @@ fn supports_incremental_fast_binding_expression_with_class_metadata(
             class_objects,
         )
         .is_some()
+        || incremental_sample_table_member_semantic_type(expression, sample_table_bindings)
+            .is_some()
+}
+
+fn incremental_sample_table_member_semantic_type(
+    expression: &str,
+    sample_table_bindings: &[TypedBinding],
+) -> Option<SemanticType> {
+    let semantic_type = sample_table_field_semantic_type(expression, sample_table_bindings)?;
+    matches!(semantic_type.quantity_kind.as_str(), "Count" | "String").then_some(semantic_type)
 }
 
 fn incremental_class_member_semantic_type(

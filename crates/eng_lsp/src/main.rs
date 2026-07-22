@@ -11462,6 +11462,12 @@ mod tests {
             "    seed = 42\n",
             "    cooling_cop = uniform(2.5, 5.0)\n",
             "}\n",
+            "sample_count = designs.sample_count\n",
+            "sample_method = designs.method\n",
+            "sample_seed = designs.seed\n",
+            "parameter_count = designs.parameter_count\n",
+            "row_hash_count = designs.row_hash_count\n",
+            "sample_preview = designs.row_preview\n",
             "base = 2 m\n",
             "factor = 0.5\n",
             "result = base * factor\n",
@@ -11491,6 +11497,12 @@ mod tests {
             "    efficiency = uniform(2.8, 4.8)\n",
             "    airflow = uniform(0.2 kg/s, 0.8 kg/s)\n",
             "}\n",
+            "sample_count = designs.sample_count\n",
+            "sample_method = designs.method\n",
+            "sample_seed = designs.seed\n",
+            "parameter_count = designs.parameter_count\n",
+            "row_hash_count = designs.row_hash_count\n",
+            "sample_preview = designs.row_preview\n",
             "base: Length [cm] = 180 cm\n",
             "factor = 0.75\n",
             "result: Length [cm] = base * factor\n",
@@ -11535,6 +11547,28 @@ mod tests {
             assert_eq!(generation.count, 12);
             assert_eq!(generation.seed, Some(84));
             assert_eq!(generation.distributions.len(), 2);
+            assert_eq!(
+                report
+                    .semantic_program
+                    .typed_bindings
+                    .iter()
+                    .filter(|binding| binding.name.starts_with("sample_")
+                        || binding.name == "parameter_count"
+                        || binding.name == "row_hash_count")
+                    .map(|binding| (
+                        binding.name.as_str(),
+                        binding.semantic_type.quantity_kind.as_str(),
+                    ))
+                    .collect::<Vec<_>>(),
+                vec![
+                    ("sample_count", "Count"),
+                    ("sample_method", "String"),
+                    ("sample_seed", "String"),
+                    ("parameter_count", "Count"),
+                    ("row_hash_count", "Count"),
+                    ("sample_preview", "String"),
+                ]
+            );
             assert_eq!(
                 report
                     .semantic_program

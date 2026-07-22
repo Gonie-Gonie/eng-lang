@@ -1064,13 +1064,13 @@ pub fn recheck_schema_block_and_scalar_suffix_incrementally(
 ///
 /// The changed block must be one root `name = sample lhs|random|grid` declaration followed by one
 /// multi-line `with` block. Count, seed, distribution names, bounds, units, canonical methods, option
-/// cardinality, block line counts, and independent scalar suffix edits are reparsed and analyzed by
-/// the compiler. The sampling binding name remains stable so preserved prefix and suffix ownership
-/// cannot silently change.
+/// cardinality, block line counts, independent scalar suffix edits, and direct primitive sample
+/// metadata aliases are reparsed and analyzed by the compiler. The sampling binding name remains
+/// stable so preserved prefix and suffix ownership cannot silently change.
 ///
-/// Invalid sampling specifications, nested option values, member-dependent suffix expressions,
-/// edits outside the sampling block and scalar suffix, stale metadata, and unsupported workflow
-/// shapes return `None` for a normal full check.
+/// Invalid sampling specifications, nested option values, sample members embedded inside larger
+/// suffix expressions, edits outside the sampling block and supported suffix, stale metadata, and
+/// unsupported workflow shapes return `None` for a normal full check.
 pub fn recheck_sampling_block_and_scalar_suffix_incrementally(
     report: &CheckReport,
     previous_source: &str,
@@ -1678,6 +1678,14 @@ fn recheck_parsed_scalar_declaration_suffix(
         .get(..record_offsets.typed)?;
     let scalar_prefix_environment =
         incremental_scalar_prefix_environment(&report.semantic_program, prefix_typed_bindings)?;
+    let (previous_sample_table_bindings, source_sample_table_bindings) =
+        match sampling_replacement.as_ref() {
+            Some(replacement) => (
+                replacement.previous_records.typed_bindings.as_slice(),
+                replacement.source_records.typed_bindings.as_slice(),
+            ),
+            None => (&[][..], &[][..]),
+        };
     let mut source_names = HashSet::new();
     if !prefix_typed_bindings
         .iter()
@@ -1694,6 +1702,7 @@ fn recheck_parsed_scalar_declaration_suffix(
     let previous_analysis = semantic::analyze_incremental_scalar_declarations(
         &previous_suffix.program,
         &scalar_prefix_environment,
+        previous_sample_table_bindings,
         &report.semantic_program.args_blocks,
         &report.semantic_program.functions,
         &report.semantic_program.classes,
@@ -1710,6 +1719,7 @@ fn recheck_parsed_scalar_declaration_suffix(
     let source_analysis = semantic::analyze_incremental_scalar_declarations(
         &source_suffix.program,
         &scalar_prefix_environment,
+        source_sample_table_bindings,
         source_args_blocks,
         source_functions,
         &report.semantic_program.classes,
@@ -14567,6 +14577,7 @@ total = add_lengths(add_lengths(adjusted, imported_length), imported_length) + a
         semantic::analyze_incremental_scalar_declarations(
             &previous_suffix.program,
             &previous.semantic_program.typed_bindings[..4],
+            &[],
             &previous.semantic_program.args_blocks,
             &previous.semantic_program.functions,
             &previous.semantic_program.classes,
@@ -14576,6 +14587,7 @@ total = add_lengths(add_lengths(adjusted, imported_length), imported_length) + a
         semantic::analyze_incremental_scalar_declarations(
             &source_suffix.program,
             &previous.semantic_program.typed_bindings[..4],
+            &[],
             &previous.semantic_program.args_blocks,
             &previous.semantic_program.functions,
             &previous.semantic_program.classes,
@@ -16231,6 +16243,16 @@ factor = 0.5
             "    load = uniform(5 kW, 15 kW)\n",
             "}\n",
             "\n",
+            "sample_count = designs.sample_count\n",
+            "sample_method = designs.method\n",
+            "sample_generation = designs.generation\n",
+            "sample_seed = designs.seed\n",
+            "parameter_count = designs.parameter_count\n",
+            "row_hash_count = designs.row_hash_count\n",
+            "sample_status = designs.status\n",
+            "sample_source_hash = designs.source_hash\n",
+            "sample_case_id_column = designs.case_id_column\n",
+            "sample_preview = designs.row_preview\n",
             "base = 2 m\n",
             "factor = 0.5\n",
             "adjusted = base * factor\n",
@@ -16245,6 +16267,16 @@ factor = 0.5
             "    airflow = uniform(0.2 kg/s, 0.8 kg/s)\n",
             "}\n",
             "\n",
+            "sample_count = designs.sample_count\n",
+            "sample_method = designs.method\n",
+            "sample_generation = designs.generation\n",
+            "sample_seed = designs.seed\n",
+            "parameter_count = designs.parameter_count\n",
+            "row_hash_count = designs.row_hash_count\n",
+            "sample_status = designs.status\n",
+            "sample_source_hash = designs.source_hash\n",
+            "sample_case_id_column = designs.case_id_column\n",
+            "sample_preview = designs.row_preview\n",
             "base: Length [cm] = 180 cm\n",
             "factor = 0.75\n",
             "adjusted: Length [cm] = base * factor\n",
@@ -16277,7 +16309,7 @@ factor = 0.5
         .expect("the changed sampling block and scalar suffix should be rechecked");
         assert_fresh_equivalent(&reused, &fresh, source);
         assert_eq!(reused.syntax_summary.with_blocks, 1);
-        assert_eq!(reused.syntax_summary.fast_bindings, 2);
+        assert_eq!(reused.syntax_summary.fast_bindings, 12);
         assert_eq!(reused.syntax_summary.explicit_declarations, 2);
         let generation = &reused.semantic_program.sample_generations[0];
         assert_eq!(generation.binding, "designs");
@@ -16298,7 +16330,45 @@ factor = 0.5
                     binding.semantic_type.display_unit.as_str(),
                     binding.line,
                 )),
-            Some(("Length", "cm", 12))
+            Some(("Length", "cm", 22))
+        );
+        assert_eq!(
+            reused
+                .semantic_program
+                .typed_bindings
+                .iter()
+                .filter(|binding| {
+                    matches!(
+                        binding.name.as_str(),
+                        "sample_count"
+                            | "sample_method"
+                            | "sample_generation"
+                            | "sample_seed"
+                            | "parameter_count"
+                            | "row_hash_count"
+                            | "sample_status"
+                            | "sample_source_hash"
+                            | "sample_case_id_column"
+                            | "sample_preview"
+                    )
+                })
+                .map(|binding| (
+                    binding.name.as_str(),
+                    binding.semantic_type.quantity_kind.as_str(),
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("sample_count", "Count"),
+                ("sample_method", "String"),
+                ("sample_generation", "String"),
+                ("sample_seed", "String"),
+                ("parameter_count", "Count"),
+                ("row_hash_count", "Count"),
+                ("sample_status", "String"),
+                ("sample_source_hash", "String"),
+                ("sample_case_id_column", "String"),
+                ("sample_preview", "String"),
+            ]
         );
         assert!(
             recheck_scalar_declaration_suffix_incrementally(&previous, previous_source, source)
@@ -16389,7 +16459,7 @@ factor = 0.5
             "additional workflow statements require full analysis"
         );
         let member_dependent_suffix =
-            source.replace("base: Length [cm] = 180 cm", "base = designs.sample_count");
+            source.replace("factor = 0.75", "factor = designs.sample_count + 1");
         assert!(
             recheck_sampling_block_and_scalar_suffix_incrementally(
                 &previous,
@@ -16397,7 +16467,7 @@ factor = 0.5
                 &member_dependent_suffix,
             )
             .is_none(),
-            "sampling-member-dependent suffixes require full analysis"
+            "sample member access embedded in a larger expression requires full analysis"
         );
         let alias_method = source.replace("sample random", "sample latin_hypercube");
         assert!(

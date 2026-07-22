@@ -324,13 +324,16 @@ separate.
   reparses one root native `sample lhs|random|grid` binding and its attached
   multi-line `with` block, reruns count/seed/distribution/unit analysis, replaces
   the sampling binding plus `SampleGenerationInfo` and `WithBlockInfo` tails,
-  and reanalyzes an optional independent scalar suffix. Canonical method
+  and reanalyzes an optional suffix containing independent scalar declarations
+  and direct primitive sample metadata aliases. Canonical method
   changes, flat option additions/removals, distribution renames, compatible
   unit changes, sampling-only documents, and line shifts are supported while
-  the binding name remains stable. Invalid sampling specifications,
-  warning-producing compatibility aliases, nested option objects,
-  sample-member-dependent suffixes, and additional workflow statements use
-  full analysis.
+  the binding name remains stable. Direct `sample_count`, `parameter_count`,
+  `row_hash_count`, `method`, `generation`, `seed`, `status`, `source_hash`,
+  `case_id_column`, and `row_preview` aliases are supported.
+  Invalid sampling specifications, warning-producing compatibility aliases,
+  nested option objects, sample members embedded in larger expressions, and
+  additional workflow statements use full analysis.
   Axis metadata is rebuilt and cache records are rekeyed
   with the new source hash after a successful patch. The richer root-edit
   contract may retain unchanged supported `eng.*` module and static file

@@ -308,12 +308,15 @@ A fourth strict changed-block path reparses one native
 `with` block at absolute spans. It reruns native count, seed, distribution,
 bound, and unit analysis; replaces the exact sampling binding,
 `SampleGenerationInfo`, and `WithBlockInfo` records; and reanalyzes an optional
-independent scalar suffix. Canonical method changes, option
+suffix of independent scalar declarations and direct primitive aliases of
+`sample_count`, `parameter_count`, `row_hash_count`, `method`, `generation`,
+`seed`, `status`, `source_hash`, `case_id_column`, and `row_preview`. Canonical
+method changes, option
 additions/removals, distribution renames, unit changes, sampling-only
 documents, and line shifts are supported while the binding name remains
 stable. Invalid sampling specs, warning-producing aliases, nested option
-objects, sample-member-dependent suffixes, additional workflow statements, and
-stale sampling metadata select full analysis.
+objects, sample members embedded in larger expressions, additional workflow
+statements, and stale sampling metadata select full analysis.
 Axis metadata is rebuilt after the suffix patch, and cache records are rekeyed
 with the changed source hash. Suffix expressions cannot use preserved
 non-scalar values as scalar aliases or operands. Outside the strict changed-Args

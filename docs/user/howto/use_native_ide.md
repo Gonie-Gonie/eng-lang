@@ -130,12 +130,15 @@ Editor
   scalar suffix. A native `sample lhs|random|grid` owner followed by one flat
   multi-line `with` block can likewise reparse method, count, seed,
   distribution, bound, unit, option-count, and line changes, rebuild the
-  sampling metadata, and recheck an independent scalar suffix. Redacted CLI
+  sampling metadata, and recheck independent scalar declarations plus direct
+  primitive aliases of `sample_count`, `parameter_count`, `row_hash_count`,
+  `method`, `generation`, `seed`, `status`, `source_hash`, `case_id_column`, and
+  `row_preview`. Redacted CLI
   values, runtime-dependent or invalid defaults,
   invalid returns, side effects, policies or nested blocks, additional root
   functions/schemas, schema-dependent promotions, general workflow chains,
-  nested sampling options, sample-member-dependent suffixes, and unsupported
-  expression shapes select a normal full analysis.
+  nested sampling options, sample members embedded in larger expressions, and
+  unsupported expression shapes select a normal full analysis.
   A different selected file, modified import snapshot, broader syntax edit, or
   expired window receives a normal full analysis. Check and Run still force an
   immediate refresh. A fixed line-number gutter stays aligned with the editable

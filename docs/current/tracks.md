@@ -73,7 +73,8 @@ and next cleanup action.
   metadata and feed later scalar declarations. Separate changed-block paths
   reparse one root Args block, one root pure scalar function, one root schema,
   or one native sampling owner plus its flat `with` block, and reanalyze the
-  complete following independent scalar suffix in strict documents. This
+  complete following suffix of independent scalars and direct primitive sample
+  metadata aliases in strict documents. This
   includes Args field/default/unit changes with reproducible non-secret CLI
   overrides; function name/signature/unit/local/line-count changes; and schema
   name/column/type/unit/default/constraint/missing-policy changes; and canonical
@@ -82,9 +83,9 @@ and next cleanup action.
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system
   assembly ownership, then broaden changed-block parsing from
-  Args/function/schema/native-sampling + scalar suffixes to schema-dependent
-  promotions, sample-member-dependent continuations, and general workflow
-  blocks while keeping module API contracts and runtime behavior aligned.
+  Args/function/schema/native-sampling + supported suffixes to schema-dependent
+  promotions, sample metadata embedded in compound expressions, and downstream
+  workflow blocks while keeping module API contracts and runtime behavior aligned.
 
 ## T6 Uncertainty
 

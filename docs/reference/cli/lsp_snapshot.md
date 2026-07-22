@@ -754,10 +754,13 @@ retain full analysis. A fourth changed-block path reparses one native
 `with` block at absolute spans. It reruns count, seed, distribution-bound, and
 unit analysis; replaces the exact sampling inferred/typed/hover/type/unit,
 `SampleGenerationInfo`, and `WithBlockInfo` tails; and reanalyzes an optional
-independent scalar suffix. The sampling binding remains stable. Invalid
-sampling specs, warning-producing method aliases, nested options,
-sample-member-dependent suffixes, additional workflow statements, and stale
-sampling metadata retain full analysis. This richer root-edit contract may retain unchanged supported
+suffix of independent scalar declarations and direct primitive aliases of
+`sample_count`, `parameter_count`, `row_hash_count`, `method`, `generation`,
+`seed`, `status`, `source_hash`, `case_id_column`, and `row_preview`. The
+sampling binding remains stable. Invalid sampling specs,
+warning-producing method aliases, nested options, sample members embedded in
+larger expressions, additional workflow statements, and stale sampling
+metadata retain full analysis. This richer root-edit contract may retain unchanged supported
 `eng.*` module and static file imports after exact root line, span, kind, and
 status verification. Static imports additionally require the complete recursive
 path-to-source-ID registry to reproduce exactly. Preserved imported semantic
@@ -775,8 +778,8 @@ richer-prefix constructs are preserved without reparsing or semantic reanalysis.
 Open or watched import changes invalidate cached dependent reports before these
 paths are considered. Args, one pure scalar function, one schema, and one
 native sampling owner plus flat `with` block are the supported multi-line
-changed-block parses; schema-dependent promotions, sample-member-dependent
-continuations, and general workflow block recomputation remain outside this
+changed-block parses; schema-dependent promotions, compound sample-member
+expressions, and downstream workflow block recomputation remain outside this
 contract.
 
 This JSON contract is not a replacement for full LSP editor validation.

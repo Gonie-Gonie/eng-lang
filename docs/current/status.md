@@ -158,12 +158,13 @@ review material. It is not a broad solver claim.
   parallel column metadata, and rechecks a following scalar suffix. A fourth
   strict path reparses one native `sample lhs|random|grid` owner and its attached
   flat `with` block, reruns count/seed/distribution/unit analysis, replaces the
-  sampling records, and rechecks an independent scalar suffix. All four paths
+  sampling records, and rechecks independent scalar declarations plus direct
+  primitive sample metadata aliases. All four paths
   retain the original cache deadline. Redacted CLI values,
   runtime-dependent or invalid defaults, changed paths/import snapshots,
   schema-dependent promotions, general workflow chains, nested sampling
-  options, sample-member-dependent suffixes, invalid function/schema bodies,
-  and expired entries use full analysis.
+  options, sample members embedded in larger suffix expressions, invalid
+  function/schema bodies, and expired entries use full analysis.
 - Packaged editor-tooling binary plus an internal persistent VS Code stdio
   client for document sync, diagnostics, semantic tokens, typed signature help
   for user functions, zero-argument class-object methods, and compiler-owned
