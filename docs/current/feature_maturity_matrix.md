@@ -320,8 +320,9 @@ separate.
   Additional root schemas, invalid policies, schema-dependent promotions or
   workflows, changed imports, stale ownership, and unsupported nested blocks
   use full analysis.
-  A fourth `recheck_sampling_block_and_scalar_suffix_incrementally` entry point
-  reparses one root native `sample lhs|random|grid` binding and its attached
+  A fourth `recheck_sampling_block_incrementally` entry point first uses the
+  compatibility `recheck_sampling_block_and_scalar_suffix_incrementally`
+  path to reparse one root native `sample lhs|random|grid` binding and its attached
   multi-line `with` block, reruns count/seed/distribution/unit analysis, replaces
   the sampling binding plus `SampleGenerationInfo` and `WithBlockInfo` tails,
   and reanalyzes an optional suffix containing independent scalar declarations
@@ -331,9 +332,14 @@ separate.
   the binding name remains stable. Direct `sample_count`, `parameter_count`,
   `row_hash_count`, `method`, `generation`, `seed`, `status`, `source_hash`,
   `case_id_column`, and `row_preview` aliases are supported.
-  Invalid sampling specifications, warning-producing compatibility aliases,
-  nested option objects, sample members embedded in larger expressions, and
-  additional workflow statements use full analysis.
+  The integrated entry point also accepts an unchanged native workflow tail.
+  It locates and replaces the exact sampling records in place, preserving later
+  case-run, model, prediction, write, and DB records when all outside lines,
+  the block line/byte range, option keys, and parameter names/order/kinds/units
+  remain stable. Invalid sampling specifications, warning-producing
+  compatibility aliases, nested option objects, changed compound sample-member
+  expressions, byte-shifting blocks, parameter-contract edits, and changed
+  workflow statements use full analysis.
   Axis metadata is rebuilt and cache records are rekeyed
   with the new source hash after a successful patch. The richer root-edit
   contract may retain unchanged supported `eng.*` module and static file

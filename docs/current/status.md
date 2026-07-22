@@ -159,11 +159,16 @@ review material. It is not a broad solver claim.
   strict path reparses one native `sample lhs|random|grid` owner and its attached
   flat `with` block, reruns count/seed/distribution/unit analysis, replaces the
   sampling records, and rechecks independent scalar declarations plus direct
-  primitive sample metadata aliases. All four paths
+  primitive sample metadata aliases. The editor-facing
+  `recheck_sampling_block_incrementally` entry point can also preserve an
+  unchanged native workflow tail, including case-run, model, prediction, write,
+  and database records, when the sampling block keeps its line/byte range and
+  parameter names, order, kinds, and units. All four paths
   retain the original cache deadline. Redacted CLI values,
   runtime-dependent or invalid defaults, changed paths/import snapshots,
-  schema-dependent promotions, general workflow chains, nested sampling
-  options, sample members embedded in larger suffix expressions, invalid
+  schema-dependent promotions, changed or byte-shifted workflow tails, sampling
+  parameter-contract changes, nested sampling options, changed sample members
+  embedded in larger suffix expressions, invalid
   function/schema bodies, and expired entries use full analysis.
 - Packaged editor-tooling binary plus an internal persistent VS Code stdio
   client for document sync, diagnostics, semantic tokens, typed signature help

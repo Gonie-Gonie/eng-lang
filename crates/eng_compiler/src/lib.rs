@@ -1060,6 +1060,31 @@ pub fn recheck_schema_block_and_scalar_suffix_incrementally(
     )
 }
 
+/// Rechecks a changed native sampling block through the narrowest supported incremental path.
+///
+/// Integrations should prefer this entry point. It accepts the declaration-only scalar suffix
+/// handled by recheck_sampling_block_and_scalar_suffix_incrementally and also a strict workflow form
+/// where every line outside the sampling block is unchanged. The workflow-tail form preserves
+/// downstream case, model, write, and database records only when the block keeps the same line and
+/// byte range, option keys, distribution names, order, kinds, and units. Canonical method, count,
+/// seed, and bound values may change. Any ownership, parameter-contract, source-span, diagnostic, or
+/// stale-report ambiguity returns None for a normal full check.
+pub fn recheck_sampling_block_incrementally(
+    report: &CheckReport,
+    previous_source: &str,
+    source: &str,
+) -> Option<CheckReport> {
+    recheck_sampling_block_and_scalar_suffix_incrementally(report, previous_source, source).or_else(
+        || {
+            recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
+                report,
+                previous_source,
+                source,
+            )
+        },
+    )
+}
+
 /// Rechecks a changed native sampling workflow block and its scalar declaration suffix.
 ///
 /// The changed block must be one root `name = sample lhs|random|grid` declaration followed by one
@@ -1148,6 +1173,107 @@ pub fn recheck_sampling_block_and_scalar_suffix_incrementally(
             source_with_block_count: 1,
         }),
     )
+}
+
+fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
+    report: &CheckReport,
+    previous_source: &str,
+    source: &str,
+) -> Option<CheckReport> {
+    if report.source_hash != hash_text(previous_source)
+        || report.source_lines
+            != previous_source
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        || !report.diagnostics.is_empty()
+    {
+        return None;
+    }
+
+    let previous_lines = source::source_lines(previous_source);
+    let source_lines = source::source_lines(source);
+    if previous_lines.len() != source_lines.len()
+        || report.syntax_summary.lines != previous_lines.len()
+    {
+        return None;
+    }
+    let changed_index =
+        first_changed_source_line_index(previous_source, source, &previous_lines, &source_lines)?;
+    let previous_block = parse_incremental_sampling_block(&previous_lines, changed_index)?;
+    let source_block = parse_incremental_sampling_block(&source_lines, changed_index)?;
+    if previous_block.start_index != source_block.start_index
+        || previous_block.end_index != source_block.end_index
+        || previous_block.end_index >= previous_lines.len()
+        || changed_index < previous_block.start_index
+        || changed_index >= previous_block.end_index
+        || !incremental_source_line_ranges_equal(
+            previous_source,
+            source,
+            &previous_lines,
+            &source_lines,
+            previous_block.start_index,
+        )
+        || !incremental_source_line_suffixes_equal(
+            previous_source,
+            source,
+            &previous_lines,
+            &source_lines,
+            previous_block.end_index,
+        )
+        || source_line_boundary_offset(previous_source, &previous_lines, previous_block.end_index)?
+            != source_line_boundary_offset(source, &source_lines, source_block.end_index)?
+        || previous_block.ast_item_count != source_block.ast_item_count
+    {
+        return None;
+    }
+
+    let previous_sampling = analyze_incremental_sampling_block(&previous_block.program)?;
+    let source_sampling = analyze_incremental_sampling_block(&source_block.program)?;
+    if !incremental_sampling_workflow_contract_is_stable(&previous_sampling, &source_sampling) {
+        return None;
+    }
+    let offsets = incremental_sampling_workflow_record_offsets(report, &previous_sampling)?;
+    if report.semantic_program.axis_infos
+        != crate::stats::axis_infos(&report.semantic_program.typed_bindings)
+    {
+        return None;
+    }
+    let previous_cache =
+        cache::analyze_cache_records(&report.semantic_program, &report.source_hash);
+    if !previous_cache.diagnostics.is_empty()
+        || previous_cache.records != report.semantic_program.cache_records
+    {
+        return None;
+    }
+
+    let source_hash = hash_text(source);
+    let mut reused = report.clone();
+    reused.inferred_declarations[offsets.inferred] =
+        source_sampling.records.inferred_declarations[0].clone();
+    let semantic = &mut reused.semantic_program;
+    semantic.typed_bindings[offsets.typed] = source_sampling.records.typed_bindings[0].clone();
+    semantic.hover_hints[offsets.hover] = source_sampling.records.hover_hints[0].clone();
+    semantic.type_infos[offsets.type_info] = source_sampling.records.type_infos[0].clone();
+    semantic.unit_derivations[offsets.unit_derivation] =
+        source_sampling.records.unit_derivations[0].clone();
+    semantic.sample_generations[offsets.sample_generation] = source_sampling.generation;
+    semantic.with_blocks[offsets.with_block] = source_sampling.with_block;
+    semantic.axis_infos = crate::stats::axis_infos(&semantic.typed_bindings);
+    let cache_analysis = cache::analyze_cache_records(semantic, &source_hash);
+    if !cache_analysis.diagnostics.is_empty() {
+        return None;
+    }
+    semantic.cache_records = cache_analysis.records;
+
+    reused.syntax_summary.tokens = reused
+        .syntax_summary
+        .tokens
+        .checked_sub(previous_block.token_count)?
+        .checked_add(source_block.token_count)?;
+    reused.source_hash = source_hash;
+    reused.source_lines = source.lines().map(str::to_owned).collect();
+    Some(reused)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1537,6 +1663,105 @@ fn incremental_sampling_record_offsets(
             .get(offsets.with_block..)
             == Some(std::slice::from_ref(&replacement.previous_with_block)))
     .then_some(offsets)
+}
+
+fn incremental_sampling_workflow_contract_is_stable(
+    previous: &IncrementalSamplingBlockAnalysis,
+    source: &IncrementalSamplingBlockAnalysis,
+) -> bool {
+    let Some(previous_typed) = previous.records.typed_bindings.first() else {
+        return false;
+    };
+    let Some(source_typed) = source.records.typed_bindings.first() else {
+        return false;
+    };
+    previous.generation.binding == source.generation.binding
+        && previous.generation.line == source.generation.line
+        && previous_typed.name == source_typed.name
+        && previous_typed.semantic_type == source_typed.semantic_type
+        && previous_typed.is_top_level == source_typed.is_top_level
+        && previous.with_block.owner_line == source.with_block.owner_line
+        && previous.with_block.line == source.with_block.line
+        && previous.with_block.options.len() == source.with_block.options.len()
+        && previous
+            .with_block
+            .options
+            .iter()
+            .zip(&source.with_block.options)
+            .all(|(previous, source)| {
+                previous.key == source.key
+                    && previous.status == source.status
+                    && previous.line == source.line
+            })
+        && previous.generation.distributions.len() == source.generation.distributions.len()
+        && previous
+            .generation
+            .distributions
+            .iter()
+            .zip(&source.generation.distributions)
+            .all(|(previous, source)| {
+                previous.name == source.name
+                    && previous.kind == source.kind
+                    && previous.quantity_kind == source.quantity_kind
+                    && previous.display_unit == source.display_unit
+                    && previous.canonical_unit == source.canonical_unit
+                    && previous.line == source.line
+            })
+}
+
+fn incremental_sampling_workflow_record_offsets(
+    report: &CheckReport,
+    analysis: &IncrementalSamplingBlockAnalysis,
+) -> Option<IncrementalSamplingRecordOffsets> {
+    let records = &analysis.records;
+    if records.inferred_declarations.len() != 1
+        || records.typed_bindings.len() != 1
+        || records.hover_hints.len() != 1
+        || records.type_infos.len() != 1
+        || records.unit_derivations.len() != 1
+    {
+        return None;
+    }
+
+    Some(IncrementalSamplingRecordOffsets {
+        inferred: unique_record_index(
+            &report.inferred_declarations,
+            &records.inferred_declarations[0],
+        )?,
+        typed: unique_record_index(
+            &report.semantic_program.typed_bindings,
+            &records.typed_bindings[0],
+        )?,
+        hover: unique_record_index(
+            &report.semantic_program.hover_hints,
+            &records.hover_hints[0],
+        )?,
+        type_info: unique_record_index(
+            &report.semantic_program.type_infos,
+            &records.type_infos[0],
+        )?,
+        unit_derivation: unique_record_index(
+            &report.semantic_program.unit_derivations,
+            &records.unit_derivations[0],
+        )?,
+        sample_generation: unique_record_index(
+            &report.semantic_program.sample_generations,
+            &analysis.generation,
+        )?,
+        with_block: unique_record_index(
+            &report.semantic_program.with_blocks,
+            &analysis.with_block,
+        )?,
+    })
+}
+
+fn unique_record_index<T: PartialEq>(records: &[T], expected: &T) -> Option<usize> {
+    let mut matches = records
+        .iter()
+        .enumerate()
+        .filter_map(|(index, record)| (record == expected).then_some(index));
+    let index = matches.next()?;
+    matches.next().is_none().then_some(index)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2525,6 +2750,16 @@ fn parse_sampling_scalar_incremental_document(
     lines: &[source::SourceLine],
     changed_index: usize,
 ) -> Option<ParsedSamplingScalarDocument> {
+    let sampling = parse_incremental_sampling_block(lines, changed_index)?;
+    let suffix = parse_scalar_declaration_suffix(&lines[sampling.end_index..])?;
+
+    Some(ParsedSamplingScalarDocument { sampling, suffix })
+}
+
+fn parse_incremental_sampling_block(
+    lines: &[source::SourceLine],
+    changed_index: usize,
+) -> Option<ParsedIncrementalSamplingBlock> {
     let search_end = changed_index.min(lines.len().checked_sub(1)?);
     let mut sampling_start = None;
     for index in (0..=search_end).rev() {
@@ -2625,17 +2860,12 @@ fn parse_sampling_scalar_incremental_document(
     {
         return None;
     }
-    let suffix = parse_scalar_declaration_suffix(&lines[sampling_end..])?;
-
-    Some(ParsedSamplingScalarDocument {
-        sampling: ParsedIncrementalSamplingBlock {
-            program: sampling_program,
-            start_index: sampling_start,
-            end_index: sampling_end,
-            token_count: sampling_summary.tokens,
-            ast_item_count: sampling_summary.ast_items,
-        },
-        suffix,
+    Some(ParsedIncrementalSamplingBlock {
+        program: sampling_program,
+        start_index: sampling_start,
+        end_index: sampling_end,
+        token_count: sampling_summary.tokens,
+        ast_item_count: sampling_summary.ast_items,
     })
 }
 
@@ -4673,6 +4903,33 @@ fn incremental_source_line_ranges_equal(
                 && source_line_ending(previous_source, previous_lines, index)
                     == source_line_ending(source, source_lines, index)
         })
+}
+
+fn incremental_source_line_suffixes_equal(
+    previous_source: &str,
+    source: &str,
+    previous_lines: &[source::SourceLine],
+    source_lines: &[source::SourceLine],
+    start_index: usize,
+) -> bool {
+    previous_lines.len() == source_lines.len()
+        && start_index <= previous_lines.len()
+        && (start_index..previous_lines.len()).all(|index| {
+            previous_lines[index].text == source_lines[index].text
+                && source_line_ending(previous_source, previous_lines, index)
+                    == source_line_ending(source, source_lines, index)
+        })
+}
+
+fn source_line_boundary_offset(
+    source: &str,
+    lines: &[source::SourceLine],
+    index: usize,
+) -> Option<usize> {
+    lines
+        .get(index)
+        .map(|line| line.start)
+        .or_else(|| (index == lines.len()).then_some(source.len()))
 }
 
 fn source_line_ending<'a>(
@@ -16544,6 +16801,131 @@ factor = 0.5
             )
             .is_none(),
             "tampered sampling binding records must reject changed-block reuse"
+        );
+    }
+
+    #[test]
+    fn incrementally_rechecks_sampling_before_unchanged_native_workflow_tail() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/workflows/02_native_surrogate_case_workflow/main.eng");
+        let previous_source =
+            std::fs::read_to_string(&path).expect("native workflow 02 source should be readable");
+        let source = previous_source
+            .replacen(
+                "training_designs = sample lhs",
+                "training_designs = sample grid",
+                1,
+            )
+            .replacen("    count = 8", "    count = 6", 1)
+            .replacen("    seed = 42", "    seed = 7", 1)
+            .replacen(
+                "uniform(0.030 person/m2, 0.120 person/m2)",
+                "uniform(0.040 person/m2, 0.110 person/m2)",
+                1,
+            );
+        assert_eq!(
+            previous_source.len(),
+            source.len(),
+            "the strict workflow-tail fixture must preserve downstream byte offsets"
+        );
+
+        let previous = check_source(&path, &previous_source, &CheckOptions::default());
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected workflow 02 diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        assert!(
+            recheck_sampling_block_and_scalar_suffix_incrementally(
+                &previous,
+                &previous_source,
+                &source,
+            )
+            .is_none(),
+            "the scalar-suffix-only API must not claim the native workflow tail"
+        );
+
+        let reused = recheck_sampling_block_incrementally(&previous, &previous_source, &source)
+            .expect("workflow 02 should reuse its unchanged native workflow tail");
+        let fresh = check_source(&path, &source, &CheckOptions::default());
+        assert!(
+            fresh.diagnostics.is_empty(),
+            "unexpected changed workflow 02 diagnostics: {:#?}",
+            fresh.diagnostics
+        );
+        assert_fresh_equivalent(&reused, &fresh, &source);
+        assert_eq!(reused.semantic_program.sample_generations.len(), 2);
+        assert_eq!(reused.semantic_program.sample_generations[0].method, "grid");
+        assert_eq!(reused.semantic_program.sample_generations[0].count, 6);
+        assert_eq!(reused.semantic_program.sample_generations[0].seed, Some(7));
+        assert_eq!(
+            reused.semantic_program.sample_generations[1],
+            previous.semantic_program.sample_generations[1],
+            "the independent prediction sampling block must remain unchanged"
+        );
+        assert_eq!(
+            reused.semantic_program.case_runs, previous.semantic_program.case_runs,
+            "native case-run ownership must remain in the unchanged workflow tail"
+        );
+        assert_eq!(
+            reused.semantic_program.ml_infos, previous.semantic_program.ml_infos,
+            "native model ownership must remain in the unchanged workflow tail"
+        );
+        assert_eq!(
+            reused.semantic_program.db_reads, previous.semantic_program.db_reads,
+            "native database ownership must remain in the unchanged workflow tail"
+        );
+
+        let shifted_tail = previous_source.replacen("    count = 8", "    count = 12", 1);
+        assert!(
+            recheck_sampling_block_incrementally(&previous, &previous_source, &shifted_tail,)
+                .is_none(),
+            "a shifted workflow tail requires a full check until spans can be rebased"
+        );
+        let renamed_parameter =
+            previous_source.replacen("    cooling_cop =", "    cooling_eff =", 1);
+        assert_eq!(previous_source.len(), renamed_parameter.len());
+        assert!(
+            recheck_sampling_block_incrementally(&previous, &previous_source, &renamed_parameter,)
+                .is_none(),
+            "a changed sampling parameter contract must reanalyze the workflow"
+        );
+        let edited_tail = previous_source.replacen(
+            "native sampling/template/case-run/model/predict/db records",
+            "native sampling/template/case-run/model/predict/db pipeline",
+            1,
+        );
+        assert!(
+            recheck_sampling_block_incrementally(&previous, &previous_source, &edited_tail)
+                .is_none(),
+            "an edit in the preserved workflow tail must reject reuse"
+        );
+        let mut stale = previous.clone();
+        stale.semantic_program.sample_generations[0].count = 99;
+        assert!(
+            recheck_sampling_block_incrementally(&stale, &previous_source, &source).is_none(),
+            "stale sampling ownership metadata must reject workflow-tail reuse"
         );
     }
 

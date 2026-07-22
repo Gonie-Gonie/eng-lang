@@ -262,9 +262,21 @@ are supported while the sampling binding remains stable. Direct aliases of
 `sample_count`, `parameter_count`, `row_hash_count`, `method`, `generation`,
 `seed`, `status`, `source_hash`, `case_id_column`, and `row_preview` are retyped
 from the verified sample-table owner. Invalid
-sampling specifications, compatibility aliases that emit warnings, nested
-option objects, sample members embedded in larger expressions, and additional
-workflow statements fall back to a full check.
+  sampling specifications, compatibility aliases that emit warnings, nested
+  option objects, sample members embedded in larger expressions, and additional
+  workflow statements fall back to a full check in this compatibility path.
+
+The editor-facing `recheck_sampling_block_incrementally` entry point adds a
+second strict sampling shape for a line- and byte-range-stable block followed by
+an unchanged native workflow tail. It finds the old sampling records at unique
+indices and replaces only those records instead of truncating the semantic
+vectors. This preserves downstream case-run, model, prediction, write, and
+database ownership while regenerating axis metadata, cache keys, source hash,
+review JSON, and bytecode projections. Method, count, seed, and bound values may
+change, but option keys and parameter names, order, distribution kinds, quantity
+kinds, and units must remain stable. A shifted tail, stale/ambiguous ownership,
+parameter-contract edit, diagnostic, or any changed outside line falls back to
+a full check.
 
 The strict scalar-suffix recheck may preserve unchanged imported state-space,
 class-object, and component-graph prefixes only after replaying their source

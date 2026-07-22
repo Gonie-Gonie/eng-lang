@@ -303,7 +303,8 @@ additions/removals, schema-only documents, and line shifts are supported.
 Additional schemas, invalid policies, schema-dependent promotions or workflows,
 changed imports, stale ownership, and unsupported nested blocks select full
 analysis.
-A fourth strict changed-block path reparses one native
+A fourth integrated changed-block entry point,
+`recheck_sampling_block_incrementally`, reparses one native
 `name = sample lhs|random|grid` declaration and its attached flat multi-line
 `with` block at absolute spans. It reruns native count, seed, distribution,
 bound, and unit analysis; replaces the exact sampling binding,
@@ -316,7 +317,14 @@ additions/removals, distribution renames, unit changes, sampling-only
 documents, and line shifts are supported while the binding name remains
 stable. Invalid sampling specs, warning-producing aliases, nested option
 objects, sample members embedded in larger expressions, additional workflow
-statements, and stale sampling metadata select full analysis.
+statements, and stale sampling metadata select full analysis in the
+scalar-suffix compatibility path. The integrated entry point can instead
+preserve an unchanged native workflow tail when all outside lines, the block
+line/byte range, option keys, and parameter names/order/kinds/units remain
+stable. It replaces only the verified sampling records, retaining later
+case/model/prediction/write/DB ownership. Byte-shifting blocks,
+parameter-contract edits, changed workflow statements, diagnostics, or
+ambiguous records select full analysis.
 Axis metadata is rebuilt after the suffix patch, and cache records are rekeyed
 with the changed source hash. Suffix expressions cannot use preserved
 non-scalar values as scalar aliases or operands. Outside the strict changed-Args

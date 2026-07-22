@@ -13,8 +13,7 @@ use eng_compiler::{
     all_quantity_completions, all_unit_infos, bundled_module_registry, check_source,
     check_source_with_import_overrides, format_source,
     recheck_args_block_and_scalar_suffix_incrementally,
-    recheck_function_block_and_scalar_suffix_incrementally,
-    recheck_sampling_block_and_scalar_suffix_incrementally,
+    recheck_function_block_and_scalar_suffix_incrementally, recheck_sampling_block_incrementally,
     recheck_scalar_declaration_suffix_incrementally,
     recheck_schema_block_and_scalar_suffix_incrementally,
     retarget_check_report_for_token_stable_trivia, review_semantic_diff, CheckOptions, CheckReport,
@@ -689,13 +688,7 @@ fn incrementally_recheck_ide_analysis(
                 source,
             )
         })
-        .or_else(|| {
-            recheck_sampling_block_and_scalar_suffix_incrementally(
-                &cached.report,
-                &cached.source,
-                source,
-            )
-        })
+        .or_else(|| recheck_sampling_block_incrementally(&cached.report, &cached.source, source))
         .or_else(|| {
             recheck_scalar_declaration_suffix_incrementally(&cached.report, &cached.source, source)
         })
@@ -5361,7 +5354,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "recheck_args_block_and_scalar_suffix_incrementally",
         "recheck_function_block_and_scalar_suffix_incrementally",
         "recheck_schema_block_and_scalar_suffix_incrementally",
-        "recheck_sampling_block_and_scalar_suffix_incrementally",
+        "recheck_sampling_block_incrementally",
         "recheck_scalar_declaration_suffix_incrementally",
         "eng_lsp::signature_help_at",
         "eng_lsp::signature_help_lsp_json",
@@ -6109,6 +6102,75 @@ mod tests {
             validated_at,
             "the chained bounded recheck must not slide the hard validation deadline"
         );
+    }
+
+    #[test]
+    fn native_ide_reuses_sampling_blocks_before_workflow_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let state = IdeState::default();
+        let path = Path::new("native_ide_sampling_workflow_tail_cache.eng");
+        let documents = Vec::new();
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    cooling_cop = uniform(2.5, 5.0)\n",
+            "}\n",
+            "sample_count = designs.sample_count\n",
+            "print \"sample count = {sample_count}\"\n",
+        );
+        let source = concat!(
+            "designs = sample grid\n",
+            "with {\n",
+            "    count = 6\n",
+            "    seed = 7\n",
+            "    cooling_cop = uniform(2.8, 4.8)\n",
+            "}\n",
+            "sample_count = designs.sample_count\n",
+            "print \"sample count = {sample_count}\"\n",
+        );
+        assert_eq!(initial_source.len(), source.len());
+
+        let initial = ide_analysis_report(&state, path, initial_source, &documents)
+            .expect("initial sampling workflow analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached sampling workflow analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, path, source, &documents)
+            .expect("changed sampling workflow analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed sampling workflow analysis")
+                .validated_at,
+            validated_at,
+            "workflow-tail reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.sample_generations[0].method, "grid");
+        assert_eq!(reused.semantic_program.sample_generations[0].count, 6);
+        assert_eq!(reused.semantic_program.sample_generations[0].seed, Some(7));
+        assert_eq!(reused.semantic_program.prints.len(), 1);
     }
 
     #[test]
