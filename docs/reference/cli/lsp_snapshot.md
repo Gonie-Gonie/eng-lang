@@ -749,7 +749,15 @@ only supported scalar declarations after it. It reparses columns plus nested
 the parallel expected/typed/hover/type/unit records, and reanalyzes the scalar
 suffix. Additional schemas, invalid policies, schema-dependent promotions or
 workflows, changed imports, stale ownership, and unsupported nested blocks
-retain full analysis. This richer root-edit contract may retain unchanged supported
+retain full analysis. A fourth changed-block path reparses one native
+`name = sample lhs|random|grid` declaration and its attached multi-line flat
+`with` block at absolute spans. It reruns count, seed, distribution-bound, and
+unit analysis; replaces the exact sampling inferred/typed/hover/type/unit,
+`SampleGenerationInfo`, and `WithBlockInfo` tails; and reanalyzes an optional
+independent scalar suffix. The sampling binding remains stable. Invalid
+sampling specs, warning-producing method aliases, nested options,
+sample-member-dependent suffixes, additional workflow statements, and stale
+sampling metadata retain full analysis. This richer root-edit contract may retain unchanged supported
 `eng.*` module and static file imports after exact root line, span, kind, and
 status verification. Static imports additionally require the complete recursive
 path-to-source-ID registry to reproduce exactly. Preserved imported semantic
@@ -765,8 +773,10 @@ and class objects use full analysis. Only root import declaration lines are
 reparsed for verification; supported imported definitions and other
 richer-prefix constructs are preserved without reparsing or semantic reanalysis.
 Open or watched import changes invalidate cached dependent reports before these
-paths are considered. Args, one pure scalar function, and one schema are the
-supported multi-line changed-block parses; schema-dependent promotions and
-workflow block recomputation remain outside this contract.
+paths are considered. Args, one pure scalar function, one schema, and one
+native sampling owner plus flat `with` block are the supported multi-line
+changed-block parses; schema-dependent promotions, sample-member-dependent
+continuations, and general workflow block recomputation remain outside this
+contract.
 
 This JSON contract is not a replacement for full LSP editor validation.

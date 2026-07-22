@@ -249,6 +249,19 @@ atomically. Additional root schemas, invalid policies, schema-dependent
 promotions or workflows, changed imports, stale ownership, and unsupported
 nested blocks fall back to a full check.
 
+A fourth changed-block path owns one native sampling declaration,
+`name = sample lhs|random|grid`, its immediately attached multi-line `with`
+block, and an optional independent scalar suffix. The compiler reparses the
+sampling owner and flat options at absolute spans, reruns native count, seed,
+distribution, bound, and unit analysis, then replaces the matching inferred,
+typed, hover, type, unit, `SampleGenerationInfo`, and `WithBlockInfo` records
+before reanalyzing the scalar suffix. Canonical method changes, option
+additions/removals, distribution renames, unit changes, and block line shifts
+are supported while the sampling binding remains stable. Invalid sampling
+specifications, compatibility aliases that emit warnings, nested option
+objects, sample-member-dependent suffixes, and additional workflow statements
+fall back to a full check.
+
 The strict scalar-suffix recheck may preserve unchanged imported state-space,
 class-object, and component-graph prefixes only after replaying their source
 registry. State-space

@@ -250,11 +250,30 @@ pub(crate) fn parse_schema_missing_source_line(source_line: &SourceLine) -> Pars
     parse_source_line_in_context(source_line, ParseContext::SchemaMissing)
 }
 
+pub(crate) fn parse_top_level_source_line_with_owner(
+    source_line: &SourceLine,
+    owner_line: usize,
+) -> ParsedProgram {
+    parse_source_line_in_context_with_owner(source_line, ParseContext::TopLevel, Some(owner_line))
+}
+
+pub(crate) fn parse_with_source_line(source_line: &SourceLine, owner_line: usize) -> ParsedProgram {
+    parse_source_line_in_context_with_owner(source_line, ParseContext::With, Some(owner_line))
+}
+
 fn parse_source_line_in_context(source_line: &SourceLine, context: ParseContext) -> ParsedProgram {
+    parse_source_line_in_context_with_owner(source_line, context, None)
+}
+
+fn parse_source_line_in_context_with_owner(
+    source_line: &SourceLine,
+    context: ParseContext,
+    owner_line: Option<usize>,
+) -> ParsedProgram {
     let tokens = lex_line(source_line.line, source_line.start, &source_line.text);
     let mut items = Vec::new();
     if !tokens.is_empty() {
-        parse_line_items(&mut items, &tokens, &source_line.text, context, None);
+        parse_line_items(&mut items, &tokens, &source_line.text, context, owner_line);
     }
     ParsedProgram {
         lines: vec![ParsedLine {

@@ -12,6 +12,7 @@ use eng_compiler::{
     bundled_module_registry, check_source_with_import_overrides, format_source, parse_source,
     recheck_args_block_and_scalar_suffix_incrementally,
     recheck_function_block_and_scalar_suffix_incrementally,
+    recheck_sampling_block_and_scalar_suffix_incrementally,
     recheck_scalar_declaration_suffix_incrementally,
     recheck_schema_block_and_scalar_suffix_incrementally,
     retarget_check_report_for_token_stable_trivia, AstItem, CheckOptions, CheckReport,
@@ -1076,6 +1077,7 @@ struct DocumentAnalysisCache {
     args_block_reuses: usize,
     function_block_reuses: usize,
     schema_block_reuses: usize,
+    sampling_block_reuses: usize,
     scalar_declaration_reuses: usize,
 }
 
@@ -1238,6 +1240,30 @@ impl DocumentState {
         Some(analysis)
     }
 
+    fn recheck_sampling_block_and_scalar_suffix(
+        &self,
+        source: &str,
+    ) -> Option<CachedDocumentAnalysis> {
+        let mut cache = self
+            .analysis_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous = cache.analysis.as_ref()?;
+        let report = Arc::new(recheck_sampling_block_and_scalar_suffix_incrementally(
+            &previous.report,
+            &previous.source,
+            source,
+        )?);
+        let analysis = CachedDocumentAnalysis {
+            source: source.to_owned(),
+            report,
+            snapshot: None,
+        };
+        cache.analysis = Some(analysis.clone());
+        cache.sampling_block_reuses += 1;
+        Some(analysis)
+    }
+
     fn store_analysis(&self, analysis: &CachedDocumentAnalysis) {
         let mut cache = self
             .analysis_cache
@@ -1335,6 +1361,14 @@ impl DocumentState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .schema_block_reuses
+    }
+
+    #[cfg(test)]
+    fn sampling_block_reuse_count(&self) -> usize {
+        self.analysis_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .sampling_block_reuses
     }
 }
 
@@ -7050,6 +7084,9 @@ fn analysis_for_open_documents(
         if let Some(analysis) = state.recheck_schema_block_and_scalar_suffix(source) {
             return analysis;
         }
+        if let Some(analysis) = state.recheck_sampling_block_and_scalar_suffix(source) {
+            return analysis;
+        }
         if let Some(analysis) = state.recheck_scalar_declaration_suffix(source) {
             return analysis;
         }
@@ -11407,6 +11444,137 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&root).expect("schema block fixture should be removed");
+    }
+
+    #[test]
+    fn changed_sampling_blocks_use_incremental_compiler_recheck() {
+        let root = std::env::temp_dir().join(format!(
+            "eng_lsp_sampling_block_analysis_cache_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("sampling block fixture should be created");
+        let path = root.join("current.eng");
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    cooling_cop = uniform(2.5, 5.0)\n",
+            "}\n",
+            "base = 2 m\n",
+            "factor = 0.5\n",
+            "result = base * factor\n",
+        );
+        std::fs::write(&path, initial_source).expect("sampling block source should be written");
+        let path = path
+            .canonicalize()
+            .expect("sampling block source should exist");
+        let uri = file_uri_from_path(&path);
+        let mut documents = Documents::new();
+        documents.insert(
+            uri.clone(),
+            DocumentState::new(initial_source.to_owned(), Some(1)),
+        );
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, initial_source, &documents),
+            snapshot_for_source(&path, initial_source)
+        );
+        assert_eq!(documents[&uri].sampling_block_reuse_count(), 0);
+
+        let source = concat!(
+            "designs = sample random\n",
+            "with {\n",
+            "    count = 12\n",
+            "    seed = 84\n",
+            "    efficiency = uniform(2.8, 4.8)\n",
+            "    airflow = uniform(0.2 kg/s, 0.8 kg/s)\n",
+            "}\n",
+            "base: Length [cm] = 180 cm\n",
+            "factor = 0.75\n",
+            "result: Length [cm] = base * factor\n",
+        );
+        let change = json!({
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 2 },
+                "contentChanges": [{ "text": source }]
+            }
+        });
+        let (changed_uri, changed_state) = document_state_from_notification(&change, &documents)
+            .expect("sampling block edit should be accepted");
+        documents.insert(changed_uri.clone(), changed_state);
+        let affected = diagnostic_documents_after_change(&changed_uri, &documents);
+        invalidate_dependent_document_analyses(&changed_uri, &affected);
+        assert_eq!(
+            snapshot_for_open_documents(&path, source, &documents),
+            snapshot_for_source(&path, source)
+        );
+        assert_eq!(
+            documents[&uri].sampling_block_reuse_count(),
+            1,
+            "the changed sampling block should use its distinct compiler path"
+        );
+        assert_eq!(documents[&uri].args_block_reuse_count(), 0);
+        assert_eq!(documents[&uri].function_block_reuse_count(), 0);
+        assert_eq!(documents[&uri].schema_block_reuse_count(), 0);
+        assert_eq!(documents[&uri].scalar_binding_reuse_count(), 0);
+        {
+            let cache = documents[&uri]
+                .analysis_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let report = &cache
+                .analysis
+                .as_ref()
+                .expect("changed sampling analysis should be cached")
+                .report;
+            let generation = &report.semantic_program.sample_generations[0];
+            assert_eq!(generation.method, "random");
+            assert_eq!(generation.count, 12);
+            assert_eq!(generation.seed, Some(84));
+            assert_eq!(generation.distributions.len(), 2);
+            assert_eq!(
+                report
+                    .semantic_program
+                    .typed_bindings
+                    .iter()
+                    .find(|binding| binding.name == "result")
+                    .map(|binding| (
+                        binding.semantic_type.quantity_kind.as_str(),
+                        binding.semantic_type.display_unit.as_str(),
+                    )),
+                Some(("Length", "cm"))
+            );
+        }
+
+        let scalar_source = source.replace("180 cm", "190 cm");
+        let scalar_change = json!({
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 3 },
+                "contentChanges": [{ "text": scalar_source }]
+            }
+        });
+        let (changed_uri, changed_state) =
+            document_state_from_notification(&scalar_change, &documents)
+                .expect("scalar edit after sampling reuse should be accepted");
+        documents.insert(changed_uri.clone(), changed_state);
+        let affected = diagnostic_documents_after_change(&changed_uri, &documents);
+        invalidate_dependent_document_analyses(&changed_uri, &affected);
+        assert_eq!(
+            snapshot_for_open_documents(&path, &scalar_source, &documents),
+            snapshot_for_source(&path, &scalar_source)
+        );
+        assert_eq!(documents[&uri].sampling_block_reuse_count(), 1);
+        assert_eq!(
+            documents[&uri].scalar_binding_reuse_count(),
+            1,
+            "a later scalar-only edit should route back to the scalar suffix path"
+        );
+
+        std::fs::remove_dir_all(&root).expect("sampling block fixture should be removed");
     }
 
     #[test]

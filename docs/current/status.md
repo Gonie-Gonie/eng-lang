@@ -155,10 +155,14 @@ review material. It is not a broad solver claim.
   including function renames, scalar parameter/return type and unit changes,
   fast local additions/removals, and line shifts. A third strict path reparses
   one root schema, its columns, constraints, and missing policies, rebuilds all
-  parallel column metadata, and rechecks a following scalar suffix. All three
-  paths retain the original cache deadline. Redacted CLI values,
+  parallel column metadata, and rechecks a following scalar suffix. A fourth
+  strict path reparses one native `sample lhs|random|grid` owner and its attached
+  flat `with` block, reruns count/seed/distribution/unit analysis, replaces the
+  sampling records, and rechecks an independent scalar suffix. All four paths
+  retain the original cache deadline. Redacted CLI values,
   runtime-dependent or invalid defaults, changed paths/import snapshots,
-  schema-dependent promotions or workflows, invalid function/schema bodies,
+  schema-dependent promotions, general workflow chains, nested sampling
+  options, sample-member-dependent suffixes, invalid function/schema bodies,
   and expired entries use full analysis.
 - Packaged editor-tooling binary plus an internal persistent VS Code stdio
   client for document sync, diagnostics, semantic tokens, typed signature help
@@ -180,9 +184,10 @@ review material. It is not a broad solver claim.
   metadata must regenerate exactly, and isolated old-suffix analysis must match
   the report. Axis metadata is rebuilt and cache records are rekeyed with the
   new source hash after the patch. Separate strict changed-block paths reparse
-  one root Args block and its values, one pure scalar function, or one schema
-  with nested constraints/missing policies, then reanalyze every following
-  supported scalar declaration. Except for those paths and individually
+  one root Args block and its values, one pure scalar function, one schema with
+  nested constraints/missing policies, or one native sampling owner with its
+  flat `with` options, then reanalyze every following supported independent
+  scalar declaration. Except for those paths and individually
   verified root import declaration lines, richer prefix constructs are not
   reparsed or reanalyzed; suffix expressions cannot
   use preserved non-scalar bindings as aliases or operands, and edits inside

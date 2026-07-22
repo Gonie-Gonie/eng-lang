@@ -127,9 +127,14 @@ Editor
   deadline. A strict document with one root schema can likewise reparse schema
   names, columns, types, units, defaults, constraints, missing policies, and
   shifted lines, rebuild column hover/type metadata, and recheck a following
-  scalar suffix. Redacted CLI values, runtime-dependent or invalid defaults,
+  scalar suffix. A native `sample lhs|random|grid` owner followed by one flat
+  multi-line `with` block can likewise reparse method, count, seed,
+  distribution, bound, unit, option-count, and line changes, rebuild the
+  sampling metadata, and recheck an independent scalar suffix. Redacted CLI
+  values, runtime-dependent or invalid defaults,
   invalid returns, side effects, policies or nested blocks, additional root
-  functions/schemas, schema-dependent promotions/workflows, and unsupported
+  functions/schemas, schema-dependent promotions, general workflow chains,
+  nested sampling options, sample-member-dependent suffixes, and unsupported
   expression shapes select a normal full analysis.
   A different selected file, modified import snapshot, broader syntax edit, or
   expired window receives a normal full analysis. Check and Run still force an

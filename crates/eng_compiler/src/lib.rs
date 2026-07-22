@@ -831,6 +831,7 @@ pub fn recheck_args_block_and_scalar_suffix_incrementally(
         }),
         None,
         None,
+        None,
     )
 }
 
@@ -949,6 +950,7 @@ pub fn recheck_function_block_and_scalar_suffix_incrementally(
             source_local_count: source_document.function.local_count,
         }),
         None,
+        None,
     )
 }
 
@@ -1053,6 +1055,97 @@ pub fn recheck_schema_block_and_scalar_suffix_incrementally(
             source_schema_count: 1,
             previous_column_count: previous_document.schema.column_count,
             source_column_count: source_document.schema.column_count,
+        }),
+        None,
+    )
+}
+
+/// Rechecks a changed native sampling workflow block and its scalar declaration suffix.
+///
+/// The changed block must be one root `name = sample lhs|random|grid` declaration followed by one
+/// multi-line `with` block. Count, seed, distribution names, bounds, units, canonical methods, option
+/// cardinality, block line counts, and independent scalar suffix edits are reparsed and analyzed by
+/// the compiler. The sampling binding name remains stable so preserved prefix and suffix ownership
+/// cannot silently change.
+///
+/// Invalid sampling specifications, nested option values, member-dependent suffix expressions,
+/// edits outside the sampling block and scalar suffix, stale metadata, and unsupported workflow
+/// shapes return `None` for a normal full check.
+pub fn recheck_sampling_block_and_scalar_suffix_incrementally(
+    report: &CheckReport,
+    previous_source: &str,
+    source: &str,
+) -> Option<CheckReport> {
+    if report.source_hash != hash_text(previous_source)
+        || report.source_lines
+            != previous_source
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+    {
+        return None;
+    }
+
+    let previous_lines = source::source_lines(previous_source);
+    let source_lines = source::source_lines(source);
+    if report.syntax_summary.lines != previous_lines.len() {
+        return None;
+    }
+    let changed_index =
+        first_changed_source_line_index(previous_source, source, &previous_lines, &source_lines)?;
+    let previous_document =
+        parse_sampling_scalar_incremental_document(&previous_lines, changed_index)?;
+    let source_document = parse_sampling_scalar_incremental_document(&source_lines, changed_index)?;
+    if previous_document.sampling.start_index != source_document.sampling.start_index
+        || changed_index < previous_document.sampling.start_index
+        || changed_index >= previous_document.sampling.end_index
+        || changed_index >= source_document.sampling.end_index
+        || !incremental_source_line_ranges_equal(
+            previous_source,
+            source,
+            &previous_lines,
+            &source_lines,
+            previous_document.sampling.start_index,
+        )
+    {
+        return None;
+    }
+
+    let previous_sampling =
+        analyze_incremental_sampling_block(&previous_document.sampling.program)?;
+    let source_sampling = analyze_incremental_sampling_block(&source_document.sampling.program)?;
+    if previous_sampling.generation.binding != source_sampling.generation.binding {
+        return None;
+    }
+
+    recheck_parsed_scalar_declaration_suffix(
+        report,
+        source,
+        hash_text(source),
+        &source_lines,
+        IncrementalScalarDeclarationMode::Any,
+        None,
+        &previous_lines[..previous_document.sampling.end_index],
+        &previous_document.suffix,
+        &source_document.suffix,
+        None,
+        None,
+        None,
+        Some(IncrementalSamplingBlockReplacement {
+            previous_records: previous_sampling.records,
+            source_records: source_sampling.records,
+            previous_generation: previous_sampling.generation,
+            source_generation: source_sampling.generation,
+            previous_with_block: previous_sampling.with_block,
+            source_with_block: source_sampling.with_block,
+            previous_token_count: previous_document.sampling.token_count,
+            source_token_count: source_document.sampling.token_count,
+            previous_ast_item_count: previous_document.sampling.ast_item_count,
+            source_ast_item_count: source_document.sampling.ast_item_count,
+            previous_fast_binding_count: 1,
+            source_fast_binding_count: 1,
+            previous_with_block_count: 1,
+            source_with_block_count: 1,
         }),
     )
 }
@@ -1186,6 +1279,7 @@ fn recheck_scalar_declaration_suffix_incrementally_with_mode(
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -1241,6 +1335,37 @@ struct IncrementalSchemaBlockReplacement {
     source_column_count: usize,
 }
 
+struct IncrementalSamplingSemanticRecords {
+    inferred_declarations: Vec<InferredDeclaration>,
+    typed_bindings: Vec<TypedBinding>,
+    hover_hints: Vec<HoverHint>,
+    type_infos: Vec<TypeInfo>,
+    unit_derivations: Vec<UnitDerivation>,
+}
+
+struct IncrementalSamplingBlockAnalysis {
+    records: IncrementalSamplingSemanticRecords,
+    generation: SampleGenerationInfo,
+    with_block: WithBlockInfo,
+}
+
+struct IncrementalSamplingBlockReplacement {
+    previous_records: IncrementalSamplingSemanticRecords,
+    source_records: IncrementalSamplingSemanticRecords,
+    previous_generation: SampleGenerationInfo,
+    source_generation: SampleGenerationInfo,
+    previous_with_block: WithBlockInfo,
+    source_with_block: WithBlockInfo,
+    previous_token_count: usize,
+    source_token_count: usize,
+    previous_ast_item_count: usize,
+    source_ast_item_count: usize,
+    previous_fast_binding_count: usize,
+    source_fast_binding_count: usize,
+    previous_with_block_count: usize,
+    source_with_block_count: usize,
+}
+
 #[derive(Clone, Copy)]
 struct IncrementalSchemaRecordOffsets {
     expected: usize,
@@ -1248,6 +1373,17 @@ struct IncrementalSchemaRecordOffsets {
     hover: usize,
     type_info: usize,
     unit_derivation: usize,
+}
+
+#[derive(Clone, Copy)]
+struct IncrementalSamplingRecordOffsets {
+    inferred: usize,
+    typed: usize,
+    hover: usize,
+    type_info: usize,
+    unit_derivation: usize,
+    sample_generation: usize,
+    with_block: usize,
 }
 
 fn incremental_schema_records_have_count(
@@ -1320,6 +1456,89 @@ fn incremental_schema_record_offsets(
     .then_some(offsets)
 }
 
+fn incremental_sampling_record_offsets(
+    report: &CheckReport,
+    suffix_offsets: IncrementalScalarRecordOffsets,
+    replacement: &IncrementalSamplingBlockReplacement,
+) -> Option<IncrementalSamplingRecordOffsets> {
+    if replacement.previous_records.inferred_declarations.len() != 1
+        || replacement.previous_records.typed_bindings.len() != 1
+        || replacement.previous_records.hover_hints.len() != 1
+        || replacement.previous_records.type_infos.len() != 1
+        || replacement.previous_records.unit_derivations.len() != 1
+        || replacement.source_records.inferred_declarations.len() != 1
+        || replacement.source_records.typed_bindings.len() != 1
+        || replacement.source_records.hover_hints.len() != 1
+        || replacement.source_records.type_infos.len() != 1
+        || replacement.source_records.unit_derivations.len() != 1
+    {
+        return None;
+    }
+    let offsets = IncrementalSamplingRecordOffsets {
+        inferred: suffix_offsets
+            .inferred
+            .checked_sub(replacement.previous_records.inferred_declarations.len())?,
+        typed: suffix_offsets
+            .typed
+            .checked_sub(replacement.previous_records.typed_bindings.len())?,
+        hover: suffix_offsets
+            .hover
+            .checked_sub(replacement.previous_records.hover_hints.len())?,
+        type_info: suffix_offsets
+            .type_info
+            .checked_sub(replacement.previous_records.type_infos.len())?,
+        unit_derivation: suffix_offsets
+            .unit_derivation
+            .checked_sub(replacement.previous_records.unit_derivations.len())?,
+        sample_generation: report
+            .semantic_program
+            .sample_generations
+            .len()
+            .checked_sub(1)?,
+        with_block: report.semantic_program.with_blocks.len().checked_sub(1)?,
+    };
+    (report
+        .inferred_declarations
+        .get(offsets.inferred..suffix_offsets.inferred)
+        == Some(
+            replacement
+                .previous_records
+                .inferred_declarations
+                .as_slice(),
+        )
+        && report
+            .semantic_program
+            .typed_bindings
+            .get(offsets.typed..suffix_offsets.typed)
+            == Some(replacement.previous_records.typed_bindings.as_slice())
+        && report
+            .semantic_program
+            .hover_hints
+            .get(offsets.hover..suffix_offsets.hover)
+            == Some(replacement.previous_records.hover_hints.as_slice())
+        && report
+            .semantic_program
+            .type_infos
+            .get(offsets.type_info..suffix_offsets.type_info)
+            == Some(replacement.previous_records.type_infos.as_slice())
+        && report
+            .semantic_program
+            .unit_derivations
+            .get(offsets.unit_derivation..suffix_offsets.unit_derivation)
+            == Some(replacement.previous_records.unit_derivations.as_slice())
+        && report
+            .semantic_program
+            .sample_generations
+            .get(offsets.sample_generation..)
+            == Some(std::slice::from_ref(&replacement.previous_generation))
+        && report
+            .semantic_program
+            .with_blocks
+            .get(offsets.with_block..)
+            == Some(std::slice::from_ref(&replacement.previous_with_block)))
+    .then_some(offsets)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn recheck_parsed_scalar_declaration_suffix(
     report: &CheckReport,
@@ -1334,7 +1553,11 @@ fn recheck_parsed_scalar_declaration_suffix(
     args_replacement: Option<IncrementalArgsBlockReplacement>,
     function_replacement: Option<IncrementalFunctionBlockReplacement>,
     schema_replacement: Option<IncrementalSchemaBlockReplacement>,
+    sampling_replacement: Option<IncrementalSamplingBlockReplacement>,
 ) -> Option<CheckReport> {
+    if schema_replacement.is_some() && sampling_replacement.is_some() {
+        return None;
+    }
     let previous_annotated_declaration_count = previous_suffix
         .explicit_declaration_count
         .checked_add(previous_suffix.const_declaration_count)?;
@@ -1377,6 +1600,15 @@ fn recheck_parsed_scalar_declaration_suffix(
     };
     let schema_record_offsets = if let Some(replacement) = schema_replacement.as_ref() {
         Some(incremental_schema_record_offsets(
+            report,
+            record_offsets,
+            replacement,
+        )?)
+    } else {
+        None
+    };
+    let sampling_record_offsets = if let Some(replacement) = sampling_replacement.as_ref() {
+        Some(incremental_sampling_record_offsets(
             report,
             record_offsets,
             replacement,
@@ -1447,8 +1679,9 @@ fn recheck_parsed_scalar_declaration_suffix(
     let scalar_prefix_environment =
         incremental_scalar_prefix_environment(&report.semantic_program, prefix_typed_bindings)?;
     let mut source_names = HashSet::new();
-    if !scalar_prefix_environment
+    if !prefix_typed_bindings
         .iter()
+        .filter(|binding| binding.is_top_level)
         .all(|binding| source_names.insert(binding.name.as_str()))
         || !source_suffix
             .declarations
@@ -1509,9 +1742,16 @@ fn recheck_parsed_scalar_declaration_suffix(
         !incremental_rich_prefix_owns_workflow_line(report, record_offsets)
     };
     let mut reused = report.clone();
-    reused
-        .inferred_declarations
-        .truncate(record_offsets.inferred);
+    reused.inferred_declarations.truncate(
+        sampling_record_offsets
+            .map(|offsets| offsets.inferred)
+            .unwrap_or(record_offsets.inferred),
+    );
+    if let Some(replacement) = sampling_replacement.as_ref() {
+        reused
+            .inferred_declarations
+            .extend(replacement.source_records.inferred_declarations.clone());
+    }
     reused
         .inferred_declarations
         .extend(source_analysis.inferred_declarations);
@@ -1534,9 +1774,14 @@ fn recheck_parsed_scalar_declaration_suffix(
     semantic.typed_bindings.truncate(
         schema_record_offsets
             .map(|offsets| offsets.typed)
+            .or_else(|| sampling_record_offsets.map(|offsets| offsets.typed))
             .unwrap_or(record_offsets.typed),
     );
     if let Some(replacement) = schema_replacement.as_ref() {
+        semantic
+            .typed_bindings
+            .extend(replacement.source_records.typed_bindings.clone());
+    } else if let Some(replacement) = sampling_replacement.as_ref() {
         semantic
             .typed_bindings
             .extend(replacement.source_records.typed_bindings.clone());
@@ -1547,9 +1792,14 @@ fn recheck_parsed_scalar_declaration_suffix(
     semantic.hover_hints.truncate(
         schema_record_offsets
             .map(|offsets| offsets.hover)
+            .or_else(|| sampling_record_offsets.map(|offsets| offsets.hover))
             .unwrap_or(record_offsets.hover),
     );
     if let Some(replacement) = schema_replacement.as_ref() {
+        semantic
+            .hover_hints
+            .extend(replacement.source_records.hover_hints.clone());
+    } else if let Some(replacement) = sampling_replacement.as_ref() {
         semantic
             .hover_hints
             .extend(replacement.source_records.hover_hints.clone());
@@ -1558,9 +1808,14 @@ fn recheck_parsed_scalar_declaration_suffix(
     semantic.type_infos.truncate(
         schema_record_offsets
             .map(|offsets| offsets.type_info)
+            .or_else(|| sampling_record_offsets.map(|offsets| offsets.type_info))
             .unwrap_or(record_offsets.type_info),
     );
     if let Some(replacement) = schema_replacement.as_ref() {
+        semantic
+            .type_infos
+            .extend(replacement.source_records.type_infos.clone());
+    } else if let Some(replacement) = sampling_replacement.as_ref() {
         semantic
             .type_infos
             .extend(replacement.source_records.type_infos.clone());
@@ -1569,9 +1824,14 @@ fn recheck_parsed_scalar_declaration_suffix(
     semantic.unit_derivations.truncate(
         schema_record_offsets
             .map(|offsets| offsets.unit_derivation)
+            .or_else(|| sampling_record_offsets.map(|offsets| offsets.unit_derivation))
             .unwrap_or(record_offsets.unit_derivation),
     );
     if let Some(replacement) = schema_replacement.as_ref() {
+        semantic
+            .unit_derivations
+            .extend(replacement.source_records.unit_derivations.clone());
+    } else if let Some(replacement) = sampling_replacement.as_ref() {
         semantic
             .unit_derivations
             .extend(replacement.source_records.unit_derivations.clone());
@@ -1615,6 +1875,18 @@ fn recheck_parsed_scalar_declaration_suffix(
             replacement.source_column_count,
         )
     });
+    let sampling_syntax_delta = sampling_replacement.as_ref().map(|replacement| {
+        (
+            replacement.previous_token_count,
+            replacement.source_token_count,
+            replacement.previous_ast_item_count,
+            replacement.source_ast_item_count,
+            replacement.previous_fast_binding_count,
+            replacement.source_fast_binding_count,
+            replacement.previous_with_block_count,
+            replacement.source_with_block_count,
+        )
+    });
     if let Some(replacement) = args_replacement {
         semantic.args_blocks = replacement.args_blocks;
         semantic.arg_values = replacement.arg_values;
@@ -1627,6 +1899,17 @@ fn recheck_parsed_scalar_declaration_suffix(
     }
     if let Some(replacement) = schema_replacement {
         semantic.schemas = replacement.schemas;
+    }
+    if let Some(replacement) = sampling_replacement {
+        let offsets = sampling_record_offsets?;
+        semantic
+            .sample_generations
+            .truncate(offsets.sample_generation);
+        semantic
+            .sample_generations
+            .push(replacement.source_generation);
+        semantic.with_blocks.truncate(offsets.with_block);
+        semantic.with_blocks.push(replacement.source_with_block);
     }
     semantic.axis_infos = crate::stats::axis_infos(&semantic.typed_bindings);
     let cache_analysis = cache::analyze_cache_records(semantic, &source_hash);
@@ -1664,6 +1947,16 @@ fn recheck_parsed_scalar_declaration_suffix(
         previous_schema_columns,
         source_schema_columns,
     ) = schema_syntax_delta.unwrap_or((0, 0, 0, 0, 0, 0, 0, 0));
+    let (
+        previous_sampling_tokens,
+        source_sampling_tokens,
+        previous_sampling_ast_items,
+        source_sampling_ast_items,
+        previous_sampling_fast_bindings,
+        source_sampling_fast_bindings,
+        previous_sampling_with_blocks,
+        source_sampling_with_blocks,
+    ) = sampling_syntax_delta.unwrap_or((0, 0, 0, 0, 0, 0, 0, 0));
     reused.syntax_summary.tokens = reused
         .syntax_summary
         .tokens
@@ -1672,12 +1965,14 @@ fn recheck_parsed_scalar_declaration_suffix(
                 .token_count
                 .checked_add(previous_args_tokens)?
                 .checked_add(previous_function_tokens)?
-                .checked_add(previous_schema_tokens)?,
+                .checked_add(previous_schema_tokens)?
+                .checked_add(previous_sampling_tokens)?,
         )?
         .checked_add(source_suffix.token_count)?
         .checked_add(source_args_tokens)?
         .checked_add(source_function_tokens)?
-        .checked_add(source_schema_tokens)?;
+        .checked_add(source_schema_tokens)?
+        .checked_add(source_sampling_tokens)?;
     reused.syntax_summary.ast_items = reused
         .syntax_summary
         .ast_items
@@ -1687,12 +1982,14 @@ fn recheck_parsed_scalar_declaration_suffix(
                 .len()
                 .checked_add(previous_args_ast_items)?
                 .checked_add(previous_function_ast_items)?
-                .checked_add(previous_schema_ast_items)?,
+                .checked_add(previous_schema_ast_items)?
+                .checked_add(previous_sampling_ast_items)?,
         )?
         .checked_add(source_suffix.declarations.len())?
         .checked_add(source_args_ast_items)?
         .checked_add(source_function_ast_items)?
-        .checked_add(source_schema_ast_items)?;
+        .checked_add(source_schema_ast_items)?
+        .checked_add(source_sampling_ast_items)?;
     reused.syntax_summary.args_blocks = reused
         .syntax_summary
         .args_blocks
@@ -1709,10 +2006,12 @@ fn recheck_parsed_scalar_declaration_suffix(
         .checked_sub(
             previous_suffix
                 .fast_binding_count
-                .checked_add(previous_function_locals)?,
+                .checked_add(previous_function_locals)?
+                .checked_add(previous_sampling_fast_bindings)?,
         )?
         .checked_add(source_suffix.fast_binding_count)?
-        .checked_add(source_function_locals)?;
+        .checked_add(source_function_locals)?
+        .checked_add(source_sampling_fast_bindings)?;
     reused.syntax_summary.functions = reused
         .syntax_summary
         .functions
@@ -1723,6 +2022,11 @@ fn recheck_parsed_scalar_declaration_suffix(
         .schemas
         .checked_sub(previous_schemas)?
         .checked_add(source_schemas)?;
+    reused.syntax_summary.with_blocks = reused
+        .syntax_summary
+        .with_blocks
+        .checked_sub(previous_sampling_with_blocks)?
+        .checked_add(source_sampling_with_blocks)?;
     reused.syntax_summary.explicit_declarations = reused
         .syntax_summary
         .explicit_declarations
@@ -1835,6 +2139,19 @@ struct ParsedIncrementalSchemaBlock {
 struct ParsedSchemaScalarDocument {
     prefix: ParsedScalarDeclarationPrefix,
     schema: ParsedIncrementalSchemaBlock,
+    suffix: ParsedScalarDeclarationSuffix,
+}
+
+struct ParsedIncrementalSamplingBlock {
+    program: ParsedProgram,
+    start_index: usize,
+    end_index: usize,
+    token_count: usize,
+    ast_item_count: usize,
+}
+
+struct ParsedSamplingScalarDocument {
+    sampling: ParsedIncrementalSamplingBlock,
     suffix: ParsedScalarDeclarationSuffix,
 }
 
@@ -2194,6 +2511,124 @@ fn parse_schema_scalar_incremental_document(
     })
 }
 
+fn parse_sampling_scalar_incremental_document(
+    lines: &[source::SourceLine],
+    changed_index: usize,
+) -> Option<ParsedSamplingScalarDocument> {
+    let search_end = changed_index.min(lines.len().checked_sub(1)?);
+    let mut sampling_start = None;
+    for index in (0..=search_end).rev() {
+        let parsed = parser::parse_top_level_source_line(lines.get(index)?);
+        let [AstItem::FastBinding(binding)] = parsed.items.as_slice() else {
+            continue;
+        };
+        if binding.context == ParseContext::TopLevel
+            && binding.promotion.is_none()
+            && binding.db_read.is_none()
+            && binding.expression.trim_start().starts_with("sample ")
+            && incremental_brace_delta(&parsed.lines.first()?.tokens)? == 0
+        {
+            sampling_start = Some(index);
+            break;
+        }
+    }
+    let sampling_start = sampling_start?;
+    let mut sampling_program = parser::parse_top_level_source_line(lines.get(sampling_start)?);
+    let [AstItem::FastBinding(owner)] = sampling_program.items.as_slice() else {
+        return None;
+    };
+    let owner_line = owner.line;
+
+    let mut with_start = None;
+    for (index, line) in lines.iter().enumerate().skip(sampling_start + 1) {
+        let mut parsed = parser::parse_top_level_source_line_with_owner(line, owner_line);
+        let tokens = &parsed.lines.first()?.tokens;
+        if tokens.is_empty() {
+            sampling_program.lines.append(&mut parsed.lines);
+            continue;
+        }
+        if !matches!(
+            tokens.as_slice(),
+            [
+                Token {
+                    kind: TokenKind::Keyword(Keyword::With),
+                    ..
+                },
+                Token {
+                    kind: TokenKind::Symbol(Symbol::LBrace),
+                    ..
+                }
+            ]
+        ) || !matches!(
+            parsed.items.as_slice(),
+            [AstItem::WithBlock(block)] if block.owner_line == Some(owner_line)
+        ) {
+            return None;
+        }
+        sampling_program.lines.append(&mut parsed.lines);
+        sampling_program.items.append(&mut parsed.items);
+        with_start = Some(index);
+        break;
+    }
+    let with_start = with_start?;
+
+    let mut sampling_end = None;
+    for (index, line) in lines.iter().enumerate().skip(with_start + 1) {
+        let mut parsed = parser::parse_with_source_line(line, owner_line);
+        let tokens = &parsed.lines.first()?.tokens;
+        let delta = incremental_brace_delta(tokens)?;
+        if delta == -1 {
+            if !parsed.items.is_empty()
+                || tokens.len() != 1
+                || !matches!(tokens[0].kind, TokenKind::Symbol(Symbol::RBrace))
+            {
+                return None;
+            }
+            sampling_program.lines.append(&mut parsed.lines);
+            sampling_end = Some(index + 1);
+            break;
+        }
+        if delta != 0
+            || (tokens.is_empty() && !parsed.items.is_empty())
+            || (!tokens.is_empty()
+                && !matches!(
+                    parsed.items.as_slice(),
+                    [AstItem::WithOption(option)] if option.owner_line == Some(owner_line)
+                ))
+        {
+            return None;
+        }
+        sampling_program.lines.append(&mut parsed.lines);
+        sampling_program.items.append(&mut parsed.items);
+    }
+    let sampling_end = sampling_end?;
+    let sampling_summary = sampling_program.summary();
+    if sampling_summary.fast_bindings != 1
+        || sampling_summary.with_blocks != 1
+        || sampling_program.items.len() != sampling_summary.ast_items
+        || !sampling_program.items.iter().all(|item| {
+            matches!(
+                item,
+                AstItem::FastBinding(_) | AstItem::WithBlock(_) | AstItem::WithOption(_)
+            )
+        })
+    {
+        return None;
+    }
+    let suffix = parse_scalar_declaration_suffix(&lines[sampling_end..])?;
+
+    Some(ParsedSamplingScalarDocument {
+        sampling: ParsedIncrementalSamplingBlock {
+            program: sampling_program,
+            start_index: sampling_start,
+            end_index: sampling_end,
+            token_count: sampling_summary.tokens,
+            ast_item_count: sampling_summary.ast_items,
+        },
+        suffix,
+    })
+}
+
 fn incremental_brace_delta(tokens: &[Token]) -> Option<i32> {
     tokens
         .iter()
@@ -2345,6 +2780,116 @@ fn analyze_incremental_schema_block(
     output.semantic_program.axis_infos = empty.axis_infos.clone();
     output.semantic_program.workflow = empty.workflow.clone();
     (output.semantic_program == empty).then_some(IncrementalSchemaBlockAnalysis { schema, records })
+}
+
+fn analyze_incremental_sampling_block(
+    program: &ParsedProgram,
+) -> Option<IncrementalSamplingBlockAnalysis> {
+    let mut output = semantic::analyze(program);
+    if !output.diagnostics.is_empty() {
+        return None;
+    }
+    let records = IncrementalSamplingSemanticRecords {
+        inferred_declarations: std::mem::take(&mut output.inferred_declarations),
+        typed_bindings: std::mem::take(&mut output.semantic_program.typed_bindings),
+        hover_hints: std::mem::take(&mut output.semantic_program.hover_hints),
+        type_infos: std::mem::take(&mut output.semantic_program.type_infos),
+        unit_derivations: std::mem::take(&mut output.semantic_program.unit_derivations),
+    };
+    let mut generations = std::mem::take(&mut output.semantic_program.sample_generations);
+    let mut with_blocks = std::mem::take(&mut output.semantic_program.with_blocks);
+    if records.inferred_declarations.len() != 1
+        || records.typed_bindings.len() != 1
+        || records.hover_hints.len() != 1
+        || records.type_infos.len() != 1
+        || records.unit_derivations.len() != 1
+        || generations.len() != 1
+        || with_blocks.len() != 1
+    {
+        return None;
+    }
+    let generation = generations.pop()?;
+    let with_block = with_blocks.pop()?;
+    let inferred = records.inferred_declarations.first()?;
+    let typed = records.typed_bindings.first()?;
+    let hover = records.hover_hints.first()?;
+    let type_info = records.type_infos.first()?;
+    let derivation = records.unit_derivations.first()?;
+    let first_line = program.lines.first()?.line;
+    let last_line = program.lines.last()?.line;
+    let source_id = SourceSpan::ROOT_SOURCE_ID;
+    let mut distribution_names = HashSet::new();
+    if generation.binding.trim().is_empty()
+        || generation.binding != inferred.name
+        || generation.binding != typed.name
+        || generation.binding != hover.name
+        || generation.binding != type_info.name
+        || generation.binding != derivation.name
+        || generation.binding_span != typed.span
+        || generation.binding_span != hover.span
+        || generation.binding_span != type_info.span
+        || generation.expression != inferred.expression
+        || generation.expression_span != inferred.expression_span
+        || generation.binding_span.source_id != source_id
+        || generation.expression_span.source_id != source_id
+        || generation.line != first_line
+        || generation.line != inferred.line
+        || generation.line != typed.line
+        || generation.line != hover.line
+        || generation.line != type_info.line
+        || generation.line != derivation.line
+        || !matches!(generation.method.as_str(), "lhs" | "random" | "grid")
+        || generation.count == 0
+        || generation.distributions.is_empty()
+        || generation.status != "declared"
+        || typed.semantic_type.quantity_kind != "Table[Sample]"
+        || !typed.is_top_level
+        || type_info.source != TypeInfoSource::Inferred
+        || with_block.owner_line != Some(generation.line)
+        || with_block.line <= generation.line
+        || with_block.line > last_line
+        || with_block.span.source_id != source_id
+        || with_block.options.is_empty()
+        || with_block.options.iter().any(|option| {
+            option.line <= with_block.line
+                || option.line > last_line
+                || option.key_span.source_id != source_id
+                || option.value_span.source_id != source_id
+                || option.key_span.line != option.line
+                || option.value_span.line != option.line
+                || option.status != "accepted"
+        })
+        || generation.distributions.iter().any(|distribution| {
+            !distribution_names.insert(distribution.name.as_str())
+                || distribution.line <= with_block.line
+                || distribution.line > last_line
+                || distribution.key_span.source_id != source_id
+                || distribution.value_span.source_id != source_id
+                || distribution.key_span.line != distribution.line
+                || distribution.value_span.line != distribution.line
+                || distribution.quantity_kind.trim().is_empty()
+                || distribution.display_unit.trim().is_empty()
+                || distribution.canonical_unit.trim().is_empty()
+                || !distribution.lower.is_finite()
+                || !distribution.upper.is_finite()
+                || distribution.lower > distribution.upper
+        })
+    {
+        return None;
+    }
+
+    let empty = semantic::analyze(&ParsedProgram {
+        lines: Vec::new(),
+        items: Vec::new(),
+    })
+    .semantic_program;
+    output.semantic_program.axis_infos = empty.axis_infos.clone();
+    output.semantic_program.workflow = empty.workflow.clone();
+    (output.semantic_program == empty).then_some(IncrementalSamplingBlockAnalysis {
+        records,
+        generation,
+        with_block,
+    })
 }
 
 fn analyze_incremental_args_block(program: &ParsedProgram) -> Option<Vec<ArgsBlockInfo>> {
@@ -15651,6 +16196,284 @@ factor = 0.5
             )
             .is_none(),
             "tampered schema column records must reject changed-block reuse"
+        );
+    }
+
+    #[test]
+    fn incrementally_rechecks_changed_sampling_blocks_and_scalar_dependents() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    cooling_cop = uniform(2.5, 5.0)\n",
+            "    load = uniform(5 kW, 15 kW)\n",
+            "}\n",
+            "\n",
+            "base = 2 m\n",
+            "factor = 0.5\n",
+            "adjusted = base * factor\n",
+        );
+        let source = concat!(
+            "designs = sample random\n",
+            "with {\n",
+            "    count = 12\n",
+            "    seed = 84\n",
+            "    efficiency = uniform(2.8, 4.8)\n",
+            "    load = uniform(5000 W, 12000 W)\n",
+            "    airflow = uniform(0.2 kg/s, 0.8 kg/s)\n",
+            "}\n",
+            "\n",
+            "base: Length [cm] = 180 cm\n",
+            "factor = 0.75\n",
+            "adjusted: Length [cm] = base * factor\n",
+        );
+        let previous = check_source(
+            "incremental-changed-sampling.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous sampling diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        let fresh = check_source(
+            "incremental-changed-sampling.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            fresh.diagnostics.is_empty(),
+            "unexpected changed sampling diagnostics: {:#?}",
+            fresh.diagnostics
+        );
+        let reused = recheck_sampling_block_and_scalar_suffix_incrementally(
+            &previous,
+            previous_source,
+            source,
+        )
+        .expect("the changed sampling block and scalar suffix should be rechecked");
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(reused.syntax_summary.with_blocks, 1);
+        assert_eq!(reused.syntax_summary.fast_bindings, 2);
+        assert_eq!(reused.syntax_summary.explicit_declarations, 2);
+        let generation = &reused.semantic_program.sample_generations[0];
+        assert_eq!(generation.binding, "designs");
+        assert_eq!(generation.method, "random");
+        assert_eq!(generation.count, 12);
+        assert_eq!(generation.seed, Some(84));
+        assert_eq!(generation.distributions.len(), 3);
+        assert_eq!(generation.distributions[0].name, "efficiency");
+        assert_eq!(generation.distributions[2].quantity_kind, "MassFlowRate");
+        assert_eq!(
+            reused
+                .semantic_program
+                .typed_bindings
+                .iter()
+                .find(|binding| binding.name == "adjusted")
+                .map(|binding| (
+                    binding.semantic_type.quantity_kind.as_str(),
+                    binding.semantic_type.display_unit.as_str(),
+                    binding.line,
+                )),
+            Some(("Length", "cm", 12))
+        );
+        assert!(
+            recheck_scalar_declaration_suffix_incrementally(&previous, previous_source, source)
+                .is_none(),
+            "the scalar-only API must not claim ownership of a sampling edit"
+        );
+
+        let sampling_only_previous = concat!(
+            "samples = sample lhs\n",
+            "with {\n",
+            "    count = 2\n",
+            "    seed = 7\n",
+            "    value = uniform(1, 2)\n",
+            "}\n",
+        );
+        let sampling_only_source = concat!(
+            "samples = sample grid\n",
+            "with {\n",
+            "    count = 3\n",
+            "    value = uniform(0, 1)\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+        );
+        let sampling_only_report = check_source(
+            "incremental-sampling-only.eng",
+            sampling_only_previous,
+            &CheckOptions::default(),
+        );
+        let sampling_only_reused = recheck_sampling_block_and_scalar_suffix_incrementally(
+            &sampling_only_report,
+            sampling_only_previous,
+            sampling_only_source,
+        )
+        .expect("a sampling-only document should support option removal and addition");
+        let sampling_only_fresh = check_source(
+            "incremental-sampling-only.eng",
+            sampling_only_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(
+            &sampling_only_reused,
+            &sampling_only_fresh,
+            sampling_only_source,
+        );
+
+        let invalid_count = source.replace("count = 12", "count = 0");
+        assert!(
+            recheck_sampling_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &invalid_count,
+            )
+            .is_none(),
+            "invalid sample counts require full analysis"
+        );
+        let nested_option = source.replace(
+            "    airflow = uniform(0.2 kg/s, 0.8 kg/s)\n",
+            "    ranges = {\n        airflow = uniform(0.2 kg/s, 0.8 kg/s)\n    }\n",
+        );
+        assert!(
+            recheck_sampling_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &nested_option,
+            )
+            .is_none(),
+            "nested sampling options remain outside the strict block parser"
+        );
+        let renamed_binding = source.replace("designs = sample", "updated = sample");
+        assert!(
+            recheck_sampling_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &renamed_binding,
+            )
+            .is_none(),
+            "sampling binding renames require full analysis"
+        );
+        let extra_workflow =
+            source.replace("\nbase: Length", "\nprint \"sampling ready\"\nbase: Length");
+        assert!(
+            recheck_sampling_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &extra_workflow,
+            )
+            .is_none(),
+            "additional workflow statements require full analysis"
+        );
+        let member_dependent_suffix =
+            source.replace("base: Length [cm] = 180 cm", "base = designs.sample_count");
+        assert!(
+            recheck_sampling_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &member_dependent_suffix,
+            )
+            .is_none(),
+            "sampling-member-dependent suffixes require full analysis"
+        );
+        let alias_method = source.replace("sample random", "sample latin_hypercube");
+        assert!(
+            recheck_sampling_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &alias_method,
+            )
+            .is_none(),
+            "warning-producing compatibility aliases require full analysis"
+        );
+        let prefix_edit = format!("# changed prefix\n{source}");
+        assert!(
+            recheck_sampling_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &prefix_edit,
+            )
+            .is_none(),
+            "edits before the sampling owner require full analysis"
+        );
+
+        let scalar_only_edit = source.replace("180 cm", "190 cm");
+        assert!(
+            recheck_sampling_block_and_scalar_suffix_incrementally(
+                &reused,
+                source,
+                &scalar_only_edit,
+            )
+            .is_none(),
+            "a scalar-only edit belongs to the scalar suffix path"
+        );
+        let scalar_only_reused =
+            recheck_scalar_declaration_suffix_incrementally(&reused, source, &scalar_only_edit)
+                .expect("the existing scalar path should handle a later scalar-only edit");
+        let scalar_only_fresh = check_source(
+            "incremental-changed-sampling.eng",
+            &scalar_only_edit,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&scalar_only_reused, &scalar_only_fresh, &scalar_only_edit);
+
+        let mut stale_generation = previous.clone();
+        stale_generation.semantic_program.sample_generations[0].count = 99;
+        assert!(
+            recheck_sampling_block_and_scalar_suffix_incrementally(
+                &stale_generation,
+                previous_source,
+                source,
+            )
+            .is_none(),
+            "tampered sampling metadata must reject changed-block reuse"
+        );
+        let mut stale_with_block = previous.clone();
+        stale_with_block.semantic_program.with_blocks[0].options[0].value = "99".to_owned();
+        assert!(
+            recheck_sampling_block_and_scalar_suffix_incrementally(
+                &stale_with_block,
+                previous_source,
+                source,
+            )
+            .is_none(),
+            "tampered with-block metadata must reject changed-block reuse"
+        );
+        let mut stale_parallel_record = previous.clone();
+        stale_parallel_record.semantic_program.typed_bindings[0]
+            .semantic_type
+            .quantity_kind = "Table[Other]".to_owned();
+        assert!(
+            recheck_sampling_block_and_scalar_suffix_incrementally(
+                &stale_parallel_record,
+                previous_source,
+                source,
+            )
+            .is_none(),
+            "tampered sampling binding records must reject changed-block reuse"
         );
     }
 

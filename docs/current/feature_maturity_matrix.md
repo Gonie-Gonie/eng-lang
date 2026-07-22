@@ -320,6 +320,17 @@ separate.
   Additional root schemas, invalid policies, schema-dependent promotions or
   workflows, changed imports, stale ownership, and unsupported nested blocks
   use full analysis.
+  A fourth `recheck_sampling_block_and_scalar_suffix_incrementally` entry point
+  reparses one root native `sample lhs|random|grid` binding and its attached
+  multi-line `with` block, reruns count/seed/distribution/unit analysis, replaces
+  the sampling binding plus `SampleGenerationInfo` and `WithBlockInfo` tails,
+  and reanalyzes an optional independent scalar suffix. Canonical method
+  changes, flat option additions/removals, distribution renames, compatible
+  unit changes, sampling-only documents, and line shifts are supported while
+  the binding name remains stable. Invalid sampling specifications,
+  warning-producing compatibility aliases, nested option objects,
+  sample-member-dependent suffixes, and additional workflow statements use
+  full analysis.
   Axis metadata is rebuilt and cache records are rekeyed
   with the new source hash after a successful patch. The richer root-edit
   contract may retain unchanged supported `eng.*` module and static file
@@ -415,7 +426,7 @@ separate.
   after caret or document changes, and shares a compiler report with live
   checks. During a hard two-second validity window, exact inputs reuse the same
   report and eligible token-stable trivia, final scalar-declaration suffix, or
-  strict Args/function/schema-block plus following scalar edits use the
+  strict Args/function/schema/native-sampling-block plus following scalar edits use the
   compiler's bounded incremental recheck. Path, dirty-import, unsupported-edit,
   and TTL changes use full analysis.
   The older fast-binding-only and explicit-declaration-only APIs are mode-limited
