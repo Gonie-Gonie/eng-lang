@@ -225,6 +225,18 @@ axis/cache state, review JSON, and bytecode therefore change as one verified
 transaction. Runtime-dependent/invalid defaults, redacted CLI overrides, and
 non-scalar suffix statements fall back to a full check.
 
+A second changed-block path accepts unchanged supported imports, exactly one
+root brace-delimited pure scalar `fn`, and an optional suffix containing only
+supported scalar declarations. It reparses the function header, parameters,
+fast local bindings, return, and closing line at their absolute source
+positions, then semantically reanalyzes the function and every dependent suffix
+declaration. Function renames, scalar parameter/return type and unit changes,
+local additions/removals, and line shifts are supported. Function and scalar
+semantic vectors, syntax/function/local counts, workflow line, axis/cache state,
+review JSON, and bytecode are patched atomically. Invalid returns, side effects,
+additional root functions, changed imports, stale source ownership, or other
+block shapes fall back to a full check.
+
 The strict scalar-suffix recheck may preserve unchanged imported state-space,
 class-object, and component-graph prefixes only after replaying their source
 registry. State-space

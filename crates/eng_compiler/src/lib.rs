@@ -829,6 +829,124 @@ pub fn recheck_args_block_and_scalar_suffix_incrementally(
             previous_field_count: previous_document.args.field_count,
             source_field_count: source_document.args.field_count,
         }),
+        None,
+    )
+}
+
+/// Rechecks a changed root scalar function block and its dependent scalar declaration suffix.
+///
+/// This path accepts unchanged supported imports and trivia, exactly one pure root function with
+/// registered scalar parameter and return quantities, then only top-level fast, explicit, or
+/// `const` scalar declarations. The complete function block is reparsed with absolute source spans
+/// and semantically rebuilt before the suffix is reanalyzed against the new function signature.
+///
+/// Function renames, parameter/return type and unit changes, local scalar arithmetic changes, block
+/// line-count changes, and coordinated dependent suffix edits are accepted only when the old
+/// function exactly matches the prior report and both results remain diagnostic-free. Multiple
+/// functions, side effects, unresolved locals or returns, edited imports, unsupported suffix
+/// statements, stale metadata, and invalid call sites return `None` for a normal full check.
+pub fn recheck_function_block_and_scalar_suffix_incrementally(
+    report: &CheckReport,
+    previous_source: &str,
+    source: &str,
+) -> Option<CheckReport> {
+    if report.source_hash != hash_text(previous_source)
+        || report.source_lines
+            != previous_source
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+    {
+        return None;
+    }
+
+    let previous_lines = source::source_lines(previous_source);
+    let source_lines = source::source_lines(source);
+    if report.syntax_summary.lines != previous_lines.len() {
+        return None;
+    }
+    let changed_index =
+        first_changed_source_line_index(previous_source, source, &previous_lines, &source_lines)?;
+    let previous_document = parse_function_scalar_incremental_document(&previous_lines)?;
+    let source_document = parse_function_scalar_incremental_document(&source_lines)?;
+    if previous_document.function.start_index != source_document.function.start_index
+        || changed_index < previous_document.function.start_index
+        || changed_index >= previous_document.function.end_index
+        || changed_index >= source_document.function.end_index
+        || previous_document.prefix.imports != source_document.prefix.imports
+        || previous_document.prefix.token_count != source_document.prefix.token_count
+        || !incremental_source_line_ranges_equal(
+            previous_source,
+            source,
+            &previous_lines,
+            &source_lines,
+            previous_document.function.start_index,
+        )
+        || !report.semantic_program.environment_dependencies.is_empty()
+    {
+        return None;
+    }
+
+    let previous_function =
+        analyze_incremental_function_block(&previous_document.function.program)?;
+    let source_function = analyze_incremental_function_block(&source_document.function.program)?;
+    let root_function_offset = report
+        .semantic_program
+        .functions
+        .iter()
+        .position(|function| function.span.is_root_source())?;
+    let imported_functions = report
+        .semantic_program
+        .functions
+        .get(..root_function_offset)?;
+    let root_functions = report
+        .semantic_program
+        .functions
+        .get(root_function_offset..)?;
+    let imported_source_ids = report
+        .source_files
+        .iter()
+        .skip(1)
+        .map(|source| source.source_id)
+        .collect::<HashSet<_>>();
+    if root_functions != std::slice::from_ref(&previous_function)
+        || imported_functions
+            .iter()
+            .any(|function| function.span.is_root_source())
+        || !imported_functions.iter().all(|function| {
+            imported_scalar_function_supports_incremental_recheck(function, &imported_source_ids)
+        })
+        || imported_functions
+            .iter()
+            .any(|function| function.name == source_function.name)
+    {
+        return None;
+    }
+    let mut source_functions = imported_functions.to_vec();
+    source_functions.push(source_function);
+
+    recheck_parsed_scalar_declaration_suffix(
+        report,
+        source,
+        hash_text(source),
+        &source_lines,
+        IncrementalScalarDeclarationMode::Any,
+        None,
+        &previous_lines[..previous_document.function.end_index],
+        &previous_document.suffix,
+        &source_document.suffix,
+        None,
+        Some(IncrementalFunctionBlockReplacement {
+            functions: source_functions,
+            previous_token_count: previous_document.function.token_count,
+            source_token_count: source_document.function.token_count,
+            previous_ast_item_count: previous_document.function.ast_item_count,
+            source_ast_item_count: source_document.function.ast_item_count,
+            previous_function_count: 1,
+            source_function_count: 1,
+            previous_local_count: previous_document.function.local_count,
+            source_local_count: source_document.function.local_count,
+        }),
     )
 }
 
@@ -959,6 +1077,7 @@ fn recheck_scalar_declaration_suffix_incrementally_with_mode(
         &previous_suffix,
         &source_suffix,
         None,
+        None,
     )
 }
 
@@ -975,6 +1094,18 @@ struct IncrementalArgsBlockReplacement {
     source_field_count: usize,
 }
 
+struct IncrementalFunctionBlockReplacement {
+    functions: Vec<FunctionInfo>,
+    previous_token_count: usize,
+    source_token_count: usize,
+    previous_ast_item_count: usize,
+    source_ast_item_count: usize,
+    previous_function_count: usize,
+    source_function_count: usize,
+    previous_local_count: usize,
+    source_local_count: usize,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn recheck_parsed_scalar_declaration_suffix(
     report: &CheckReport,
@@ -987,6 +1118,7 @@ fn recheck_parsed_scalar_declaration_suffix(
     previous_suffix: &ParsedScalarDeclarationSuffix,
     source_suffix: &ParsedScalarDeclarationSuffix,
     args_replacement: Option<IncrementalArgsBlockReplacement>,
+    function_replacement: Option<IncrementalFunctionBlockReplacement>,
 ) -> Option<CheckReport> {
     let previous_annotated_declaration_count = previous_suffix
         .explicit_declaration_count
@@ -1114,11 +1246,15 @@ fn recheck_parsed_scalar_declaration_suffix(
         .as_ref()
         .map(|replacement| replacement.args_blocks.as_slice())
         .unwrap_or(&report.semantic_program.args_blocks);
+    let source_functions = function_replacement
+        .as_ref()
+        .map(|replacement| replacement.functions.as_slice())
+        .unwrap_or(&report.semantic_program.functions);
     let source_analysis = semantic::analyze_incremental_scalar_declarations(
         &source_suffix.program,
         &scalar_prefix_environment,
         source_args_blocks,
-        &report.semantic_program.functions,
+        source_functions,
         &report.semantic_program.classes,
         &report.semantic_program.class_objects,
     )?;
@@ -1188,12 +1324,27 @@ fn recheck_parsed_scalar_declaration_suffix(
             replacement.source_field_count,
         )
     });
+    let function_syntax_delta = function_replacement.as_ref().map(|replacement| {
+        (
+            replacement.previous_token_count,
+            replacement.source_token_count,
+            replacement.previous_ast_item_count,
+            replacement.source_ast_item_count,
+            replacement.previous_function_count,
+            replacement.source_function_count,
+            replacement.previous_local_count,
+            replacement.source_local_count,
+        )
+    });
     if let Some(replacement) = args_replacement {
         semantic.args_blocks = replacement.args_blocks;
         semantic.arg_values = replacement.arg_values;
         if !uncertainty::resolved_argument_diagnostics(semantic).is_empty() {
             return None;
         }
+    }
+    if let Some(replacement) = function_replacement {
+        semantic.functions = replacement.functions;
     }
     semantic.axis_infos = crate::stats::axis_infos(&semantic.typed_bindings);
     let cache_analysis = cache::analyze_cache_records(semantic, &source_hash);
@@ -1211,16 +1362,28 @@ fn recheck_parsed_scalar_declaration_suffix(
         previous_args_fields,
         source_args_fields,
     ) = args_syntax_delta.unwrap_or((0, 0, 0, 0, 0, 0, 0, 0));
+    let (
+        previous_function_tokens,
+        source_function_tokens,
+        previous_function_ast_items,
+        source_function_ast_items,
+        previous_functions,
+        source_functions,
+        previous_function_locals,
+        source_function_locals,
+    ) = function_syntax_delta.unwrap_or((0, 0, 0, 0, 0, 0, 0, 0));
     reused.syntax_summary.tokens = reused
         .syntax_summary
         .tokens
         .checked_sub(
             previous_suffix
                 .token_count
-                .checked_add(previous_args_tokens)?,
+                .checked_add(previous_args_tokens)?
+                .checked_add(previous_function_tokens)?,
         )?
         .checked_add(source_suffix.token_count)?
-        .checked_add(source_args_tokens)?;
+        .checked_add(source_args_tokens)?
+        .checked_add(source_function_tokens)?;
     reused.syntax_summary.ast_items = reused
         .syntax_summary
         .ast_items
@@ -1228,10 +1391,12 @@ fn recheck_parsed_scalar_declaration_suffix(
             previous_suffix
                 .declarations
                 .len()
-                .checked_add(previous_args_ast_items)?,
+                .checked_add(previous_args_ast_items)?
+                .checked_add(previous_function_ast_items)?,
         )?
         .checked_add(source_suffix.declarations.len())?
-        .checked_add(source_args_ast_items)?;
+        .checked_add(source_args_ast_items)?
+        .checked_add(source_function_ast_items)?;
     reused.syntax_summary.args_blocks = reused
         .syntax_summary
         .args_blocks
@@ -1245,8 +1410,18 @@ fn recheck_parsed_scalar_declaration_suffix(
     reused.syntax_summary.fast_bindings = reused
         .syntax_summary
         .fast_bindings
-        .checked_sub(previous_suffix.fast_binding_count)?
-        .checked_add(source_suffix.fast_binding_count)?;
+        .checked_sub(
+            previous_suffix
+                .fast_binding_count
+                .checked_add(previous_function_locals)?,
+        )?
+        .checked_add(source_suffix.fast_binding_count)?
+        .checked_add(source_function_locals)?;
+    reused.syntax_summary.functions = reused
+        .syntax_summary
+        .functions
+        .checked_sub(previous_functions)?
+        .checked_add(source_functions)?;
     reused.syntax_summary.explicit_declarations = reused
         .syntax_summary
         .explicit_declarations
@@ -1324,6 +1499,21 @@ struct ParsedIncrementalArgsBlock {
 struct ParsedArgsScalarDocument {
     prefix: ParsedScalarDeclarationPrefix,
     args: ParsedIncrementalArgsBlock,
+    suffix: ParsedScalarDeclarationSuffix,
+}
+
+struct ParsedIncrementalFunctionBlock {
+    program: ParsedProgram,
+    start_index: usize,
+    end_index: usize,
+    token_count: usize,
+    ast_item_count: usize,
+    local_count: usize,
+}
+
+struct ParsedFunctionScalarDocument {
+    prefix: ParsedScalarDeclarationPrefix,
+    function: ParsedIncrementalFunctionBlock,
     suffix: ParsedScalarDeclarationSuffix,
 }
 
@@ -1413,6 +1603,97 @@ fn parse_args_scalar_incremental_document(
     })
 }
 
+fn parse_function_scalar_incremental_document(
+    lines: &[source::SourceLine],
+) -> Option<ParsedFunctionScalarDocument> {
+    let mut function_start = None;
+    for (index, line) in lines.iter().enumerate() {
+        let parsed = parser::parse_top_level_source_line(line);
+        if parsed.lines.first()?.tokens.is_empty() {
+            continue;
+        }
+        match parsed.items.as_slice() {
+            [AstItem::Import(import)] if incremental_import_is_supported(import) => {}
+            [AstItem::Function(_)] => {
+                function_start = Some(index);
+                break;
+            }
+            _ => return None,
+        }
+    }
+    let function_start = function_start?;
+    let prefix = parse_scalar_declaration_prefix(&lines[..function_start])?;
+    if prefix.fast_binding_count != 0
+        || prefix.explicit_declaration_count != 0
+        || prefix.const_declaration_count != 0
+    {
+        return None;
+    }
+
+    let header = parser::parse_top_level_source_line(lines.get(function_start)?);
+    if !matches!(header.items.as_slice(), [AstItem::Function(_)])
+        || incremental_brace_delta(&header.lines.first()?.tokens)? != 1
+    {
+        return None;
+    }
+    let mut function_program = header;
+    let mut depth = 1i32;
+    let mut function_end = None;
+    for (index, line) in lines.iter().enumerate().skip(function_start + 1) {
+        let mut parsed = parser::parse_function_source_line(line);
+        let tokens = &parsed.lines.first()?.tokens;
+        let delta = incremental_brace_delta(tokens)?;
+        let next_depth = depth.checked_add(delta)?;
+        if next_depth == 0 {
+            if !parsed.items.is_empty()
+                || tokens.len() != 1
+                || !matches!(tokens[0].kind, TokenKind::Symbol(Symbol::RBrace))
+            {
+                return None;
+            }
+            function_program.lines.append(&mut parsed.lines);
+            function_end = Some(index + 1);
+            break;
+        }
+        if next_depth != 1
+            || (tokens.is_empty() && !parsed.items.is_empty())
+            || (!tokens.is_empty()
+                && !matches!(
+                    parsed.items.as_slice(),
+                    [AstItem::FastBinding(_)] | [AstItem::Return(_)]
+                ))
+        {
+            return None;
+        }
+        function_program.lines.append(&mut parsed.lines);
+        function_program.items.append(&mut parsed.items);
+        depth = next_depth;
+    }
+    let function_end = function_end?;
+    let function_summary = function_program.summary();
+    let expected_ast_items = function_summary.fast_bindings.checked_add(2)?;
+    if function_summary.functions != 1
+        || function_summary.ast_items != expected_ast_items
+        || function_program.items.len() != function_summary.ast_items
+    {
+        return None;
+    }
+    let suffix = parse_scalar_declaration_suffix(&lines[function_end..])?;
+
+    Some(ParsedFunctionScalarDocument {
+        prefix,
+        function: ParsedIncrementalFunctionBlock {
+            program: function_program,
+            start_index: function_start,
+            end_index: function_end,
+            token_count: function_summary.tokens,
+            ast_item_count: function_summary.ast_items,
+            local_count: function_summary.fast_bindings,
+        },
+        suffix,
+    })
+}
+
 fn incremental_brace_delta(tokens: &[Token]) -> Option<i32> {
     tokens
         .iter()
@@ -1421,6 +1702,51 @@ fn incremental_brace_delta(tokens: &[Token]) -> Option<i32> {
             TokenKind::Symbol(Symbol::RBrace) => depth.checked_sub(1),
             _ => Some(depth),
         })
+}
+
+fn analyze_incremental_function_block(program: &ParsedProgram) -> Option<FunctionInfo> {
+    let mut output = semantic::analyze(program);
+    if !output.diagnostics.is_empty() || !output.inferred_declarations.is_empty() {
+        return None;
+    }
+    let mut functions = std::mem::take(&mut output.semantic_program.functions);
+    if functions.len() != 1 {
+        return None;
+    }
+    let function = functions.pop()?;
+    let source_id = SourceSpan::ROOT_SOURCE_ID;
+    if function.span.source_id != source_id
+        || function.line != function.span.line
+        || function.return_type_span.source_id != source_id
+        || function
+            .return_unit_span
+            .is_some_and(|span| span.source_id != source_id)
+        || function
+            .return_expression_span
+            .is_none_or(|span| span.source_id != source_id)
+        || function.parameters.iter().any(|parameter| {
+            parameter.span.source_id != source_id
+                || parameter.type_span.source_id != source_id
+                || parameter
+                    .unit_span
+                    .is_some_and(|span| span.source_id != source_id)
+        })
+        || function
+            .locals
+            .iter()
+            .any(|local| local.span.source_id != source_id || local.line != local.span.line)
+        || !incremental_scalar_function_contract_matches_registry(&function)
+    {
+        return None;
+    }
+
+    let empty = semantic::analyze(&ParsedProgram {
+        lines: Vec::new(),
+        items: Vec::new(),
+    })
+    .semantic_program;
+    output.semantic_program.workflow = empty.workflow.clone();
+    (output.semantic_program == empty).then_some(function)
 }
 
 fn analyze_incremental_args_block(program: &ParsedProgram) -> Option<Vec<ArgsBlockInfo>> {
@@ -14168,6 +14494,271 @@ factor = 0.5
             )
             .is_none(),
             "redacted CLI values cannot be reconstructed by incremental analysis"
+        );
+    }
+
+    #[test]
+    fn incrementally_rechecks_changed_function_blocks_and_scalar_dependents() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "use eng.stats\n",
+            "fn scale(value: Length [m], factor: Ratio [1]) -> Length [m] {\n",
+            "    scaled = value * factor\n",
+            "    return scaled\n",
+            "}\n",
+            "\n",
+            "base = 2 m\n",
+            "factor = 0.5\n",
+            "result = scale(base, factor)\n",
+        );
+        let source = concat!(
+            "use eng.stats\n",
+            "fn resize(power: HeatRate [kW], factor: Ratio [1]) -> HeatRate [W] {\n",
+            "    scaled = power * factor\n",
+            "    offset = 100 W\n",
+            "    adjusted = scaled + offset\n",
+            "    return adjusted\n",
+            "}\n",
+            "\n",
+            "base: HeatRate [W] = 2000 W\n",
+            "factor = 0.5\n",
+            "result: HeatRate [W] = resize(base, factor)\n",
+        );
+        let previous = check_source(
+            "incremental-changed-function.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous function diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        let fresh = check_source(
+            "incremental-changed-function.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            fresh.diagnostics.is_empty(),
+            "unexpected changed function diagnostics: {:#?}",
+            fresh.diagnostics
+        );
+        let reused = recheck_function_block_and_scalar_suffix_incrementally(
+            &previous,
+            previous_source,
+            source,
+        )
+        .expect("the changed function block and dependent scalar suffix should be rechecked");
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(reused.syntax_summary.functions, 1);
+        assert_eq!(reused.syntax_summary.fast_bindings, 4);
+        let function = &reused.semantic_program.functions[0];
+        assert_eq!(function.name, "resize");
+        assert_eq!(function.return_quantity_kind, "HeatRate");
+        assert_eq!(function.return_display_unit, "W");
+        assert_eq!(function.locals.len(), 3);
+        assert_eq!(
+            reused
+                .semantic_program
+                .typed_bindings
+                .iter()
+                .find(|binding| binding.name == "result")
+                .map(|binding| (
+                    binding.semantic_type.quantity_kind.as_str(),
+                    binding.semantic_type.display_unit.as_str(),
+                    binding.line,
+                )),
+            Some(("HeatRate", "W", 11))
+        );
+        assert!(
+            recheck_scalar_declaration_suffix_incrementally(&previous, previous_source, source)
+                .is_none(),
+            "the scalar-only API must not claim ownership of a function edit"
+        );
+
+        let function_only_previous =
+            "fn identity(value: Length [m]) -> Length [m] {\n    return value\n}\n";
+        let function_only_source =
+            "fn identity(value: HeatRate [kW]) -> HeatRate [W] {\n    return value\n}\n";
+        let function_only_report = check_source(
+            "incremental-function-only.eng",
+            function_only_previous,
+            &CheckOptions::default(),
+        );
+        let function_only_reused = recheck_function_block_and_scalar_suffix_incrementally(
+            &function_only_report,
+            function_only_previous,
+            function_only_source,
+        )
+        .expect("a function-only document should recheck without a synthetic scalar suffix");
+        let function_only_fresh = check_source(
+            "incremental-function-only.eng",
+            function_only_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(
+            &function_only_reused,
+            &function_only_fresh,
+            function_only_source,
+        );
+
+        let invalid_return = source.replace("return adjusted", "return factor");
+        assert!(
+            recheck_function_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &invalid_return,
+            )
+            .is_none(),
+            "an invalid changed return must use full analysis"
+        );
+        let side_effect = source.replace(
+            "scaled = power * factor",
+            "scaled = download(\"https://example.com/data.csv\")",
+        );
+        assert!(
+            recheck_function_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &side_effect,
+            )
+            .is_none(),
+            "a side effect inside the changed function must use full analysis"
+        );
+        let second_function = source.replace(
+            "\nbase: HeatRate",
+            "\nfn duplicate(value: HeatRate [W]) -> HeatRate [W] {\n    return value\n}\n\nbase: HeatRate",
+        );
+        assert!(
+            recheck_function_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &second_function,
+            )
+            .is_none(),
+            "multiple changed root functions remain outside the strict path"
+        );
+        let edited_import = source.replace("use eng.stats", "use eng.plot");
+        assert!(
+            recheck_function_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &edited_import,
+            )
+            .is_none(),
+            "an import edit must invalidate changed-function reuse"
+        );
+        let scalar_only_edit = source.replace("2000 W", "2200 W");
+        assert!(
+            recheck_function_block_and_scalar_suffix_incrementally(
+                &reused,
+                source,
+                &scalar_only_edit,
+            )
+            .is_none(),
+            "a scalar-only edit belongs to the scalar suffix path"
+        );
+
+        let root = std::env::temp_dir().join(format!(
+            "eng_compiler_changed_function_static_import_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("static function fixture should be created");
+        std::fs::write(
+            root.join("shared.eng"),
+            concat!(
+                "fn combine(value: Length [m], factor: Ratio [1]) -> Length [m] {\n",
+                "    scaled = value * factor\n",
+                "    return scaled\n",
+                "}\n",
+            ),
+        )
+        .expect("imported scalar function should be written");
+        let main_path = root.join("main.eng");
+        let imported_previous_source = concat!(
+            "use \"shared.eng\"\n",
+            "fn offset(value: Length [m], adjustment: Length [m]) -> Length [m] {\n",
+            "    combined = value + adjustment\n",
+            "    return combined\n",
+            "}\n",
+            "base = 2 m\n",
+            "factor = 0.5\n",
+            "scaled = combine(base, factor)\n",
+            "result = offset(scaled, 1 m)\n",
+        );
+        let imported_source = concat!(
+            "use \"shared.eng\"\n",
+            "fn finish(value: Length [cm], adjustment: Length [m]) -> Length [cm] {\n",
+            "    combined = value + adjustment\n",
+            "    trimmed = combined + 1 cm\n",
+            "    return trimmed\n",
+            "}\n",
+            "base = 200 cm\n",
+            "factor = 0.75\n",
+            "scaled = combine(base, factor)\n",
+            "result: Length [cm] = finish(scaled, 10 cm)\n",
+        );
+        let imported_previous = check_source(
+            &main_path,
+            imported_previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            imported_previous.diagnostics.is_empty(),
+            "unexpected imported function diagnostics: {:#?}",
+            imported_previous.diagnostics
+        );
+        let imported_reused = recheck_function_block_and_scalar_suffix_incrementally(
+            &imported_previous,
+            imported_previous_source,
+            imported_source,
+        )
+        .expect("an unchanged static scalar-function import should be preserved");
+        let imported_fresh = check_source(&main_path, imported_source, &CheckOptions::default());
+        assert_fresh_equivalent(&imported_reused, &imported_fresh, imported_source);
+        assert_eq!(
+            imported_reused
+                .semantic_program
+                .functions
+                .iter()
+                .map(|function| function.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["combine", "finish"]
+        );
+        std::fs::remove_dir_all(&root).expect("static function fixture should be removed");
+
+        let mut stale_function = previous.clone();
+        stale_function.semantic_program.functions[0].return_dimension = "Time".to_owned();
+        assert!(
+            recheck_function_block_and_scalar_suffix_incrementally(
+                &stale_function,
+                previous_source,
+                source,
+            )
+            .is_none(),
+            "tampered function metadata must reject changed-block reuse"
         );
     }
 

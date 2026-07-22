@@ -70,15 +70,16 @@ and next cleanup action.
   root. It can also verify an unchanged typed Args block and expose registry
   quantity `args.<field>` values to a changed scalar suffix. A changed direct
   scalar class-object field or zero-argument method binding can reuse preserved
-  metadata and feed later scalar declarations. A separate changed-block path
-  reparses one root Args block and reanalyzes its complete scalar-dependent
-  suffix in strict imports + Args + scalar documents, including field/default/
-  unit changes and reproducible non-secret CLI overrides.
+  metadata and feed later scalar declarations. Separate changed-block paths
+  reparse either one root Args block or one root pure scalar function and
+  reanalyze the complete scalar-dependent suffix in strict documents. This
+  includes Args field/default/unit changes with reproducible non-secret CLI
+  overrides, and function name/signature/unit/local/line-count changes.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system
-  assembly ownership, then broaden changed-block parsing from Args + scalar
-  dependents to function, schema, and workflow blocks while keeping module API
+  assembly ownership, then broaden changed-block parsing from Args/function +
+  scalar dependents to schema and workflow blocks while keeping module API
   contracts and runtime behavior aligned.
 
 ## T6 Uncertainty

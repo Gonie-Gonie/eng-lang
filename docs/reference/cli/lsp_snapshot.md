@@ -735,9 +735,15 @@ one root Args block, and only supported scalar declarations after it. The
 compiler reparses that Args block with absolute spans, rebuilds its fields,
 defaults, units, and resolved values, replays reproducible non-secret CLI
 overrides, and semantically reanalyzes the complete dependent suffix. Redacted
-CLI values, runtime-dependent or invalid defaults, and edits to function,
-schema, or workflow blocks retain full analysis. This richer root-edit contract
-may retain unchanged supported
+CLI values and runtime-dependent or invalid defaults retain full analysis. A
+second changed-block path accepts unchanged supported imports, exactly one root
+brace-delimited pure scalar function, and only supported scalar declarations
+after it. It reparses the function at absolute spans and semantically reanalyzes
+the function plus its dependent suffix, supporting name, scalar
+parameter/return type and unit, fast-local, and line-count changes. Invalid
+returns, side effects, additional root functions, changed imports, stale
+ownership, and unsupported shapes retain full analysis. This richer root-edit
+contract may retain unchanged supported
 `eng.*` module and static file imports after exact root line, span, kind, and
 status verification. Static imports additionally require the complete recursive
 path-to-source-ID registry to reproduce exactly. Preserved imported semantic
@@ -753,8 +759,8 @@ and class objects use full analysis. Only root import declaration lines are
 reparsed for verification; supported imported definitions and other
 richer-prefix constructs are preserved without reparsing or semantic reanalysis.
 Open or watched import changes invalidate cached dependent reports before these
-paths are considered. Changed Args is the first supported multi-line
-changed-block parse; general function, schema, and workflow block recomputation
-remains outside this contract.
+paths are considered. Args and one pure scalar function are the supported
+multi-line changed-block parses; schema and workflow block recomputation remains
+outside this contract.
 
 This JSON contract is not a replacement for full LSP editor validation.

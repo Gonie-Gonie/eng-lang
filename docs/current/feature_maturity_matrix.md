@@ -299,7 +299,18 @@ separate.
   metadata; and reanalyzes the complete dependent suffix. Args-only documents,
   field additions/removals, line shifts, and compatible unit changes are
   supported. Redacted CLI values, runtime-dependent or invalid defaults, and
-  function/schema/workflow block edits retain full fallback.
+  schema/workflow block edits retain full fallback.
+  A separate `recheck_function_block_and_scalar_suffix_incrementally` entry
+  point accepts unchanged supported imports, exactly one root brace-delimited
+  pure scalar function, and only scalar declarations after it. It reparses the
+  function with absolute spans and reanalyzes its complete dependent suffix,
+  supporting function renames, scalar parameter/return type and unit changes,
+  fast local additions/removals, function-only documents, and line shifts.
+  Function/scalar semantics, syntax counts, workflow metadata, axis/cache state,
+  review JSON, and bytecode are updated atomically. Invalid returns, side
+  effects, additional root functions, changed imports, stale ownership, and
+  unsupported block shapes reject this path; schema and workflow block edits
+  continue to use full analysis.
   Axis metadata is rebuilt and cache records are rekeyed
   with the new source hash after a successful patch. The richer root-edit
   contract may retain unchanged supported `eng.*` module and static file
@@ -395,9 +406,9 @@ separate.
   after caret or document changes, and shares a compiler report with live
   checks. During a hard two-second validity window, exact inputs reuse the same
   report and eligible token-stable trivia, final scalar-declaration suffix, or
-  strict Args-block plus dependent scalar edits use the compiler's bounded
-  incremental recheck. Path, dirty-import, unsupported-edit, and TTL changes use
-  full analysis.
+  strict Args/function-block plus dependent scalar edits use the compiler's
+  bounded incremental recheck. Path, dirty-import, unsupported-edit, and TTL
+  changes use full analysis.
   The older fast-binding-only and explicit-declaration-only APIs are mode-limited
   compatibility wrappers over this engine; lazy shared editor snapshots,
   recursive import-dependent invalidation, a VS Code persistent stdio client

@@ -234,6 +234,10 @@ pub(crate) fn parse_args_source_line(source_line: &SourceLine) -> ParsedProgram 
     parse_source_line_in_context(source_line, ParseContext::Args)
 }
 
+pub(crate) fn parse_function_source_line(source_line: &SourceLine) -> ParsedProgram {
+    parse_source_line_in_context(source_line, ParseContext::Function)
+}
+
 fn parse_source_line_in_context(source_line: &SourceLine, context: ParseContext) -> ParsedProgram {
     let tokens = lex_line(source_line.line, source_line.start, &source_line.text);
     let mut items = Vec::new();
