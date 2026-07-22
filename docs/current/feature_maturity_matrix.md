@@ -259,9 +259,11 @@ separate.
 - User-facing scope: workflow 02 deterministic `train regression`,
   `evaluate`, `model_card`, and
   `predict <model> using <table>` paths.
-- Evidence: native training/prediction tables, deterministic metrics, model
-  specs/cards, target quantity/unit, prediction manifests, training/model
-  hashes, SQLite prediction write/readback, plots, and diagnostics.
+- Evidence: native training/prediction tables, deterministic seeded train/test
+  partitions, effective split strategy/seed member fields, computed metrics,
+  model specs/cards, target quantity/unit, prediction manifests, hashes over
+  the selected training rows and model, SQLite prediction write/readback,
+  plots, and diagnostics.
 - Not included: broad ML package semantics, arbitrary estimators, distributed
   training, or a stable model interchange format.
 - Next cleanup action: describe as model review artifacts, not physical system

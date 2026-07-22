@@ -29894,6 +29894,9 @@ schema SensorData {
                 "predictions = predict model using designs\n",
                 "model_status = model.status\n",
                 "model_features = model.features\n",
+                "model_declared_seed = model.declared_seed\n",
+                "model_split_strategy = model.split_strategy\n",
+                "model_split_seed = model.split_seed\n",
                 "model_train_count = model.train_count\n",
                 "model_rmse = model.rmse\n",
                 "prediction_status = predictions.status\n",
@@ -29915,6 +29918,9 @@ schema SensorData {
         };
         assert_eq!(binding_type("model_status"), Some("String"));
         assert_eq!(binding_type("model_features"), Some("String"));
+        assert_eq!(binding_type("model_declared_seed"), Some("String"));
+        assert_eq!(binding_type("model_split_strategy"), Some("String"));
+        assert_eq!(binding_type("model_split_seed"), Some("String"));
         assert_eq!(binding_type("model_train_count"), Some("Count"));
         assert_eq!(binding_type("model_rmse"), Some("DimensionlessNumber"));
         assert_eq!(binding_type("prediction_status"), Some("String"));

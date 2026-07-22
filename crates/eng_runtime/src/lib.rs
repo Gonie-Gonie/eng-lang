@@ -10290,6 +10290,15 @@ fn evaluate_model_artifact_field_expression(
         "test_fraction" => Some(RuntimeFormatValue::Text(
             artifact.test_fraction.clone().unwrap_or_default(),
         )),
+        "declared_seed" => Some(RuntimeFormatValue::Text(
+            artifact.seed.clone().unwrap_or_default(),
+        )),
+        "split_strategy" => Some(RuntimeFormatValue::Text(
+            artifact.split_strategy.clone().unwrap_or_default(),
+        )),
+        "split_seed" => Some(RuntimeFormatValue::Text(
+            artifact.split_seed.clone().unwrap_or_default(),
+        )),
         "train_count" => artifact.train_count.map(count_value),
         "test_count" => artifact.test_count.map(count_value),
         "rmse" => artifact.rmse.map(|value| RuntimeFormatValue::Number {
@@ -12022,6 +12031,14 @@ fn result_json(input: ResultJsonInput<'_>) -> String {
             8,
         );
         push_optional_json_string(&mut ml, "seed", artifact.seed.as_deref(), 8);
+        push_optional_json_string(&mut ml, "declared_seed", artifact.seed.as_deref(), 8);
+        push_optional_json_string(
+            &mut ml,
+            "split_strategy",
+            artifact.split_strategy.as_deref(),
+            8,
+        );
+        push_optional_json_string(&mut ml, "split_seed", artifact.split_seed.as_deref(), 8);
         ml.push_str("        \"hidden_layers\": [");
         for (layer_index, layer) in artifact.hidden_layers.iter().enumerate() {
             if layer_index > 0 {
@@ -13727,6 +13744,10 @@ fn runtime_model_review_value(artifact: &RuntimeMlArtifact) -> Value {
         "target_unit": artifact.display_unit,
         "features": artifact.features,
         "feature_count": artifact.features.len(),
+        "test_fraction": artifact.test_fraction,
+        "declared_seed": artifact.seed,
+        "split_strategy": artifact.split_strategy,
+        "split_seed": artifact.split_seed,
         "train_count": artifact.train_count,
         "test_count": artifact.test_count,
         "metrics": runtime_model_metrics_review_value(artifact),
@@ -13753,6 +13774,10 @@ fn runtime_model_card_review_value(artifact: &RuntimeMlArtifact) -> Value {
         "target_unit": artifact.display_unit,
         "features": artifact.features,
         "feature_count": artifact.features.len(),
+        "test_fraction": artifact.test_fraction,
+        "declared_seed": artifact.seed,
+        "split_strategy": artifact.split_strategy,
+        "split_seed": artifact.split_seed,
         "train_count": artifact.train_count,
         "test_count": artifact.test_count,
         "metrics": runtime_model_metrics_review_value(artifact),
@@ -13772,6 +13797,10 @@ fn runtime_model_metrics_result_review_value(artifact: &RuntimeMlArtifact) -> Va
         "target": artifact.target,
         "target_quantity": artifact.target_quantity,
         "target_unit": artifact.display_unit,
+        "test_fraction": artifact.test_fraction,
+        "declared_seed": artifact.seed,
+        "split_strategy": artifact.split_strategy,
+        "split_seed": artifact.split_seed,
         "train_count": artifact.train_count,
         "test_count": artifact.test_count,
         "metrics": runtime_model_metrics_review_value(artifact),
@@ -16878,6 +16907,14 @@ fn model_cards_json(
             artifact.test_fraction.as_deref(),
             8,
         );
+        push_optional_json_string(&mut json, "declared_seed", artifact.seed.as_deref(), 8);
+        push_optional_json_string(
+            &mut json,
+            "split_strategy",
+            artifact.split_strategy.as_deref(),
+            8,
+        );
+        push_optional_json_string(&mut json, "split_seed", artifact.split_seed.as_deref(), 8);
         push_optional_json_usize(&mut json, "train_count", artifact.train_count, 8);
         push_optional_json_usize(&mut json, "test_count", artifact.test_count, 8);
         json.push_str("        \"metrics\": {\n");
@@ -17208,6 +17245,8 @@ fn model_specs_json(
             Some(&artifact.display_unit),
             artifact.test_fraction.as_deref(),
             artifact.seed.as_deref(),
+            artifact.split_strategy.as_deref(),
+            artifact.split_seed.as_deref(),
             artifact.train_count,
             artifact.test_count,
             artifact.training_data_hash.as_deref(),
@@ -17239,6 +17278,10 @@ fn model_specs_json(
             json_number_path(&record.value, &["train_test_split", "seed"])
                 .map(|seed| seed.to_string())
                 .as_deref(),
+            None,
+            json_number_path(&record.value, &["train_test_split", "seed"])
+                .map(|seed| seed.to_string())
+                .as_deref(),
             external_model_train_count(&record.value),
             external_model_test_count(&record.value),
             json_field_string(&record.value, "training_data_hash").as_deref(),
@@ -17263,6 +17306,8 @@ fn push_model_spec_json(
     target_unit: Option<&str>,
     test_fraction: Option<&str>,
     seed: Option<&str>,
+    split_strategy: Option<&str>,
+    split_seed: Option<&str>,
     train_count: Option<usize>,
     test_count: Option<usize>,
     training_data_hash: Option<&str>,
@@ -17307,6 +17352,9 @@ fn push_model_spec_json(
     json.push_str("},\n");
     push_optional_json_string(json, "test_fraction", test_fraction, 8);
     push_optional_json_string(json, "seed", seed, 8);
+    push_optional_json_string(json, "declared_seed", seed, 8);
+    push_optional_json_string(json, "split_strategy", split_strategy, 8);
+    push_optional_json_string(json, "split_seed", split_seed, 8);
     push_optional_json_usize(json, "train_count", train_count, 8);
     push_optional_json_usize(json, "test_count", test_count, 8);
     push_optional_json_string(json, "training_data_hash", training_data_hash, 8);

@@ -119,14 +119,15 @@ and next cleanup action.
 
 ## T7 Data-Driven Modeling
 
-- Purpose: make model training/evaluation metadata reviewable.
+- Purpose: make native model training/evaluation execution and artifacts reviewable.
 - Public scope: narrow workflow 02 `train regression`,
   `evaluate`, `model_card`, and native
   `predict ... using ...` artifacts; the broader `eng.ml`
   track remains internal.
-- Main internal: train/test metadata, deterministic metrics, model specs/cards,
+- Main internal: executable seeded or ordered train/test partitions,
+  deterministic metrics, model specs/cards, effective split strategy/seed,
   target quantity/unit, prediction manifests with confidence-column metadata,
-  training/model/prediction hashes, parity plots, residual plots, diagnostics,
+  selected-training-row/model/prediction hashes, parity plots, residual plots, diagnostics,
   and normalized model/model-card/metric/prediction ReviewDocument runtime
   results consumed by Runtime Review HTML and the native IDE Model Review panel.
 - Next cleanup: describe as model/review artifacts, not physical system

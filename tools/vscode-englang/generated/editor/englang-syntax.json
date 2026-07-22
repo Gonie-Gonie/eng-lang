@@ -1991,6 +1991,18 @@
                                                     "label":  "test_fraction"
                                                 },
                                                 {
+                                                    "detail":  "seed declared on this model expression",
+                                                    "label":  "declared_seed"
+                                                },
+                                                {
+                                                    "detail":  "effective model train/test partition strategy",
+                                                    "label":  "split_strategy"
+                                                },
+                                                {
+                                                    "detail":  "effective model train/test partition seed",
+                                                    "label":  "split_seed"
+                                                },
+                                                {
                                                     "detail":  "model training row count",
                                                     "label":  "train_count"
                                                 },

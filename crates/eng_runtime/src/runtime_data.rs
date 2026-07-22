@@ -755,6 +755,8 @@ impl RuntimeData {
                 algorithm: artifact.algorithm.clone(),
                 test_fraction: artifact.test_fraction.clone(),
                 seed: artifact.seed.clone(),
+                split_strategy: artifact.split_strategy.clone(),
+                split_seed: artifact.split_seed.clone(),
                 hidden_layers: artifact.hidden_layers.clone(),
                 epochs: artifact.epochs,
                 status: artifact.status.clone(),
@@ -1788,6 +1790,8 @@ pub struct RuntimeMlArtifact {
     pub algorithm: Option<String>,
     pub test_fraction: Option<String>,
     pub seed: Option<String>,
+    pub split_strategy: Option<String>,
+    pub split_seed: Option<String>,
     pub hidden_layers: Vec<usize>,
     pub epochs: Option<usize>,
     pub status: String,
@@ -1843,6 +1847,13 @@ struct MlTrainingResult {
     rmse: f64,
     mae: f64,
     r2: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct MlPartition {
+    train_rows: Vec<MlRow>,
+    test_rows: Vec<MlRow>,
+    train_indices: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -11471,28 +11482,47 @@ fn materialize_split_artifact(
         .source
         .as_deref()
         .and_then(|source| series.iter().find(|series| series.name == source));
-    let target_series = info
-        .target
-        .as_deref()
-        .and_then(|target| series.iter().find(|series| series.name == target))
-        .or(source_series);
-    let len = source_series.map(|series| series.points.len()).unwrap_or(0);
-    let test_fraction = parse_fraction(info.test_fraction.as_deref()).unwrap_or(0.25);
-    let test_count = if len > 1 {
-        ((len as f64 * test_fraction).round() as usize).clamp(1, len - 1)
-    } else {
-        0
-    };
-    let train_count = len.saturating_sub(test_count);
-    let mut artifact = base_ml_artifact(info, "prepared");
-    artifact.train_count = Some(train_count);
-    artifact.test_count = Some(test_count);
+    let mut artifact = base_ml_artifact(info, "unavailable");
+    let split_seed = parse_ml_seed(info.seed.as_deref());
+    artifact.split_strategy = Some(ml_split_strategy(split_seed).to_owned());
+    artifact.split_seed = split_seed.map(|seed| seed.to_string());
     artifact.leakage_findings = leakage_findings(info, source_series, tables);
     artifact.leakage_status = Some(leakage_status_from_findings(&artifact.leakage_findings));
-    artifact.target_quantity = target_series.map(|series| series.quantity_kind.clone());
-    artifact.display_unit = target_series
-        .map(|series| series.display_unit.clone())
-        .unwrap_or_else(|| "1".to_owned());
+    let Some(source_name) = info.source.as_deref() else {
+        artifact.leakage_findings.push("missing_source".to_owned());
+        artifact.leakage_status = Some(leakage_status_from_findings(&artifact.leakage_findings));
+        return artifact;
+    };
+    let dataset = match ml_dataset(
+        source_name,
+        info.target.as_deref(),
+        &info.features,
+        series,
+        tables,
+    ) {
+        Ok(dataset) => dataset,
+        Err(mut findings) => {
+            artifact.leakage_findings.append(&mut findings);
+            artifact.leakage_status =
+                Some(leakage_status_from_findings(&artifact.leakage_findings));
+            return artifact;
+        }
+    };
+    let test_fraction = parse_fraction(info.test_fraction.as_deref()).unwrap_or(0.25);
+    let test_count = ((dataset.rows.len() as f64 * test_fraction).round() as usize)
+        .clamp(1, dataset.rows.len() - 1);
+    let partition = partition_ml_rows(
+        &dataset,
+        dataset.rows.len() - test_count,
+        test_count,
+        split_seed,
+    );
+    artifact.status = "prepared".to_owned();
+    artifact.train_count = Some(partition.train_rows.len());
+    artifact.test_count = Some(partition.test_rows.len());
+    artifact.training_data_hash = Some(ml_training_data_hash(&dataset, &partition));
+    artifact.target_quantity = Some(dataset.target_quantity.clone());
+    artifact.display_unit = dataset.display_unit.clone();
     artifact
 }
 
@@ -11528,6 +11558,13 @@ fn materialize_model_artifact(
         .and_then(|target| series.iter().find(|series| series.name == target))
         .or(source_series);
     let mut artifact = base_ml_artifact(info, "unavailable");
+    let split_seed = effective_ml_split_seed(info, split);
+    artifact.split_strategy = Some(ml_split_strategy(split_seed).to_owned());
+    artifact.split_seed = split_seed.map(|seed| seed.to_string());
+    artifact.test_fraction = split
+        .and_then(|split| split.test_fraction.clone())
+        .or_else(|| info.test_fraction.clone())
+        .or_else(|| Some("0.25".to_owned()));
     artifact.target = target.clone();
     artifact.features = features.clone();
     artifact.target_quantity = target_series.map(|series| series.quantity_kind.clone());
@@ -11554,33 +11591,23 @@ fn materialize_model_artifact(
         }
     };
     let total_count = dataset.rows.len();
-    let requested_train_count = split
-        .and_then(|split| split.train_count)
-        .unwrap_or_else(|| {
-            let test_fraction = parse_fraction(info.test_fraction.as_deref()).unwrap_or(0.25);
-            let test_count = ((total_count as f64 * test_fraction).round() as usize)
-                .clamp(1, total_count.saturating_sub(1).max(1));
-            total_count.saturating_sub(test_count)
-        });
-    let train_count = requested_train_count
-        .min(total_count.saturating_sub(1))
-        .max((total_count > 1) as usize);
-    let requested_test_count = split
-        .and_then(|split| split.test_count)
-        .unwrap_or_else(|| total_count.saturating_sub(train_count));
-    let test_count = requested_test_count
-        .min(total_count.saturating_sub(train_count))
-        .max((total_count > train_count) as usize);
+    let requested_test_count = split.and_then(|split| split.test_count).unwrap_or_else(|| {
+        let test_fraction = parse_fraction(artifact.test_fraction.as_deref()).unwrap_or(0.25);
+        (total_count as f64 * test_fraction).round() as usize
+    });
+    let test_count = requested_test_count.clamp(1, total_count - 1);
+    let train_count = total_count - test_count;
+    let partition = partition_ml_rows(&dataset, train_count, test_count, split_seed);
     let training = if info.kind == "MlpModel" {
-        train_mlp_model(info, &dataset, train_count, test_count)
+        train_mlp_model(info, &dataset, &partition.train_rows, &partition.test_rows)
     } else {
-        train_linear_model(info, &dataset, train_count, test_count)
+        train_linear_model(info, &dataset, &partition.train_rows, &partition.test_rows)
     };
     artifact.target_quantity = Some(dataset.target_quantity.clone());
     artifact.display_unit = dataset.display_unit.clone();
-    artifact.training_data_hash = Some(ml_training_data_hash(&dataset, train_count));
+    artifact.training_data_hash = Some(ml_training_data_hash(&dataset, &partition));
     artifact.status = training.status;
-    artifact.train_count = Some(train_count);
+    artifact.train_count = Some(partition.train_rows.len());
     artifact.test_count = Some(training.actual.len());
     artifact.rmse = Some(training.rmse);
     artifact.mae = Some(training.mae);
@@ -11628,6 +11655,8 @@ fn materialize_metrics_artifact(
         artifact.algorithm = source.algorithm.clone();
         artifact.test_fraction = source.test_fraction.clone();
         artifact.seed = source.seed.clone();
+        artifact.split_strategy = source.split_strategy.clone();
+        artifact.split_seed = source.split_seed.clone();
         artifact.hidden_layers = source.hidden_layers.clone();
         artifact.epochs = source.epochs;
         artifact.train_count = source.train_count;
@@ -11673,6 +11702,8 @@ fn materialize_prediction_artifact(
         artifact.algorithm = model.algorithm.clone();
         artifact.test_fraction = model.test_fraction.clone();
         artifact.seed = model.seed.clone();
+        artifact.split_strategy = model.split_strategy.clone();
+        artifact.split_seed = model.split_seed.clone();
         artifact.hidden_layers = model.hidden_layers.clone();
         artifact.epochs = model.epochs;
         artifact.train_count = model.train_count;
@@ -11748,6 +11779,8 @@ fn materialize_model_card_artifact(
         artifact.algorithm = source.algorithm.clone();
         artifact.test_fraction = source.test_fraction.clone();
         artifact.seed = source.seed.clone();
+        artifact.split_strategy = source.split_strategy.clone();
+        artifact.split_seed = source.split_seed.clone();
         artifact.hidden_layers = source.hidden_layers.clone();
         artifact.epochs = source.epochs;
         artifact.train_count = source.train_count;
@@ -11790,6 +11823,8 @@ fn base_ml_artifact(info: &eng_compiler::MlInfo, status: &str) -> RuntimeMlArtif
         algorithm: info.algorithm.clone(),
         test_fraction: info.test_fraction.clone(),
         seed: info.seed.clone(),
+        split_strategy: None,
+        split_seed: None,
         hidden_layers: info.hidden_layers.clone(),
         epochs: info.epochs,
         status: status.to_owned(),
@@ -22464,16 +22499,66 @@ fn numeric_column_value(column: &RuntimeColumn, index: usize) -> Option<f64> {
         .or_else(|| optional_number_at(column, index))
 }
 
-fn ml_training_data_hash(dataset: &MlDataset, train_count: usize) -> String {
+fn parse_ml_seed(value: Option<&str>) -> Option<u64> {
+    value.and_then(|value| value.trim().parse::<u64>().ok())
+}
+
+fn effective_ml_split_seed(
+    info: &eng_compiler::MlInfo,
+    split: Option<&RuntimeMlArtifact>,
+) -> Option<u64> {
+    match split {
+        Some(split) => parse_ml_seed(split.split_seed.as_deref().or(split.seed.as_deref())),
+        None => parse_ml_seed(info.seed.as_deref()),
+    }
+}
+
+fn ml_split_strategy(seed: Option<u64>) -> &'static str {
+    if seed.is_some() {
+        "seeded_shuffle"
+    } else {
+        "ordered"
+    }
+}
+
+fn partition_ml_rows(
+    dataset: &MlDataset,
+    train_count: usize,
+    test_count: usize,
+    split_seed: Option<u64>,
+) -> MlPartition {
+    let mut indices = (0..dataset.rows.len()).collect::<Vec<_>>();
+    if let Some(seed) = split_seed {
+        deterministic_shuffle(&mut indices, &mut DeterministicRng::new(seed));
+    }
+    let train_end = train_count.min(dataset.rows.len().saturating_sub(1));
+    let test_end = train_end.saturating_add(test_count).min(dataset.rows.len());
+    let train_indices = indices[..train_end].to_vec();
+    let train_rows = train_indices
+        .iter()
+        .map(|index| dataset.rows[*index].clone())
+        .collect();
+    let test_rows = indices[train_end..test_end]
+        .iter()
+        .map(|index| dataset.rows[*index].clone())
+        .collect();
+    MlPartition {
+        train_rows,
+        test_rows,
+        train_indices,
+    }
+}
+
+fn ml_training_data_hash(dataset: &MlDataset, partition: &MlPartition) -> String {
     let mut payload = format!(
-        "target={}\nquantity={}\nunit={}\nfeatures={}\ntrain={}\n",
+        "target={}\nquantity={}\nunit={}\nfeatures={}\ntrain_indices={:?}\n",
         dataset.target_name,
         dataset.target_quantity,
         dataset.display_unit,
         dataset.feature_names.join(","),
-        train_count
+        partition.train_indices
     );
-    for row in dataset.rows.iter().take(train_count) {
+    for row in &partition.train_rows {
         payload.push_str(&format!(
             "features={:?};target={}\n",
             row.features, row.target
@@ -22494,6 +22579,14 @@ fn ml_model_artifact_hash(artifact: &RuntimeMlArtifact) -> String {
         artifact.status
     );
     payload.push_str(&format!("features={:?}\n", artifact.features));
+    payload.push_str(&format!(
+        "split={:?},{:?};declared_seed={:?};test_fraction={:?}\n",
+        artifact.split_strategy, artifact.split_seed, artifact.seed, artifact.test_fraction
+    ));
+    payload.push_str(&format!(
+        "hidden_layers={:?};epochs={:?}\n",
+        artifact.hidden_layers, artifact.epochs
+    ));
     payload.push_str(&format!("coefficients={:?}\n", artifact.coefficients));
     payload.push_str(&format!("intercept={:?}\n", artifact.intercept));
     payload.push_str(&format!(
@@ -22510,10 +22603,9 @@ fn ml_model_artifact_hash(artifact: &RuntimeMlArtifact) -> String {
 fn train_linear_model(
     info: &eng_compiler::MlInfo,
     dataset: &MlDataset,
-    train_count: usize,
-    test_count: usize,
+    train_rows: &[MlRow],
+    test_rows: &[MlRow],
 ) -> MlTrainingResult {
-    let (train_rows, test_rows) = split_ml_rows(dataset, train_count, test_count);
     let feature_count = dataset.feature_names.len();
     let standardization = standardization(train_rows, feature_count);
     let mut coefficients = vec![0.0; feature_count];
@@ -22592,10 +22684,9 @@ fn train_linear_model(
 fn train_mlp_model(
     info: &eng_compiler::MlInfo,
     dataset: &MlDataset,
-    train_count: usize,
-    test_count: usize,
+    train_rows: &[MlRow],
+    test_rows: &[MlRow],
 ) -> MlTrainingResult {
-    let (train_rows, test_rows) = split_ml_rows(dataset, train_count, test_count);
     let feature_count = dataset.feature_names.len();
     let hidden_count = info
         .hidden_layers
@@ -22702,22 +22793,6 @@ fn train_mlp_model(
         mae,
         r2,
     }
-}
-
-fn split_ml_rows(
-    dataset: &MlDataset,
-    train_count: usize,
-    test_count: usize,
-) -> (&[MlRow], &[MlRow]) {
-    let train_end = train_count.min(dataset.rows.len().saturating_sub(1));
-    let test_end = train_end.saturating_add(test_count).min(dataset.rows.len());
-    let train_rows = &dataset.rows[..train_end.max(1)];
-    let test_rows = if test_end > train_end {
-        &dataset.rows[train_end..test_end]
-    } else {
-        train_rows
-    };
-    (train_rows, test_rows)
 }
 
 fn standardization(rows: &[MlRow], feature_count: usize) -> Standardization {
@@ -22899,7 +22974,7 @@ fn model_card_text(
         _ => "loss unavailable".to_owned(),
     };
     format!(
-        "{} {}: target={}, target_quantity={}, target_unit={}, features=[{}], rows={}, train={}, test={}, rmse={} {}, mae={} {}, r2={}, {}, coefficients=[{}], training_data_hash={}, model_artifact_hash={}",
+        "{} {}: target={}, target_quantity={}, target_unit={}, features=[{}], rows={}, train={}, test={}, split_strategy={}, split_seed={}, declared_seed={}, rmse={} {}, mae={} {}, r2={}, {}, coefficients=[{}], training_data_hash={}, model_artifact_hash={}",
         info.binding,
         info.algorithm.as_deref().unwrap_or(info.kind.as_str()),
         dataset.target_name,
@@ -22909,6 +22984,9 @@ fn model_card_text(
         dataset.rows.len(),
         artifact.train_count.unwrap_or(0),
         artifact.test_count.unwrap_or(0),
+        artifact.split_strategy.as_deref().unwrap_or("not_available"),
+        artifact.split_seed.as_deref().unwrap_or("not_set"),
+        artifact.seed.as_deref().unwrap_or("not_set"),
         format_number(artifact.rmse.unwrap_or(0.0)),
         dataset.display_unit,
         format_number(artifact.mae.unwrap_or(0.0)),
@@ -27435,6 +27513,8 @@ with {
         assert_eq!(regression.status, "trained_linear");
         assert_eq!(regression.target_quantity.as_deref(), Some("Energy"));
         assert_eq!(regression.display_unit, "kWh");
+        assert_eq!(regression.split_strategy.as_deref(), Some("seeded_shuffle"));
+        assert_eq!(regression.split_seed.as_deref(), Some("7"));
         assert_eq!(regression.train_count, Some(3));
         assert!(regression.training_data_hash.is_some());
         assert!(runtime
@@ -27468,8 +27548,22 @@ with {
             .iter()
             .find(|artifact| artifact.kind == "MlpModel")
             .unwrap();
+        let split = runtime
+            .ml_artifacts
+            .iter()
+            .find(|artifact| artifact.kind == "TrainTestSplit")
+            .unwrap();
         assert_eq!(regression.status, "trained_linear");
         assert_eq!(mlp.status, "trained_mlp");
+        assert_eq!(split.split_strategy.as_deref(), Some("seeded_shuffle"));
+        assert_eq!(split.split_seed.as_deref(), Some("7"));
+        assert_eq!(regression.split_strategy, split.split_strategy);
+        assert_eq!(regression.split_seed, split.split_seed);
+        assert_eq!(regression.test_fraction, split.test_fraction);
+        assert_eq!(regression.training_data_hash, split.training_data_hash);
+        assert_eq!(mlp.split_strategy, split.split_strategy);
+        assert_eq!(mlp.split_seed, split.split_seed);
+        assert_eq!(mlp.seed.as_deref(), Some("7"));
         assert_eq!(regression.coefficients.len(), 3);
         assert_eq!(mlp.coefficients.len(), 3);
         assert!(regression.intercept.is_some());
@@ -27520,6 +27614,37 @@ with {
         assert_eq!(residual_plot_spec.title, "Regression residuals");
         assert_eq!(residual_plot_spec.y_axis.name, "Residual");
         assert!(!residual_plot_spec.series[0].points.is_empty());
+    }
+
+    #[test]
+    fn seeded_ml_partition_is_reproducible_and_changes_training_rows() {
+        let dataset = MlDataset {
+            feature_names: vec!["x".to_owned()],
+            target_name: "y".to_owned(),
+            target_quantity: "DimensionlessNumber".to_owned(),
+            display_unit: "1".to_owned(),
+            rows: (0..12)
+                .map(|index| MlRow {
+                    features: vec![index as f64],
+                    target: (index * index) as f64,
+                })
+                .collect(),
+        };
+
+        let first = partition_ml_rows(&dataset, 9, 3, Some(7));
+        let repeated = partition_ml_rows(&dataset, 9, 3, Some(7));
+        let changed = partition_ml_rows(&dataset, 9, 3, Some(8));
+        let ordered = partition_ml_rows(&dataset, 9, 3, None);
+
+        assert_eq!(first, repeated);
+        assert_ne!(first.train_indices, changed.train_indices);
+        assert_eq!(ordered.train_indices, (0..9).collect::<Vec<_>>());
+        assert_eq!(first.train_rows.len(), 9);
+        assert_eq!(first.test_rows.len(), 3);
+        assert_ne!(
+            ml_training_data_hash(&dataset, &first),
+            ml_training_data_hash(&dataset, &changed)
+        );
     }
 
     #[test]

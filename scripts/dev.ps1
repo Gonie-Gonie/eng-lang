@@ -1145,6 +1145,9 @@ function Invoke-WorkflowsTest {
             Assert-Artifact ($null -ne $RuntimeModel) "Workflow 02 ReviewDocument missing native model runtime result"
             Assert-ArtifactValue $RuntimeModel.runtime_result.model_kind "linear" "Workflow 02 runtime model kind"
             Assert-ArtifactValue $RuntimeModel.runtime_result.status "trained_linear" "Workflow 02 runtime model status"
+            Assert-ArtifactValue $RuntimeModel.runtime_result.declared_seed "7" "Workflow 02 runtime model declared seed"
+            Assert-ArtifactValue $RuntimeModel.runtime_result.split_strategy "seeded_shuffle" "Workflow 02 runtime model split strategy"
+            Assert-ArtifactValue $RuntimeModel.runtime_result.split_seed "7" "Workflow 02 runtime model split seed"
             Assert-ArtifactNumber $RuntimeModel.runtime_result.feature_count 6 "Workflow 02 runtime model feature count"
             Assert-ArtifactNumber $RuntimeModel.runtime_result.train_count 6 "Workflow 02 runtime model train count"
             Assert-ArtifactNumber $RuntimeModel.runtime_result.test_count 2 "Workflow 02 runtime model test count"
@@ -1160,6 +1163,7 @@ function Invoke-WorkflowsTest {
             Assert-Artifact ($null -ne $RuntimeModelCard) "Workflow 02 ReviewDocument missing native model-card runtime result"
             Assert-ArtifactValue $RuntimeModelCard.runtime_result.status "documented" "Workflow 02 runtime model-card status"
             Assert-Artifact ([string]$RuntimeModelCard.runtime_result.model_card -like "*target=annual_electricity*") "Workflow 02 runtime model card must expose the native model summary"
+            Assert-Artifact ([string]$RuntimeModelCard.runtime_result.model_card -like "*split_strategy=seeded_shuffle, split_seed=7, declared_seed=7*") "Workflow 02 runtime model card must expose declared and effective split seeds"
 
             $RuntimeModelMetrics = @($RuntimeModelRows | Where-Object {
                 [string]$_.name -eq "model_metrics" -and
@@ -7691,7 +7695,7 @@ function Assert-VscodeExtensionContract {
             throw "generated VS Code editor metadata case result collection table field $RequiredCaseResultCollectionTableField missing detail"
         }
     }
-    foreach ($RequiredModelField in @("status", "train_count", "rmse", "model_artifact_hash")) {
+    foreach ($RequiredModelField in @("status", "declared_seed", "split_strategy", "split_seed", "train_count", "rmse", "model_artifact_hash")) {
         $ModelField = @($EditorMetadata.syntax_catalog.model_fields | Where-Object { $_.label -eq $RequiredModelField }) | Select-Object -First 1
         if ($null -eq $ModelField) {
             throw "generated VS Code editor metadata missing model field $RequiredModelField"

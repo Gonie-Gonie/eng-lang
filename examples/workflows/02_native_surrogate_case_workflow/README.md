@@ -18,7 +18,7 @@ eng.sampling  deterministic LHS training-design and prediction sample tables
 eng.table     native filter and require_one transforms over completed case results
 eng.case      materialize, bounded parallel run_case calculation, verified local cache replay, and collect stages with typed CaseRunResult rows
 eng.template  native `apply ... over cases` template rendering for per-case input files
-eng.model     train regression ... with { ... } and predict model using samples
+eng.model     seeded native train/test partition, train regression ... with { ... }, and predict model using samples
 eng.db        native SQLite writes plus typed readback for persisted predictions
 eng.artifact  output manifest records for rendered inputs, sample table standard-text files, DB, model, and report
 ```
@@ -37,6 +37,8 @@ report entries separate initial CaseTable state, rendered CaseOutput state, succ
 each training case has a native `result.json` and `case_run_manifest.json` with calculation hash, output fields, runner, scheduler, worker slot/counts, lifecycle hooks, and success status
 cache_manifest.json records per-case result misses, verified hits, replays, and repairs using calculation hashes and expected result SHA-256 values
 typed_payload.model_cards/model_specs/prediction_manifests are native records
+the trained model exposes declared_seed = 7, split_strategy = seeded_shuffle, and split_seed = 7 through normal EngLang member bindings, report entries, and runtime review records
+training_data_hash covers the actual shuffled training row indices and values rather than the table prefix
 typed_payload.db_manifests records committed writes to simulation_results and predictions
 db.summary exposes the actual SQLite write summary, while db.tables_written, db.table_count, db.row_count, and db.status keep the details available as EngLang bindings
 typed_payload.structured_reads includes sqlite readback for persisted_predictions
@@ -65,6 +67,15 @@ artifacts. Future domain adapters can replace the native result expressions,
 but they should still enter EngLang through typed case results, model cards,
 prediction manifests, typed DB readback, DB connection summary bindings such as `db.summary`, and
 explicit side-effect records.
+
+`train regression` applies `seed = 7` to a deterministic train/test shuffle
+before fitting. The resulting model exposes the effective partition as
+`split_strategy` and `split_seed`; `declared_seed` retains the seed written on
+the current model expression and is separate from the effective partition.
+For an MLP constructor that declared seed controls weight initialization.
+Omitting a split seed retains
+input-row order. The training hash and model hash therefore follow the rows
+actually consumed by the native fit.
 
 With `resume = true`, each successful native result/manifest pair is also
 stored in a content-addressed local case-result cache. A later run reuses a

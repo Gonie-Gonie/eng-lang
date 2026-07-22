@@ -110,6 +110,9 @@ with {
 }
 model_card_summary = model_card(surrogate_model)
 model_metrics = evaluate(surrogate_model)
+model_declared_seed = surrogate_model.declared_seed
+model_split_strategy = surrogate_model.split_strategy
+model_split_seed = surrogate_model.split_seed
 predictions = predict surrogate_model using designs
 
 case_001_rows = filter case_result_collection
@@ -159,6 +162,7 @@ print "Case inputs = {case_inputs.rows} expected={case_input_expected_count} ren
 print "Case runs = {case_runs.rows} ready={case_run_ready_count} succeeded={case_run_succeeded_count} failed={case_run_failed_count} status={case_run_status}"
 print "Case scheduler = {case_run_scheduler} workers={case_run_worker_count} effective={case_run_effective_worker_count} policy={case_run_parallel_policy}"
 print "Case result collection = {case_result_collection.rows} collected={case_result_collected_count} missing={case_result_missing_count} blocked={case_result_blocked_count} status={case_result_collection_status}"
+print "Model split = {model_split_strategy} split_seed={model_split_seed} declared_seed={model_declared_seed}"
 print "Predictions = {predictions.rows}"
 print "Persisted predictions readback = {persisted_predictions.rows}"
 print "DB summary = {db_summary}"
@@ -215,6 +219,9 @@ report {
     show native_model_status
     show model_card_summary
     show model_metrics
+    show model_declared_seed
+    show model_split_strategy
+    show model_split_seed
     show db_summary
     show db_tables_written
     show db_table_count

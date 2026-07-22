@@ -811,9 +811,9 @@ native IDE. Its Uncertainty panel reads scalar results from
 The panel keeps execution statuses, propagation models, declarations, policies,
 review notes, and source-line navigation visible.
 
-## Data-driven Modeling Metadata
+## Data-driven Modeling Artifacts
 
-The data-driven modeling track adds metadata for:
+The data-driven modeling track exposes compiler and runtime artifacts for:
 
 ```text
 train_test_split(...)
@@ -859,6 +859,9 @@ target_quantity
 target_unit
 train_count
 test_count
+declared_seed
+split_strategy
+split_seed
 leakage_status
 training_data_hash
 model_artifact_hash
@@ -872,10 +875,16 @@ split/model/MLP options: malformed arguments produce `E-ML-ARGS-001` or
 `E-ML-ARGS-002`, and unsupported model options produce `E-ML-ARGS-003`.
 
 For `train regression <table>`, the native runtime fits the supported linear
-regression model from materialized table rows, evaluates train/test metrics,
-and writes the model card, prediction metadata, and content hashes without a
-Python process. Broader algorithms and external framework adapters remain
-roadmap items.
+regression model from materialized table rows. With `seed=<integer>`, it
+deterministically shuffles complete rows before selecting the train/test
+partition; without a seed it preserves input order. `split_strategy` reports
+`seeded_shuffle` or `ordered`, and `split_seed` reports the effective partition
+seed. These fields are distinct from the declared `seed` on `mlp(...)`, which
+controls model initialization and is exposed as `declared_seed`. Runtime
+metrics, `training_data_hash`, and the
+model artifact hash all use the actual selected training rows. The runtime
+writes the model card and prediction metadata without a Python process.
+Broader algorithms and external framework adapters remain roadmap items.
 
 ## TimeSeries Coverage Metadata
 

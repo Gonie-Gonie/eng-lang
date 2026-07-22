@@ -80,14 +80,17 @@ The current runtime builds a real feature matrix from the promoted CSV table
 behind the source `TimeSeries`.
 
 - `train_test_split(...)` resolves the source series, source table, target, and
-  feature columns, then records deterministic train/test counts.
+  feature columns, removes incomplete rows, and materializes a deterministic
+  partition. A declared seed selects `seeded_shuffle`; no seed selects
+  `ordered` input rows.
 - `leakage_lint(...)` records concrete findings such as target-in-features,
   missing feature columns, non-numeric features, or index features that require
   temporal review.
 - `regression(split, algorithm=linear)` trains a deterministic standardized
   linear model and exports original-unit coefficients and intercept.
 - `mlp(split, hidden=[n], epochs=m, seed=s)` trains a small deterministic
-  one-hidden-layer tanh MLP from the same feature matrix.
+  one-hidden-layer tanh MLP from the same partition. Its own `seed` controls
+  weight initialization; the inherited `split_seed` controls row selection.
 - `evaluate(model, split=split)` carries forward metrics, parity points,
   residual points, coefficients, and loss history.
 - `model_card(model)` carries forward the model review summary.
@@ -102,6 +105,9 @@ target_quantity
 target_unit
 train_count
 test_count
+declared_seed
+split_strategy
+split_seed
 leakage_status
 leakage_findings
 coefficients
@@ -112,8 +118,10 @@ model_artifact_hash
 model_card
 ```
 
-Metric values are computed from the promoted CSV path through the `TimeSeries`
-test slice. This path is deterministic and useful for artifact review,
+Metric values are computed from the promoted CSV path through the actual
+held-out partition. `training_data_hash` includes the selected training row
+indices and values, so changing the split seed changes the hash when it changes
+the partition. This path is deterministic and useful for artifact review,
 plotting, IDE inspection, and leakage-test workflows. It is not yet a
 production ML framework with cross-validation, hyperparameter search, or model
 persistence.
@@ -156,6 +164,9 @@ typed_payload.ml
   target_unit
   features
   algorithm
+  declared_seed
+  split_strategy
+  split_seed
   hidden_layers
   epochs
   status

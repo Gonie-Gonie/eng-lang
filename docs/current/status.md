@@ -429,7 +429,9 @@ is not mistaken for public module support.
     `train regression`, warning-producing compatibility aliases
     `regression_table(...)`/`train_regression(...)`, `model_card`,
     `evaluate`, `predict ... using ...`, ModelSpec/FeatureSpec/TargetSpec summaries,
-    prediction schema/output metadata, confidence-column metadata, and hashes.
+    effective `seeded_shuffle`/`ordered` train/test strategy and split seed,
+    prediction schema/output metadata, confidence-column metadata, and hashes
+    over the actual selected training rows and model.
   - Keep domain adapters layered above generic module contracts and avoid
     treating domain-specific adapters as core language identity.
 

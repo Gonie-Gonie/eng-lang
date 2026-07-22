@@ -8370,6 +8370,9 @@ fn model_artifact_field_semantic_type(
         | "features"
         | "algorithm"
         | "test_fraction"
+        | "declared_seed"
+        | "split_strategy"
+        | "split_seed"
         | "model_card"
         | "training_data_hash"
         | "model_artifact_hash" => semantic_type("String", ""),

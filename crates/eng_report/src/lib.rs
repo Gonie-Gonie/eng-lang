@@ -412,6 +412,8 @@ pub struct ReportMlInfo {
     pub algorithm: Option<String>,
     pub test_fraction: Option<String>,
     pub seed: Option<String>,
+    pub split_strategy: Option<String>,
+    pub split_seed: Option<String>,
     pub hidden_layers: Vec<usize>,
     pub epochs: Option<usize>,
     pub status: String,
@@ -1425,6 +1427,8 @@ pub fn report_spec_from_report(
             algorithm: info.algorithm.clone(),
             test_fraction: info.test_fraction.clone(),
             seed: info.seed.clone(),
+            split_strategy: None,
+            split_seed: None,
             hidden_layers: info.hidden_layers.clone(),
             epochs: info.epochs,
             status: "metadata".to_owned(),
@@ -3594,6 +3598,9 @@ pub fn report_spec_json(spec: &ReportSpec) -> String {
         push_optional_json_string(&mut json, "algorithm", ml.algorithm.as_deref(), 6);
         push_optional_json_string(&mut json, "test_fraction", ml.test_fraction.as_deref(), 6);
         push_optional_json_string(&mut json, "seed", ml.seed.as_deref(), 6);
+        push_optional_json_string(&mut json, "declared_seed", ml.seed.as_deref(), 6);
+        push_optional_json_string(&mut json, "split_strategy", ml.split_strategy.as_deref(), 6);
+        push_optional_json_string(&mut json, "split_seed", ml.split_seed.as_deref(), 6);
         json.push_str("      \"hidden_layers\": [");
         for (layer_index, layer) in ml.hidden_layers.iter().enumerate() {
             if layer_index > 0 {

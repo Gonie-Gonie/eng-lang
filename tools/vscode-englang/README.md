@@ -824,6 +824,9 @@ fallback. The TimeSeries alignment catalog exposes the distinct materialization
 and axis-comparison statuses, counts, method, tolerance, and step available on
 bound native `align`/`resample` outputs. These catalogs describe runtime-backed public fields,
 not editor-only placeholders.
+The model member catalog includes `declared_seed`, `split_strategy`, and
+`split_seed`, keeping the effective train/test partition visible and distinct
+from an MLP model's declared initialization seed.
 Regenerate it after LSP completion, keyword, constant,
 operator-word, option, type, unit, public member field, legacy workflow alias,
 legacy unit alias, or highlight legend changes:

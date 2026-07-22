@@ -1190,6 +1190,12 @@ const MODEL_FIELD_COMPLETIONS: &[(&str, &str)] = &[
     ("feature_count", "model feature column count"),
     ("algorithm", "model training algorithm"),
     ("test_fraction", "model holdout test fraction"),
+    ("declared_seed", "seed declared on this model expression"),
+    (
+        "split_strategy",
+        "effective model train/test partition strategy",
+    ),
+    ("split_seed", "effective model train/test partition seed"),
     ("train_count", "model training row count"),
     ("test_count", "model test or prediction row count"),
     ("rmse", "model root-mean-square error"),
@@ -15031,7 +15037,14 @@ print "done"
         assert!(
             syntax_catalog["model_fields"]
                 .as_array()
-                .is_some_and(|fields| fields.iter().any(|field| field["label"] == "rmse")),
+                .is_some_and(|fields| {
+                    fields.iter().any(|field| field["label"] == "rmse")
+                        && fields.iter().any(|field| field["label"] == "declared_seed")
+                        && fields
+                            .iter()
+                            .any(|field| field["label"] == "split_strategy")
+                        && fields.iter().any(|field| field["label"] == "split_seed")
+                }),
             "syntax catalog should expose model field labels"
         );
         assert!(
