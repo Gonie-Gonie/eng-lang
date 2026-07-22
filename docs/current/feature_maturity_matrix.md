@@ -298,8 +298,8 @@ separate.
   and verifies non-secret CLI overrides; rebuilds field/default/unit/value
   metadata; and reanalyzes the complete dependent suffix. Args-only documents,
   field additions/removals, line shifts, and compatible unit changes are
-  supported. Redacted CLI values, runtime-dependent or invalid defaults, and
-  schema/workflow block edits retain full fallback.
+  supported. Redacted CLI values and runtime-dependent or invalid defaults
+  reject this Args-specific path.
   A separate `recheck_function_block_and_scalar_suffix_incrementally` entry
   point accepts unchanged supported imports, exactly one root brace-delimited
   pure scalar function, and only scalar declarations after it. It reparses the
@@ -309,8 +309,17 @@ separate.
   Function/scalar semantics, syntax counts, workflow metadata, axis/cache state,
   review JSON, and bytecode are updated atomically. Invalid returns, side
   effects, additional root functions, changed imports, stale ownership, and
-  unsupported block shapes reject this path; schema and workflow block edits
-  continue to use full analysis.
+  unsupported block shapes reject this path.
+  A third `recheck_schema_block_and_scalar_suffix_incrementally` entry point
+  accepts unchanged supported imports, exactly one root schema block, and only
+  scalar declarations after it. It reparses columns and nested `constraints`
+  and `missing` blocks at absolute spans, rebuilds `SchemaInfo` plus the
+  expected/typed/hover/type/unit column records, and reanalyzes the scalar
+  suffix. Schema-only documents, names, columns, types, units, defaults,
+  constraints, policies, additions/removals, and line shifts are supported.
+  Additional root schemas, invalid policies, schema-dependent promotions or
+  workflows, changed imports, stale ownership, and unsupported nested blocks
+  use full analysis.
   Axis metadata is rebuilt and cache records are rekeyed
   with the new source hash after a successful patch. The richer root-edit
   contract may retain unchanged supported `eng.*` module and static file
@@ -406,9 +415,9 @@ separate.
   after caret or document changes, and shares a compiler report with live
   checks. During a hard two-second validity window, exact inputs reuse the same
   report and eligible token-stable trivia, final scalar-declaration suffix, or
-  strict Args/function-block plus dependent scalar edits use the compiler's
-  bounded incremental recheck. Path, dirty-import, unsupported-edit, and TTL
-  changes use full analysis.
+  strict Args/function/schema-block plus following scalar edits use the
+  compiler's bounded incremental recheck. Path, dirty-import, unsupported-edit,
+  and TTL changes use full analysis.
   The older fast-binding-only and explicit-declaration-only APIs are mode-limited
   compatibility wrappers over this engine; lazy shared editor snapshots,
   recursive import-dependent invalidation, a VS Code persistent stdio client

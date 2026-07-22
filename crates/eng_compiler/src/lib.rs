@@ -830,6 +830,7 @@ pub fn recheck_args_block_and_scalar_suffix_incrementally(
             source_field_count: source_document.args.field_count,
         }),
         None,
+        None,
     )
 }
 
@@ -946,6 +947,112 @@ pub fn recheck_function_block_and_scalar_suffix_incrementally(
             source_function_count: 1,
             previous_local_count: previous_document.function.local_count,
             source_local_count: source_document.function.local_count,
+        }),
+        None,
+    )
+}
+
+/// Rechecks a changed root schema block and its scalar declaration suffix.
+///
+/// This path accepts unchanged supported imports and trivia, exactly one root schema, then only
+/// top-level fast, explicit, or `const` scalar declarations. The complete schema block is reparsed
+/// with absolute source spans, including nested `constraints` and `missing` blocks. Schema names,
+/// columns, types, units, defaults, constraints, policies, block line counts, and coordinated
+/// scalar suffix edits are accepted only when the old block exactly matches the prior report.
+///
+/// Multiple root schemas, promotions or other schema-dependent workflows, edited imports,
+/// unsupported nested blocks, stale metadata, and invalid schema declarations return `None` for a
+/// normal full check.
+pub fn recheck_schema_block_and_scalar_suffix_incrementally(
+    report: &CheckReport,
+    previous_source: &str,
+    source: &str,
+) -> Option<CheckReport> {
+    if report.source_hash != hash_text(previous_source)
+        || report.source_lines
+            != previous_source
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+    {
+        return None;
+    }
+
+    let previous_lines = source::source_lines(previous_source);
+    let source_lines = source::source_lines(source);
+    if report.syntax_summary.lines != previous_lines.len() {
+        return None;
+    }
+    let changed_index =
+        first_changed_source_line_index(previous_source, source, &previous_lines, &source_lines)?;
+    let previous_document = parse_schema_scalar_incremental_document(&previous_lines)?;
+    let source_document = parse_schema_scalar_incremental_document(&source_lines)?;
+    if previous_document.schema.start_index != source_document.schema.start_index
+        || changed_index < previous_document.schema.start_index
+        || changed_index >= previous_document.schema.end_index
+        || changed_index >= source_document.schema.end_index
+        || previous_document.prefix.imports != source_document.prefix.imports
+        || previous_document.prefix.token_count != source_document.prefix.token_count
+        || !incremental_source_line_ranges_equal(
+            previous_source,
+            source,
+            &previous_lines,
+            &source_lines,
+            previous_document.schema.start_index,
+        )
+        || !report.semantic_program.environment_dependencies.is_empty()
+        || !report.semantic_program.csv_promotions.is_empty()
+        || !report.semantic_program.config_promotions.is_empty()
+    {
+        return None;
+    }
+
+    let previous_schema = analyze_incremental_schema_block(&previous_document.schema.program)?;
+    let source_schema = analyze_incremental_schema_block(&source_document.schema.program)?;
+    let root_schema_offset = report
+        .semantic_program
+        .schemas
+        .iter()
+        .position(|schema| schema.span.is_root_source())?;
+    let imported_schemas = report.semantic_program.schemas.get(..root_schema_offset)?;
+    let root_schemas = report.semantic_program.schemas.get(root_schema_offset..)?;
+    if root_schemas != std::slice::from_ref(&previous_schema.schema)
+        || imported_schemas
+            .iter()
+            .any(|schema| schema.span.is_root_source())
+        || imported_schemas
+            .iter()
+            .any(|schema| schema.name == source_schema.schema.name)
+    {
+        return None;
+    }
+    let mut source_schemas = imported_schemas.to_vec();
+    source_schemas.push(source_schema.schema.clone());
+
+    recheck_parsed_scalar_declaration_suffix(
+        report,
+        source,
+        hash_text(source),
+        &source_lines,
+        IncrementalScalarDeclarationMode::Any,
+        None,
+        &previous_lines[..previous_document.schema.end_index],
+        &previous_document.suffix,
+        &source_document.suffix,
+        None,
+        None,
+        Some(IncrementalSchemaBlockReplacement {
+            schemas: source_schemas,
+            previous_records: previous_schema.records,
+            source_records: source_schema.records,
+            previous_token_count: previous_document.schema.token_count,
+            source_token_count: source_document.schema.token_count,
+            previous_ast_item_count: previous_document.schema.ast_item_count,
+            source_ast_item_count: source_document.schema.ast_item_count,
+            previous_schema_count: 1,
+            source_schema_count: 1,
+            previous_column_count: previous_document.schema.column_count,
+            source_column_count: source_document.schema.column_count,
         }),
     )
 }
@@ -1078,6 +1185,7 @@ fn recheck_scalar_declaration_suffix_incrementally_with_mode(
         &source_suffix,
         None,
         None,
+        None,
     )
 }
 
@@ -1106,6 +1214,112 @@ struct IncrementalFunctionBlockReplacement {
     source_local_count: usize,
 }
 
+struct IncrementalSchemaSemanticRecords {
+    expected_types: Vec<ExpectedType>,
+    typed_bindings: Vec<TypedBinding>,
+    hover_hints: Vec<HoverHint>,
+    type_infos: Vec<TypeInfo>,
+    unit_derivations: Vec<UnitDerivation>,
+}
+
+struct IncrementalSchemaBlockAnalysis {
+    schema: SchemaInfo,
+    records: IncrementalSchemaSemanticRecords,
+}
+
+struct IncrementalSchemaBlockReplacement {
+    schemas: Vec<SchemaInfo>,
+    previous_records: IncrementalSchemaSemanticRecords,
+    source_records: IncrementalSchemaSemanticRecords,
+    previous_token_count: usize,
+    source_token_count: usize,
+    previous_ast_item_count: usize,
+    source_ast_item_count: usize,
+    previous_schema_count: usize,
+    source_schema_count: usize,
+    previous_column_count: usize,
+    source_column_count: usize,
+}
+
+#[derive(Clone, Copy)]
+struct IncrementalSchemaRecordOffsets {
+    expected: usize,
+    typed: usize,
+    hover: usize,
+    type_info: usize,
+    unit_derivation: usize,
+}
+
+fn incremental_schema_records_have_count(
+    records: &IncrementalSchemaSemanticRecords,
+    column_count: usize,
+) -> bool {
+    records.expected_types.len() == column_count
+        && records.typed_bindings.len() == column_count
+        && records.hover_hints.len() == column_count
+        && records.type_infos.len() == column_count
+        && records.unit_derivations.len() == column_count
+}
+
+fn incremental_schema_record_offsets(
+    report: &CheckReport,
+    suffix_offsets: IncrementalScalarRecordOffsets,
+    replacement: &IncrementalSchemaBlockReplacement,
+) -> Option<IncrementalSchemaRecordOffsets> {
+    if !incremental_schema_records_have_count(
+        &replacement.previous_records,
+        replacement.previous_column_count,
+    ) || !incremental_schema_records_have_count(
+        &replacement.source_records,
+        replacement.source_column_count,
+    ) {
+        return None;
+    }
+    let offsets = IncrementalSchemaRecordOffsets {
+        expected: suffix_offsets
+            .expected
+            .checked_sub(replacement.previous_records.expected_types.len())?,
+        typed: suffix_offsets
+            .typed
+            .checked_sub(replacement.previous_records.typed_bindings.len())?,
+        hover: suffix_offsets
+            .hover
+            .checked_sub(replacement.previous_records.hover_hints.len())?,
+        type_info: suffix_offsets
+            .type_info
+            .checked_sub(replacement.previous_records.type_infos.len())?,
+        unit_derivation: suffix_offsets
+            .unit_derivation
+            .checked_sub(replacement.previous_records.unit_derivations.len())?,
+    };
+    (report
+        .semantic_program
+        .expected_types
+        .get(offsets.expected..suffix_offsets.expected)
+        == Some(replacement.previous_records.expected_types.as_slice())
+        && report
+            .semantic_program
+            .typed_bindings
+            .get(offsets.typed..suffix_offsets.typed)
+            == Some(replacement.previous_records.typed_bindings.as_slice())
+        && report
+            .semantic_program
+            .hover_hints
+            .get(offsets.hover..suffix_offsets.hover)
+            == Some(replacement.previous_records.hover_hints.as_slice())
+        && report
+            .semantic_program
+            .type_infos
+            .get(offsets.type_info..suffix_offsets.type_info)
+            == Some(replacement.previous_records.type_infos.as_slice())
+        && report
+            .semantic_program
+            .unit_derivations
+            .get(offsets.unit_derivation..suffix_offsets.unit_derivation)
+            == Some(replacement.previous_records.unit_derivations.as_slice()))
+    .then_some(offsets)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn recheck_parsed_scalar_declaration_suffix(
     report: &CheckReport,
@@ -1119,6 +1333,7 @@ fn recheck_parsed_scalar_declaration_suffix(
     source_suffix: &ParsedScalarDeclarationSuffix,
     args_replacement: Option<IncrementalArgsBlockReplacement>,
     function_replacement: Option<IncrementalFunctionBlockReplacement>,
+    schema_replacement: Option<IncrementalSchemaBlockReplacement>,
 ) -> Option<CheckReport> {
     let previous_annotated_declaration_count = previous_suffix
         .explicit_declaration_count
@@ -1159,6 +1374,15 @@ fn recheck_parsed_scalar_declaration_suffix(
             .unit_derivations
             .len()
             .checked_sub(previous_declaration_count)?,
+    };
+    let schema_record_offsets = if let Some(replacement) = schema_replacement.as_ref() {
+        Some(incremental_schema_record_offsets(
+            report,
+            record_offsets,
+            replacement,
+        )?)
+    } else {
+        None
     };
     let scalar_only_contract = previous_prefix
         .and_then(|prefix| {
@@ -1294,21 +1518,64 @@ fn recheck_parsed_scalar_declaration_suffix(
     let semantic = &mut reused.semantic_program;
     semantic.consts.truncate(record_offsets.const_info);
     semantic.consts.extend(source_analysis.consts);
-    semantic.expected_types.truncate(record_offsets.expected);
+    semantic.expected_types.truncate(
+        schema_record_offsets
+            .map(|offsets| offsets.expected)
+            .unwrap_or(record_offsets.expected),
+    );
+    if let Some(replacement) = schema_replacement.as_ref() {
+        semantic
+            .expected_types
+            .extend(replacement.source_records.expected_types.clone());
+    }
     semantic
         .expected_types
         .extend(source_analysis.expected_types);
-    semantic.typed_bindings.truncate(record_offsets.typed);
+    semantic.typed_bindings.truncate(
+        schema_record_offsets
+            .map(|offsets| offsets.typed)
+            .unwrap_or(record_offsets.typed),
+    );
+    if let Some(replacement) = schema_replacement.as_ref() {
+        semantic
+            .typed_bindings
+            .extend(replacement.source_records.typed_bindings.clone());
+    }
     semantic
         .typed_bindings
         .extend(source_analysis.typed_bindings);
-    semantic.hover_hints.truncate(record_offsets.hover);
+    semantic.hover_hints.truncate(
+        schema_record_offsets
+            .map(|offsets| offsets.hover)
+            .unwrap_or(record_offsets.hover),
+    );
+    if let Some(replacement) = schema_replacement.as_ref() {
+        semantic
+            .hover_hints
+            .extend(replacement.source_records.hover_hints.clone());
+    }
     semantic.hover_hints.extend(source_analysis.hover_hints);
-    semantic.type_infos.truncate(record_offsets.type_info);
+    semantic.type_infos.truncate(
+        schema_record_offsets
+            .map(|offsets| offsets.type_info)
+            .unwrap_or(record_offsets.type_info),
+    );
+    if let Some(replacement) = schema_replacement.as_ref() {
+        semantic
+            .type_infos
+            .extend(replacement.source_records.type_infos.clone());
+    }
     semantic.type_infos.extend(source_analysis.type_infos);
-    semantic
-        .unit_derivations
-        .truncate(record_offsets.unit_derivation);
+    semantic.unit_derivations.truncate(
+        schema_record_offsets
+            .map(|offsets| offsets.unit_derivation)
+            .unwrap_or(record_offsets.unit_derivation),
+    );
+    if let Some(replacement) = schema_replacement.as_ref() {
+        semantic
+            .unit_derivations
+            .extend(replacement.source_records.unit_derivations.clone());
+    }
     semantic
         .unit_derivations
         .extend(source_analysis.unit_derivations);
@@ -1336,6 +1603,18 @@ fn recheck_parsed_scalar_declaration_suffix(
             replacement.source_local_count,
         )
     });
+    let schema_syntax_delta = schema_replacement.as_ref().map(|replacement| {
+        (
+            replacement.previous_token_count,
+            replacement.source_token_count,
+            replacement.previous_ast_item_count,
+            replacement.source_ast_item_count,
+            replacement.previous_schema_count,
+            replacement.source_schema_count,
+            replacement.previous_column_count,
+            replacement.source_column_count,
+        )
+    });
     if let Some(replacement) = args_replacement {
         semantic.args_blocks = replacement.args_blocks;
         semantic.arg_values = replacement.arg_values;
@@ -1345,6 +1624,9 @@ fn recheck_parsed_scalar_declaration_suffix(
     }
     if let Some(replacement) = function_replacement {
         semantic.functions = replacement.functions;
+    }
+    if let Some(replacement) = schema_replacement {
+        semantic.schemas = replacement.schemas;
     }
     semantic.axis_infos = crate::stats::axis_infos(&semantic.typed_bindings);
     let cache_analysis = cache::analyze_cache_records(semantic, &source_hash);
@@ -1372,6 +1654,16 @@ fn recheck_parsed_scalar_declaration_suffix(
         previous_function_locals,
         source_function_locals,
     ) = function_syntax_delta.unwrap_or((0, 0, 0, 0, 0, 0, 0, 0));
+    let (
+        previous_schema_tokens,
+        source_schema_tokens,
+        previous_schema_ast_items,
+        source_schema_ast_items,
+        previous_schemas,
+        source_schemas,
+        previous_schema_columns,
+        source_schema_columns,
+    ) = schema_syntax_delta.unwrap_or((0, 0, 0, 0, 0, 0, 0, 0));
     reused.syntax_summary.tokens = reused
         .syntax_summary
         .tokens
@@ -1379,11 +1671,13 @@ fn recheck_parsed_scalar_declaration_suffix(
             previous_suffix
                 .token_count
                 .checked_add(previous_args_tokens)?
-                .checked_add(previous_function_tokens)?,
+                .checked_add(previous_function_tokens)?
+                .checked_add(previous_schema_tokens)?,
         )?
         .checked_add(source_suffix.token_count)?
         .checked_add(source_args_tokens)?
-        .checked_add(source_function_tokens)?;
+        .checked_add(source_function_tokens)?
+        .checked_add(source_schema_tokens)?;
     reused.syntax_summary.ast_items = reused
         .syntax_summary
         .ast_items
@@ -1392,11 +1686,13 @@ fn recheck_parsed_scalar_declaration_suffix(
                 .declarations
                 .len()
                 .checked_add(previous_args_ast_items)?
-                .checked_add(previous_function_ast_items)?,
+                .checked_add(previous_function_ast_items)?
+                .checked_add(previous_schema_ast_items)?,
         )?
         .checked_add(source_suffix.declarations.len())?
         .checked_add(source_args_ast_items)?
-        .checked_add(source_function_ast_items)?;
+        .checked_add(source_function_ast_items)?
+        .checked_add(source_schema_ast_items)?;
     reused.syntax_summary.args_blocks = reused
         .syntax_summary
         .args_blocks
@@ -1422,11 +1718,21 @@ fn recheck_parsed_scalar_declaration_suffix(
         .functions
         .checked_sub(previous_functions)?
         .checked_add(source_functions)?;
+    reused.syntax_summary.schemas = reused
+        .syntax_summary
+        .schemas
+        .checked_sub(previous_schemas)?
+        .checked_add(source_schemas)?;
     reused.syntax_summary.explicit_declarations = reused
         .syntax_summary
         .explicit_declarations
-        .checked_sub(previous_suffix.explicit_declaration_count)?
-        .checked_add(source_suffix.explicit_declaration_count)?;
+        .checked_sub(
+            previous_suffix
+                .explicit_declaration_count
+                .checked_add(previous_schema_columns)?,
+        )?
+        .checked_add(source_suffix.explicit_declaration_count)?
+        .checked_add(source_schema_columns)?;
     reused.syntax_summary.const_declarations = reused
         .syntax_summary
         .const_declarations
@@ -1514,6 +1820,21 @@ struct ParsedIncrementalFunctionBlock {
 struct ParsedFunctionScalarDocument {
     prefix: ParsedScalarDeclarationPrefix,
     function: ParsedIncrementalFunctionBlock,
+    suffix: ParsedScalarDeclarationSuffix,
+}
+
+struct ParsedIncrementalSchemaBlock {
+    program: ParsedProgram,
+    start_index: usize,
+    end_index: usize,
+    token_count: usize,
+    ast_item_count: usize,
+    column_count: usize,
+}
+
+struct ParsedSchemaScalarDocument {
+    prefix: ParsedScalarDeclarationPrefix,
+    schema: ParsedIncrementalSchemaBlock,
     suffix: ParsedScalarDeclarationSuffix,
 }
 
@@ -1694,6 +2015,185 @@ fn parse_function_scalar_incremental_document(
     })
 }
 
+fn parse_schema_scalar_incremental_document(
+    lines: &[source::SourceLine],
+) -> Option<ParsedSchemaScalarDocument> {
+    let mut schema_start = None;
+    for (index, line) in lines.iter().enumerate() {
+        let parsed = parser::parse_top_level_source_line(line);
+        if parsed.lines.first()?.tokens.is_empty() {
+            continue;
+        }
+        match parsed.items.as_slice() {
+            [AstItem::Import(import)] if incremental_import_is_supported(import) => {}
+            [AstItem::Schema(_)] => {
+                schema_start = Some(index);
+                break;
+            }
+            _ => return None,
+        }
+    }
+    let schema_start = schema_start?;
+    let prefix = parse_scalar_declaration_prefix(&lines[..schema_start])?;
+    if prefix.fast_binding_count != 0
+        || prefix.explicit_declaration_count != 0
+        || prefix.const_declaration_count != 0
+    {
+        return None;
+    }
+
+    let header = parser::parse_top_level_source_line(lines.get(schema_start)?);
+    if !matches!(header.items.as_slice(), [AstItem::Schema(_)])
+        || incremental_brace_delta(&header.lines.first()?.tokens)? != 1
+    {
+        return None;
+    }
+    let mut schema_program = header;
+    let mut nested_context = None;
+    let mut seen_constraints = false;
+    let mut seen_missing = false;
+    let mut schema_end = None;
+    for (index, line) in lines.iter().enumerate().skip(schema_start + 1) {
+        let mut parsed = match nested_context {
+            Some(ParseContext::SchemaConstraints) => {
+                parser::parse_schema_constraints_source_line(line)
+            }
+            Some(ParseContext::SchemaMissing) => parser::parse_schema_missing_source_line(line),
+            Some(_) => return None,
+            None => parser::parse_schema_source_line(line),
+        };
+        let tokens = &parsed.lines.first()?.tokens;
+        let delta = incremental_brace_delta(tokens)?;
+
+        if let Some(context) = nested_context {
+            if delta == -1 {
+                if !parsed.items.is_empty()
+                    || tokens.len() != 1
+                    || !matches!(tokens[0].kind, TokenKind::Symbol(Symbol::RBrace))
+                {
+                    return None;
+                }
+                schema_program.lines.append(&mut parsed.lines);
+                nested_context = None;
+                continue;
+            }
+            if delta != 0
+                || (tokens.is_empty() && !parsed.items.is_empty())
+                || (!tokens.is_empty()
+                    && !matches!(
+                        (context, parsed.items.as_slice()),
+                        (ParseContext::SchemaConstraints, [AstItem::Constraint(_)])
+                            | (ParseContext::SchemaMissing, [AstItem::MissingPolicy(_)])
+                    ))
+            {
+                return None;
+            }
+            schema_program.lines.append(&mut parsed.lines);
+            schema_program.items.append(&mut parsed.items);
+            continue;
+        }
+
+        if delta == -1 {
+            if !parsed.items.is_empty()
+                || tokens.len() != 1
+                || !matches!(tokens[0].kind, TokenKind::Symbol(Symbol::RBrace))
+            {
+                return None;
+            }
+            schema_program.lines.append(&mut parsed.lines);
+            schema_end = Some(index + 1);
+            break;
+        }
+
+        let opens_nested = match tokens.as_slice() {
+            [Token {
+                kind: TokenKind::Keyword(Keyword::Constraints),
+                ..
+            }, Token {
+                kind: TokenKind::Symbol(Symbol::LBrace),
+                ..
+            }] if !seen_constraints => {
+                seen_constraints = true;
+                Some(ParseContext::SchemaConstraints)
+            }
+            [Token {
+                kind: TokenKind::Keyword(Keyword::Missing),
+                ..
+            }, Token {
+                kind: TokenKind::Symbol(Symbol::LBrace),
+                ..
+            }] if !seen_missing => {
+                seen_missing = true;
+                Some(ParseContext::SchemaMissing)
+            }
+            _ => None,
+        };
+        if let Some(context) = opens_nested {
+            if delta != 1 || !parsed.items.is_empty() {
+                return None;
+            }
+            schema_program.lines.append(&mut parsed.lines);
+            nested_context = Some(context);
+            continue;
+        }
+        if delta != 0
+            || (tokens.is_empty() && !parsed.items.is_empty())
+            || (!tokens.is_empty()
+                && !matches!(
+                    parsed.items.as_slice(),
+                    [AstItem::ExplicitDecl(declaration)]
+                        if declaration.context == ParseContext::Schema
+                ))
+        {
+            return None;
+        }
+        schema_program.lines.append(&mut parsed.lines);
+        schema_program.items.append(&mut parsed.items);
+    }
+    let schema_end = schema_end?;
+    let schema_summary = schema_program.summary();
+    let column_count = schema_program
+        .items
+        .iter()
+        .filter(|item| {
+            matches!(
+                item,
+                AstItem::ExplicitDecl(declaration)
+                    if declaration.context == ParseContext::Schema
+            )
+        })
+        .count();
+    if schema_summary.schemas != 1
+        || schema_summary.explicit_declarations != column_count
+        || schema_program.items.len() != schema_summary.ast_items
+        || !schema_program.items.iter().all(|item| {
+            matches!(
+                item,
+                AstItem::Schema(_)
+                    | AstItem::Constraint(_)
+                    | AstItem::MissingPolicy(_)
+                    | AstItem::ExplicitDecl(_)
+            )
+        })
+    {
+        return None;
+    }
+    let suffix = parse_scalar_declaration_suffix(&lines[schema_end..])?;
+
+    Some(ParsedSchemaScalarDocument {
+        prefix,
+        schema: ParsedIncrementalSchemaBlock {
+            program: schema_program,
+            start_index: schema_start,
+            end_index: schema_end,
+            token_count: schema_summary.tokens,
+            ast_item_count: schema_summary.ast_items,
+            column_count,
+        },
+        suffix,
+    })
+}
+
 fn incremental_brace_delta(tokens: &[Token]) -> Option<i32> {
     tokens
         .iter()
@@ -1747,6 +2247,104 @@ fn analyze_incremental_function_block(program: &ParsedProgram) -> Option<Functio
     .semantic_program;
     output.semantic_program.workflow = empty.workflow.clone();
     (output.semantic_program == empty).then_some(function)
+}
+
+fn analyze_incremental_schema_block(
+    program: &ParsedProgram,
+) -> Option<IncrementalSchemaBlockAnalysis> {
+    let mut output = semantic::analyze(program);
+    if !output.diagnostics.is_empty() || !output.inferred_declarations.is_empty() {
+        return None;
+    }
+    let mut schema_analysis = schema::analyze_schema(program, None, &[]);
+    if !schema_analysis.diagnostics.is_empty()
+        || !schema_analysis.csv_promotions.is_empty()
+        || !schema_analysis.config_promotions.is_empty()
+        || schema_analysis.schemas.len() != 1
+    {
+        return None;
+    }
+    let schema = schema_analysis.schemas.pop()?;
+    let records = IncrementalSchemaSemanticRecords {
+        expected_types: std::mem::take(&mut output.semantic_program.expected_types),
+        typed_bindings: std::mem::take(&mut output.semantic_program.typed_bindings),
+        hover_hints: std::mem::take(&mut output.semantic_program.hover_hints),
+        type_infos: std::mem::take(&mut output.semantic_program.type_infos),
+        unit_derivations: std::mem::take(&mut output.semantic_program.unit_derivations),
+    };
+    if !incremental_schema_records_have_count(&records, schema.columns.len()) {
+        return None;
+    }
+    let first_line = program.lines.first()?.line;
+    let last_line = program.lines.last()?.line;
+    let source_id = SourceSpan::ROOT_SOURCE_ID;
+    let mut column_names = HashSet::new();
+    if schema.name.trim().is_empty()
+        || schema.span.source_id != source_id
+        || schema.line != first_line
+        || schema.line != schema.span.line
+        || schema
+            .constraints
+            .iter()
+            .any(|constraint| constraint.line <= schema.line || constraint.line > last_line)
+        || schema
+            .missing_policies
+            .iter()
+            .any(|policy| policy.line <= schema.line || policy.line > last_line)
+    {
+        return None;
+    }
+    for (index, column) in schema.columns.iter().enumerate() {
+        let expected = records.expected_types.get(index)?;
+        let typed = records.typed_bindings.get(index)?;
+        let hover = records.hover_hints.get(index)?;
+        let type_info = records.type_infos.get(index)?;
+        let derivation = records.unit_derivations.get(index)?;
+        if !column_names.insert(column.name.as_str())
+            || column.line <= schema.line
+            || column.line > last_line
+            || column.span.source_id != source_id
+            || column.line != column.span.line
+            || column.type_span.source_id != source_id
+            || column
+                .unit_span
+                .is_some_and(|span| span.source_id != source_id || span.line != column.line)
+            || expected.name != column.name
+            || expected.span != column.span
+            || expected.line != column.line
+            || typed.name != column.name
+            || typed.span != column.span
+            || typed.line != column.line
+            || typed.is_top_level
+            || hover.name != column.name
+            || hover.span != column.span
+            || hover.line != column.line
+            || type_info.name != column.name
+            || type_info.span != column.span
+            || type_info.line != column.line
+            || type_info.source != TypeInfoSource::PublicBoundary
+            || derivation.name != column.name
+            || derivation.line != column.line
+            || expected.quantity_kind != typed.semantic_type.quantity_kind
+            || hover.quantity_kind != typed.semantic_type.quantity_kind
+            || type_info.quantity_kind != typed.semantic_type.quantity_kind
+            || derivation.quantity_kind != typed.semantic_type.quantity_kind
+            || hover.display_unit != typed.semantic_type.display_unit
+            || type_info.display_unit != typed.semantic_type.display_unit
+            || derivation.display_unit != typed.semantic_type.display_unit
+        {
+            return None;
+        }
+    }
+
+    let empty = semantic::analyze(&ParsedProgram {
+        lines: Vec::new(),
+        items: Vec::new(),
+    })
+    .semantic_program;
+    output.semantic_program.axis_infos = empty.axis_infos.clone();
+    output.semantic_program.workflow = empty.workflow.clone();
+    (output.semantic_program == empty).then_some(IncrementalSchemaBlockAnalysis { schema, records })
 }
 
 fn analyze_incremental_args_block(program: &ParsedProgram) -> Option<Vec<ArgsBlockInfo>> {
@@ -14759,6 +15357,300 @@ factor = 0.5
             )
             .is_none(),
             "tampered function metadata must reject changed-block reuse"
+        );
+    }
+
+    #[test]
+    fn incrementally_rechecks_changed_schema_blocks_and_scalar_dependents() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "use eng.stats\n",
+            "schema SensorData {\n",
+            "    time: DateTime index\n",
+            "    temperature: AbsoluteTemperature [degC]\n",
+            "    flow: MassFlowRate [kg/s]\n",
+            "\n",
+            "    constraints {\n",
+            "        time is monotonic\n",
+            "        flow >= 0 kg/s\n",
+            "    }\n",
+            "\n",
+            "    missing {\n",
+            "        temperature: interpolate max_gap=10 min\n",
+            "        flow: error\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "base = 2 m\n",
+            "factor = 0.5\n",
+            "adjusted = base * factor\n",
+        );
+        let source = concat!(
+            "use eng.stats\n",
+            "schema Telemetry {\n",
+            "    timestamp: DateTime index\n",
+            "    supply: AbsoluteTemperature [K]\n",
+            "    flow: MassFlowRate [kg/s]\n",
+            "    quality: Ratio [1] = 1\n",
+            "\n",
+            "    constraints {\n",
+            "        timestamp is monotonic\n",
+            "        supply between 250 K and 350 K\n",
+            "        flow >= 0 kg/s\n",
+            "    }\n",
+            "\n",
+            "    missing {\n",
+            "        supply: interpolate max_gap=5 min\n",
+            "        flow: error\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "base: Length [cm] = 180 cm\n",
+            "factor = 0.75\n",
+            "adjusted: Length [cm] = base * factor\n",
+        );
+        let previous = check_source(
+            "incremental-changed-schema.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous schema diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        let fresh = check_source(
+            "incremental-changed-schema.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            fresh.diagnostics.is_empty(),
+            "unexpected changed schema diagnostics: {:#?}",
+            fresh.diagnostics
+        );
+        let reused = recheck_schema_block_and_scalar_suffix_incrementally(
+            &previous,
+            previous_source,
+            source,
+        )
+        .expect("the changed schema block and scalar suffix should be rechecked");
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(reused.syntax_summary.schemas, 1);
+        assert_eq!(reused.syntax_summary.explicit_declarations, 6);
+        let schema = &reused.semantic_program.schemas[0];
+        assert_eq!(schema.name, "Telemetry");
+        assert_eq!(schema.columns.len(), 4);
+        assert_eq!(schema.constraints.len(), 3);
+        assert_eq!(schema.missing_policies.len(), 2);
+        assert_eq!(
+            reused
+                .semantic_program
+                .typed_bindings
+                .iter()
+                .find(|binding| binding.name == "adjusted")
+                .map(|binding| (
+                    binding.semantic_type.quantity_kind.as_str(),
+                    binding.semantic_type.display_unit.as_str(),
+                    binding.line,
+                )),
+            Some(("Length", "cm", 22))
+        );
+        assert!(
+            recheck_scalar_declaration_suffix_incrementally(&previous, previous_source, source)
+                .is_none(),
+            "the scalar-only API must not claim ownership of a schema edit"
+        );
+
+        let schema_only_previous = "schema SingleColumn {\n    value: Length [m]\n}\n";
+        let schema_only_source = "schema EmptySchema {\n}\n";
+        let schema_only_report = check_source(
+            "incremental-schema-only.eng",
+            schema_only_previous,
+            &CheckOptions::default(),
+        );
+        let schema_only_reused = recheck_schema_block_and_scalar_suffix_incrementally(
+            &schema_only_report,
+            schema_only_previous,
+            schema_only_source,
+        )
+        .expect("a schema-only document should support removing every column");
+        let schema_only_fresh = check_source(
+            "incremental-schema-only.eng",
+            schema_only_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&schema_only_reused, &schema_only_fresh, schema_only_source);
+
+        let root = std::env::temp_dir().join(format!(
+            "eng_compiler_changed_schema_static_import_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("static schema fixture should be created");
+        std::fs::write(
+            root.join("shared.eng"),
+            concat!(
+                "schema ImportedRow {\n",
+                "    imported_value: Length [m]\n",
+                "}\n",
+            ),
+        )
+        .expect("imported schema should be written");
+        let main_path = root.join("main.eng");
+        let imported_previous_source = concat!(
+            "use \"shared.eng\"\n",
+            "schema RootRow {\n",
+            "    local_value: Length [m]\n",
+            "}\n",
+            "base = 2 m\n",
+        );
+        let imported_source = concat!(
+            "use \"shared.eng\"\n",
+            "schema UpdatedRootRow {\n",
+            "    local_value: Length [cm]\n",
+            "    ratio: Ratio [1] = 1\n",
+            "}\n",
+            "base: Length [cm] = 180 cm\n",
+        );
+        let imported_previous = check_source(
+            &main_path,
+            imported_previous_source,
+            &CheckOptions::default(),
+        );
+        let imported_reused = recheck_schema_block_and_scalar_suffix_incrementally(
+            &imported_previous,
+            imported_previous_source,
+            imported_source,
+        )
+        .expect("an unchanged static schema import should be preserved");
+        let imported_fresh = check_source(&main_path, imported_source, &CheckOptions::default());
+        assert_fresh_equivalent(&imported_reused, &imported_fresh, imported_source);
+        assert_eq!(
+            imported_reused
+                .semantic_program
+                .schemas
+                .iter()
+                .map(|schema| schema.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ImportedRow", "UpdatedRootRow"]
+        );
+        let colliding_schema = imported_source.replace("UpdatedRootRow", "ImportedRow");
+        assert!(
+            recheck_schema_block_and_scalar_suffix_incrementally(
+                &imported_previous,
+                imported_previous_source,
+                &colliding_schema,
+            )
+            .is_none(),
+            "a root schema name cannot collide with a preserved imported schema"
+        );
+        std::fs::remove_dir_all(&root).expect("static schema fixture should be removed");
+
+        let unknown_policy = source.replace(
+            "supply: interpolate max_gap=5 min",
+            "unknown: interpolate max_gap=5 min",
+        );
+        assert!(
+            recheck_schema_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &unknown_policy,
+            )
+            .is_none(),
+            "an invalid missing policy must use full analysis"
+        );
+        let second_schema = source.replace(
+            "\nbase: Length",
+            "\nschema Extra {\n    value: Length [m]\n}\n\nbase: Length",
+        );
+        assert!(
+            recheck_schema_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &second_schema,
+            )
+            .is_none(),
+            "multiple root schemas remain outside the strict path"
+        );
+        let promotion = source.replace(
+            "\nbase: Length",
+            "\ntable = promote csv \"input.csv\" as Telemetry\nbase: Length",
+        );
+        assert!(
+            recheck_schema_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &promotion,
+            )
+            .is_none(),
+            "schema-dependent promotions require full analysis"
+        );
+        let edited_import = source.replace("use eng.stats", "use eng.plot");
+        assert!(
+            recheck_schema_block_and_scalar_suffix_incrementally(
+                &previous,
+                previous_source,
+                &edited_import,
+            )
+            .is_none(),
+            "an import edit must invalidate changed-schema reuse"
+        );
+        let scalar_only_edit = source.replace("180 cm", "190 cm");
+        assert!(
+            recheck_schema_block_and_scalar_suffix_incrementally(
+                &reused,
+                source,
+                &scalar_only_edit,
+            )
+            .is_none(),
+            "a scalar-only edit belongs to the scalar suffix path"
+        );
+
+        let mut stale_schema = previous.clone();
+        stale_schema.semantic_program.schemas[0].columns[0]
+            .type_span
+            .start += 1;
+        assert!(
+            recheck_schema_block_and_scalar_suffix_incrementally(
+                &stale_schema,
+                previous_source,
+                source,
+            )
+            .is_none(),
+            "tampered schema metadata must reject changed-block reuse"
+        );
+        let mut stale_parallel_record = previous.clone();
+        stale_parallel_record.semantic_program.expected_types[0].quantity_kind =
+            "Length".to_owned();
+        assert!(
+            recheck_schema_block_and_scalar_suffix_incrementally(
+                &stale_parallel_record,
+                previous_source,
+                source,
+            )
+            .is_none(),
+            "tampered schema column records must reject changed-block reuse"
         );
     }
 

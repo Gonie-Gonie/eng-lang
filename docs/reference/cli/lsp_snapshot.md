@@ -742,8 +742,14 @@ after it. It reparses the function at absolute spans and semantically reanalyzes
 the function plus its dependent suffix, supporting name, scalar
 parameter/return type and unit, fast-local, and line-count changes. Invalid
 returns, side effects, additional root functions, changed imports, stale
-ownership, and unsupported shapes retain full analysis. This richer root-edit
-contract may retain unchanged supported
+ownership, and unsupported shapes retain full analysis. A third changed-block
+path accepts unchanged supported imports, exactly one root schema block, and
+only supported scalar declarations after it. It reparses columns plus nested
+`constraints` and `missing` blocks at absolute spans, rebuilds `SchemaInfo` and
+the parallel expected/typed/hover/type/unit records, and reanalyzes the scalar
+suffix. Additional schemas, invalid policies, schema-dependent promotions or
+workflows, changed imports, stale ownership, and unsupported nested blocks
+retain full analysis. This richer root-edit contract may retain unchanged supported
 `eng.*` module and static file imports after exact root line, span, kind, and
 status verification. Static imports additionally require the complete recursive
 path-to-source-ID registry to reproduce exactly. Preserved imported semantic
@@ -759,8 +765,8 @@ and class objects use full analysis. Only root import declaration lines are
 reparsed for verification; supported imported definitions and other
 richer-prefix constructs are preserved without reparsing or semantic reanalysis.
 Open or watched import changes invalidate cached dependent reports before these
-paths are considered. Args and one pure scalar function are the supported
-multi-line changed-block parses; schema and workflow block recomputation remains
-outside this contract.
+paths are considered. Args, one pure scalar function, and one schema are the
+supported multi-line changed-block parses; schema-dependent promotions and
+workflow block recomputation remain outside this contract.
 
 This JSON contract is not a replacement for full LSP editor validation.

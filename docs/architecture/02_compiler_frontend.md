@@ -237,6 +237,18 @@ review JSON, and bytecode are patched atomically. Invalid returns, side effects,
 additional root functions, changed imports, stale source ownership, or other
 block shapes fall back to a full check.
 
+A third changed-block path accepts unchanged supported imports, exactly one root
+`schema` block, and an optional supported scalar suffix. It parses schema
+columns plus nested `constraints` and `missing` blocks at absolute positions,
+rebuilds `SchemaInfo` and the matching expected/typed/hover/type/unit records,
+then reanalyzes the scalar suffix. Schema renames, column/type/unit/default
+changes, constraint and missing-policy changes, additions/removals, and line
+shifts are supported. Schema and scalar semantic vectors, syntax counts,
+workflow line, axis/cache state, review JSON, and bytecode are patched
+atomically. Additional root schemas, invalid policies, schema-dependent
+promotions or workflows, changed imports, stale ownership, and unsupported
+nested blocks fall back to a full check.
+
 The strict scalar-suffix recheck may preserve unchanged imported state-space,
 class-object, and component-graph prefixes only after replaying their source
 registry. State-space

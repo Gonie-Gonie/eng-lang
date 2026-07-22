@@ -31,9 +31,10 @@ embedding compiler logic in JavaScript.
   preserved scalar function calls, plus coordinated edits, additions/removals,
   standalone trivia changes, and line-ending shifts, with full-analysis
   fallback for edits in the richer prefix and unsupported tails
-- separate strict multi-line rechecks for one root Args block or one root pure
-  scalar function plus its dependent scalar declaration suffix, including
-  field/default/unit or function signature/unit/local/line-count changes
+- separate strict multi-line rechecks for one root Args block, pure scalar
+  function, or schema plus a following scalar declaration suffix, including
+  field/default/unit, function signature/unit/local/line-count, or schema
+  column/constraint/missing-policy changes
 - quote/escape-aware call and workflow-option diagnostics, so commas, semicolons,
   parentheses, and arithmetic symbols inside strings do not become arguments,
   process `env` entries, or scalar operators
@@ -293,6 +294,15 @@ type and unit changes, fast local additions/removals, function-only documents,
 and line shifts are supported. Invalid returns, side effects, additional root
 functions, changed imports, stale ownership, and unsupported shapes select full
 analysis.
+A third strict changed-block path accepts unchanged supported imports, exactly
+one root schema, and only scalar declarations after it. It reparses columns plus
+nested `constraints` and `missing` blocks at absolute spans, rebuilds
+`SchemaInfo` and all parallel column hover/type records, and reanalyzes the
+scalar suffix. Schema renames, column/type/unit/default changes, policies,
+additions/removals, schema-only documents, and line shifts are supported.
+Additional schemas, invalid policies, schema-dependent promotions or workflows,
+changed imports, stale ownership, and unsupported nested blocks select full
+analysis.
 Axis metadata is rebuilt after the suffix patch, and cache records are rekeyed
 with the changed source hash. Suffix expressions cannot use preserved
 non-scalar values as scalar aliases or operands. Outside the strict changed-Args
@@ -352,8 +362,9 @@ import-line edits, imports inside the affected suffix, edited or unverifiable
 cache metadata, and unverified report ownership run a full compiler analysis.
 Changing an open import hard-invalidates its recursive open dependents, while
 watched disk import changes invalidate all open analyses and unrelated document
-analyses otherwise remain cached. These remain narrow Args, function, and scalar
-suffix paths, not general incremental parse or semantic recomputation.
+analyses otherwise remain cached. These remain narrow Args, function, schema,
+and scalar-suffix paths, not general incremental parse or semantic
+recomputation.
 The client keeps all modified open EngLang documents synchronized in that session. Static
 imports resolve open text before disk, so a changed declaration or import does
 not require a save. Saved workspace files are included only when their static

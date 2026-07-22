@@ -71,16 +71,18 @@ and next cleanup action.
   quantity `args.<field>` values to a changed scalar suffix. A changed direct
   scalar class-object field or zero-argument method binding can reuse preserved
   metadata and feed later scalar declarations. Separate changed-block paths
-  reparse either one root Args block or one root pure scalar function and
-  reanalyze the complete scalar-dependent suffix in strict documents. This
+  reparse one root Args block, one root pure scalar function, or one root schema
+  and reanalyze the complete following scalar suffix in strict documents. This
   includes Args field/default/unit changes with reproducible non-secret CLI
-  overrides, and function name/signature/unit/local/line-count changes.
+  overrides; function name/signature/unit/local/line-count changes; and schema
+  name/column/type/unit/default/constraint/missing-policy changes.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system
-  assembly ownership, then broaden changed-block parsing from Args/function +
-  scalar dependents to schema and workflow blocks while keeping module API
-  contracts and runtime behavior aligned.
+  assembly ownership, then broaden changed-block parsing from
+  Args/function/schema + scalar suffixes to schema-dependent promotions and
+  workflow blocks while keeping module API contracts and runtime behavior
+  aligned.
 
 ## T6 Uncertainty
 

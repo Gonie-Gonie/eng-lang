@@ -153,10 +153,13 @@ review material. It is not a broad solver claim.
   non-secret CLI values are replayed. A second strict path reparses exactly one
   root pure scalar function plus its dependent scalar declaration suffix,
   including function renames, scalar parameter/return type and unit changes,
-  fast local additions/removals, and line shifts. Both paths retain the original
-  cache deadline. Redacted CLI values, runtime-dependent or invalid defaults,
-  changed paths/import snapshots, schema/workflow block edits, invalid function
-  bodies, and expired entries use full analysis.
+  fast local additions/removals, and line shifts. A third strict path reparses
+  one root schema, its columns, constraints, and missing policies, rebuilds all
+  parallel column metadata, and rechecks a following scalar suffix. All three
+  paths retain the original cache deadline. Redacted CLI values,
+  runtime-dependent or invalid defaults, changed paths/import snapshots,
+  schema-dependent promotions or workflows, invalid function/schema bodies,
+  and expired entries use full analysis.
 - Packaged editor-tooling binary plus an internal persistent VS Code stdio
   client for document sync, diagnostics, semantic tokens, typed signature help
   for user functions, zero-argument class-object methods, and compiler-owned
@@ -177,10 +180,11 @@ review material. It is not a broad solver claim.
   metadata must regenerate exactly, and isolated old-suffix analysis must match
   the report. Axis metadata is rebuilt and cache records are rekeyed with the
   new source hash after the patch. Separate strict changed-block paths reparse
-  either one root Args block and its values or one pure scalar function, then
-  reanalyze every following supported scalar declaration. Except for those
-  paths and individually verified root import declaration lines, richer prefix
-  constructs are not reparsed or reanalyzed; suffix expressions cannot
+  one root Args block and its values, one pure scalar function, or one schema
+  with nested constraints/missing policies, then reanalyze every following
+  supported scalar declaration. Except for those paths and individually
+  verified root import declaration lines, richer prefix constructs are not
+  reparsed or reanalyzed; suffix expressions cannot
   use preserved non-scalar bindings as aliases or operands, and edits inside
   the prefix use full analysis. This richer root-edit contract may retain
   unchanged supported `eng.*` module and static file imports after exact

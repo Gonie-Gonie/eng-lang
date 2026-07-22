@@ -238,6 +238,18 @@ pub(crate) fn parse_function_source_line(source_line: &SourceLine) -> ParsedProg
     parse_source_line_in_context(source_line, ParseContext::Function)
 }
 
+pub(crate) fn parse_schema_source_line(source_line: &SourceLine) -> ParsedProgram {
+    parse_source_line_in_context(source_line, ParseContext::Schema)
+}
+
+pub(crate) fn parse_schema_constraints_source_line(source_line: &SourceLine) -> ParsedProgram {
+    parse_source_line_in_context(source_line, ParseContext::SchemaConstraints)
+}
+
+pub(crate) fn parse_schema_missing_source_line(source_line: &SourceLine) -> ParsedProgram {
+    parse_source_line_in_context(source_line, ParseContext::SchemaMissing)
+}
+
 fn parse_source_line_in_context(source_line: &SourceLine, context: ParseContext) -> ParsedProgram {
     let tokens = lex_line(source_line.line, source_line.start, &source_line.text);
     let mut items = Vec::new();

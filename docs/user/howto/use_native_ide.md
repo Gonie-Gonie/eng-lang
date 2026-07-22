@@ -124,9 +124,13 @@ Editor
   with exactly one root pure scalar function can likewise reparse a changed
   function name, scalar signature/unit, fast locals, return, and shifted lines,
   then recheck its dependent scalar declarations under the same original
-  deadline. Redacted CLI values, runtime-dependent or invalid defaults, invalid
-  returns or side effects, additional root functions, and unsupported expression
-  or block shapes select a normal full analysis.
+  deadline. A strict document with one root schema can likewise reparse schema
+  names, columns, types, units, defaults, constraints, missing policies, and
+  shifted lines, rebuild column hover/type metadata, and recheck a following
+  scalar suffix. Redacted CLI values, runtime-dependent or invalid defaults,
+  invalid returns, side effects, policies or nested blocks, additional root
+  functions/schemas, schema-dependent promotions/workflows, and unsupported
+  expression shapes select a normal full analysis.
   A different selected file, modified import snapshot, broader syntax edit, or
   expired window receives a normal full analysis. Check and Run still force an
   immediate refresh. A fixed line-number gutter stays aligned with the editable
