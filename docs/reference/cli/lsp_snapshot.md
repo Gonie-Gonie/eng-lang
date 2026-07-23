@@ -640,13 +640,16 @@ not leave open dependents stale.
 `textDocument/references` always analyzes the current unsaved document and
 honors `context.includeDeclaration`. For an importable `const`, function,
 schema, class, system, state-space vector type, domain, or component, it also
-searches open documents and
-saved `.eng` files under the initialized workspace roots. A candidate file is
-included only when its static file-import chain resolves the name to the same
-declaration file; unrelated same-name symbols are excluded. Open document text
-takes precedence over its saved file. The scan is bounded to 500 files and
-1,000 locations. Local variables, parameters, and members remain document
-scoped.
+searches open documents and saved `.eng` files under the initialized workspace
+roots. Static file imports must resolve the name to the same declaration file.
+For a source-backed bundled standard-library symbol such as
+`eng.building.Construction`, the compiler hover's source ownership must resolve
+to the same bundled `.eng` declaration. This works from either a user-code use
+or the opened standard-library declaration and includes the declaration source
+even when it is outside the workspace root. Unrelated same-name symbols are
+excluded. Open document text takes precedence over its saved file. The scan is
+bounded to 500 files and 1,000 locations. Local variables, parameters,
+namespaces, and members remain document scoped.
 
 The single-buffer compatibility form is
 `--references-stdin <file.eng> <line> <character> [true|false] [workspace-root]`.
@@ -662,8 +665,8 @@ document text takes precedence over disk. The selected file and declaration
 must both be inside an initialized workspace root. The entire rename is rejected
 if the 500-file scan is truncated, a required source is unreadable, semantic
 occurrence coverage is incomplete, a name conflict is found in any affected
-file, or the edit would exceed 1,000 locations. Built-ins and members remain
-non-renameable.
+file, or the edit would exceed 1,000 locations. Built-ins, bundled
+standard-library declarations and uses, and members remain non-renameable.
 
 The single-buffer compatibility rename form is
 `--rename-stdin <file.eng> <line> <character> <new-name> [workspace-root]`.

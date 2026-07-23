@@ -7254,6 +7254,7 @@ function Assert-VscodeExtensionContract {
         "references_for_request",
         "workspace_reference_identity",
         "imported_definition_target_for_family",
+        "source_backed_definition_target_for_family",
         "MAX_WORKSPACE_REFERENCE_RESULTS"
     )) {
         if (-not $LspCliSource.Contains($RequiredLspReferenceToken)) {
@@ -7274,6 +7275,7 @@ function Assert-VscodeExtensionContract {
         "command_workspace_rename_stdin",
         "workspace_rename_for_symbol",
         "workspace_semantic_symbol_occurrences",
+        "semantic_symbol_is_read_only_stdlib",
         "WorkspaceSourceCollection",
         "semantic_rename_occurrences_are_complete",
         "MAX_WORKSPACE_INDEX_FILES"

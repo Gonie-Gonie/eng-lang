@@ -7618,6 +7618,7 @@ struct WorkspaceReferenceIdentity {
     definition_line: usize,
     label: String,
     family: String,
+    source_backed: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -7770,7 +7771,6 @@ fn workspace_reference_identity(
 ) -> Option<WorkspaceReferenceIdentity> {
     if symbol.scope.is_some()
         || has_semantic_modifier(&symbol.selected, "local")
-        || has_semantic_modifier(&symbol.selected, "defaultLibrary")
         || !matches!(symbol.family.as_str(), "type" | "variable" | "function")
     {
         return None;
@@ -7786,7 +7786,7 @@ fn workspace_reference_identity(
         &symbol.family,
         preferred_line,
     );
-    let target = if let Some(local_target) = local_target {
+    let (target, source_backed) = if let Some(local_target) = local_target {
         let importable_target = importable_definition_target_in_source(
             uri,
             source,
@@ -7794,19 +7794,34 @@ fn workspace_reference_identity(
             &symbol.family,
             preferred_line,
         )?;
-        (local_target.line == importable_target.line).then_some(importable_target)?
+        (
+            (local_target.line == importable_target.line).then_some(importable_target)?,
+            false,
+        )
+    } else if let Some(target) = imported_definition_target_for_family(
+        source_path,
+        source,
+        documents,
+        &symbol.label,
+        &symbol.family,
+        preferred_line,
+    ) {
+        (target, false)
     } else {
-        imported_definition_target_for_family(
-            source_path,
-            source,
-            documents,
-            &symbol.label,
-            &symbol.family,
-            preferred_line,
-        )?
+        (
+            source_backed_definition_target_for_family(
+                source_path,
+                documents,
+                hovers,
+                &symbol.label,
+                &symbol.family,
+            )?,
+            true,
+        )
     };
     let definition_path = path_from_uri(&target.uri)?;
     let definition_path = definition_path.canonicalize().unwrap_or(definition_path);
+    let source_backed = source_backed || path_is_bundled_stdlib_source(&definition_path);
     let definition_line = if let Some((definition_uri, state)) =
         workspace_document_for_path(documents, &definition_path)
     {
@@ -7826,7 +7841,26 @@ fn workspace_reference_identity(
         definition_line,
         label: symbol.label.clone(),
         family: symbol.family.clone(),
+        source_backed,
     })
+}
+
+fn source_backed_workspace_reference_snapshot(
+    source: &WorkspaceSource,
+    documents: &Documents,
+    identity: &WorkspaceReferenceIdentity,
+) -> Option<eng_lsp::LspSnapshot> {
+    identity
+        .source_backed
+        .then(|| snapshot_for_open_documents(&source.path, &source.text, documents))
+}
+
+fn workspace_reference_source_snapshot(
+    source: &WorkspaceSource,
+    documents: &Documents,
+    snapshot: Option<eng_lsp::LspSnapshot>,
+) -> eng_lsp::LspSnapshot {
+    snapshot.unwrap_or_else(|| snapshot_for_open_documents(&source.path, &source.text, documents))
 }
 
 fn workspace_reference_locations(
@@ -7850,13 +7884,19 @@ fn workspace_reference_locations(
         {
             break;
         }
-        if source.uri == selected_uri
-            || !source.text.contains(&identity.label)
-            || !source_resolves_workspace_reference(&source, documents, identity)
-        {
+        if source.uri == selected_uri || !source.text.contains(&identity.label) {
             continue;
         }
-        let snapshot = snapshot_for_open_documents(&source.path, &source.text, documents);
+        let snapshot = source_backed_workspace_reference_snapshot(&source, documents, identity);
+        if !source_resolves_workspace_reference(
+            &source,
+            documents,
+            snapshot.as_ref().map(|snapshot| snapshot.hovers.as_slice()),
+            identity,
+        ) {
+            continue;
+        }
+        let snapshot = workspace_reference_source_snapshot(&source, documents, snapshot);
         let Some(symbol) = semantic_symbol_occurrences_for_workspace_identity(
             &source.text,
             &snapshot.semantic_tokens.tokens,
@@ -8010,6 +8050,7 @@ fn workspace_document_for_path<'a>(
 fn source_resolves_workspace_reference(
     source: &WorkspaceSource,
     documents: &Documents,
+    hovers: Option<&[eng_lsp::LspHover]>,
     identity: &WorkspaceReferenceIdentity,
 ) -> bool {
     if source.path == identity.definition_path {
@@ -8026,19 +8067,31 @@ fn source_resolves_workspace_reference(
     {
         return false;
     }
-    let Some(target) = imported_definition_target_for_family(
+    if let Some(target) = imported_definition_target_for_family(
         &source.path,
         &source.text,
         documents,
         &identity.label,
         &identity.family,
         identity.definition_line + 1,
-    ) else {
+    ) {
+        return path_from_uri(&target.uri)
+            .map(|path| path.canonicalize().unwrap_or(path) == identity.definition_path)
+            .unwrap_or(false);
+    }
+    let Some(hovers) = hovers else {
         return false;
     };
-    path_from_uri(&target.uri)
-        .map(|path| path.canonicalize().unwrap_or(path) == identity.definition_path)
-        .unwrap_or(false)
+    source_backed_definition_target_for_family(
+        &source.path,
+        documents,
+        hovers,
+        &identity.label,
+        &identity.family,
+    )
+    .and_then(|target| path_from_uri(&target.uri))
+    .map(|path| path.canonicalize().unwrap_or(path) == identity.definition_path)
+    .unwrap_or(false)
 }
 
 fn semantic_token_is_declaration(token: &eng_lsp::LspSemanticToken) -> bool {
@@ -8124,6 +8177,7 @@ fn workspace_semantic_symbol_occurrences(
         definition_line: target.line,
         label,
         family: family.to_owned(),
+        source_backed: false,
     };
     let mut symbol = semantic_symbol_occurrences_for_workspace_identity(source, tokens, &identity)?;
     symbol.selected = symbol
@@ -8149,6 +8203,9 @@ fn prepare_rename_for_request(request: &Value, documents: &Documents) -> Option<
         line,
         character,
     )?;
+    if semantic_symbol_is_read_only_stdlib(&path, &symbol) {
+        return None;
+    }
     let workspace_identity =
         workspace_reference_identity(uri, &path, &text, documents, &snapshot.hovers, &symbol);
     (semantic_symbol_is_renameable(&text, &symbol) || workspace_identity.is_some()).then(|| {
@@ -8202,6 +8259,12 @@ fn rename_for_request_with_cancellation(
         character,
     )
     .ok_or_else(|| "The selected token is not a renameable EngLang symbol.".to_owned())?;
+    if semantic_symbol_is_read_only_stdlib(&path, &symbol) {
+        return Err(
+            "Bundled eng.* standard-library symbols are read-only and cannot be renamed."
+                .to_owned(),
+        );
+    }
     let current_file_renameable = semantic_symbol_is_renameable(&text, &symbol);
     let workspace_identity =
         workspace_reference_identity(uri, &path, &text, documents, &snapshot.hovers, &symbol);
@@ -8330,12 +8393,21 @@ fn workspace_rename_for_symbol(
         }
         if !path_is_in_workspace(&source.path, &workspace_roots)
             || !source.text.contains(&identity.label)
-            || (source.uri != selected.uri
-                && !source_resolves_workspace_reference(&source, documents, identity))
         {
             continue;
         }
-        let snapshot = snapshot_for_open_documents(&source.path, &source.text, documents);
+        let snapshot = source_backed_workspace_reference_snapshot(&source, documents, identity);
+        if source.uri != selected.uri
+            && !source_resolves_workspace_reference(
+                &source,
+                documents,
+                snapshot.as_ref().map(|snapshot| snapshot.hovers.as_slice()),
+                identity,
+            )
+        {
+            continue;
+        }
+        let snapshot = workspace_reference_source_snapshot(&source, documents, snapshot);
         let Some(symbol) = semantic_symbol_occurrences_for_workspace_identity(
             &source.text,
             &snapshot.semantic_tokens.tokens,
@@ -8519,6 +8591,24 @@ fn semantic_symbol_is_renameable(source: &str, symbol: &SemanticSymbolOccurrence
             || has_semantic_modifier(token, "definition")
             || document_highlight_kind(source, token) == 3
     }) && semantic_rename_occurrences_are_complete(source, symbol)
+}
+
+fn semantic_symbol_is_read_only_stdlib(
+    source_path: &Path,
+    symbol: &SemanticSymbolOccurrences,
+) -> bool {
+    has_semantic_modifier(&symbol.selected, "defaultLibrary")
+        || path_is_bundled_stdlib_source(source_path)
+}
+
+fn path_is_bundled_stdlib_source(source_path: &Path) -> bool {
+    let source_path = source_path
+        .canonicalize()
+        .unwrap_or_else(|_| source_path.to_path_buf());
+    bundled_stdlib_root_candidates().into_iter().any(|root| {
+        let root = root.canonicalize().unwrap_or(root);
+        source_path.starts_with(root)
+    })
 }
 
 fn semantic_rename_occurrences_are_complete(
@@ -9382,6 +9472,39 @@ fn imported_hover_definition_target(
     None
 }
 
+fn source_backed_definition_target_for_family(
+    root_source_path: &Path,
+    documents: &Documents,
+    hovers: &[eng_lsp::LspHover],
+    label: &str,
+    family: &str,
+) -> Option<DefinitionTarget> {
+    let hover = hover_for_symbol_role(hovers, label, None, false, Some(false))
+        .or_else(|| hover_for_symbol_role(hovers, label, None, true, Some(false)))?;
+    let definition_label = definition_label_for_hover_name(&hover.name);
+    if definition_label != label {
+        return None;
+    }
+    let target =
+        imported_hover_definition_target(root_source_path, documents, hover, &definition_label)?;
+    let definition_path = path_from_uri(&target.uri)?;
+    let (definition_uri, definition_source) =
+        if let Some((uri, state)) = workspace_document_for_path(documents, &definition_path) {
+            (uri.clone(), Cow::Borrowed(state.text.as_str()))
+        } else {
+            let source = std::fs::read_to_string(&definition_path).ok()?;
+            (target.uri.clone(), Cow::Owned(source))
+        };
+    let family_target = importable_definition_target_in_source(
+        &definition_uri,
+        definition_source.as_ref(),
+        label,
+        family,
+        target.line + 1,
+    )?;
+    (family_target.line == target.line).then_some(family_target)
+}
+
 fn imported_source_path_candidates(root_source_path: &Path, display_path: &str) -> Vec<PathBuf> {
     let raw = Path::new(display_path);
     let mut candidates = Vec::new();
@@ -9433,6 +9556,22 @@ fn stdlib_root_candidates() -> Vec<PathBuf> {
     let current_dir = std::env::current_dir().ok();
     let mut candidates =
         stdlib_root_candidates_for_layout(executable.as_deref(), current_dir.as_deref());
+    let mut seen = candidates
+        .iter()
+        .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
+        .collect::<HashSet<_>>();
+    if let Some(repo_root) = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+    {
+        push_unique_path(&mut candidates, &mut seen, repo_root.join("stdlib"));
+    }
+    candidates
+}
+
+fn bundled_stdlib_root_candidates() -> Vec<PathBuf> {
+    let executable = std::env::current_exe().ok();
+    let mut candidates = stdlib_root_candidates_for_layout(executable.as_deref(), None);
     let mut seen = candidates
         .iter()
         .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
@@ -12906,6 +13045,47 @@ total = double_length(double_length(adjusted)) + shared_length
         assert!(vsix.contains(&PathBuf::from(
             "/home/user/.vscode/extensions/englang/stdlib"
         )));
+    }
+
+    #[test]
+    fn bundled_stdlib_declarations_are_read_only_when_opened_directly() {
+        let source_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../stdlib/eng/building.eng")
+            .canonicalize()
+            .expect("bundled building source should exist");
+        assert!(path_is_bundled_stdlib_source(&source_path));
+        assert!(!path_is_bundled_stdlib_source(
+            &std::env::temp_dir().join("user-workspace/stdlib/eng/building.eng")
+        ));
+        let source = std::fs::read_to_string(&source_path)
+            .expect("bundled building source should be readable");
+        let line = source
+            .lines()
+            .position(|line| line.contains("class Construction"))
+            .expect("Construction declaration should exist");
+        let character = source
+            .lines()
+            .nth(line)
+            .expect("Construction declaration line should exist")
+            .find("Construction")
+            .expect("Construction declaration label should exist");
+        let uri = file_uri_from_path(&source_path);
+        let request = json!({
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character }
+            }
+        });
+        let mut documents = Documents::new();
+        documents.insert(uri, DocumentState::new(source, Some(1)));
+
+        assert!(prepare_rename_for_request(&request, &documents).is_none());
+        let mut rename_request = request;
+        rename_request["params"]["newName"] = json!("RenamedConstruction");
+        assert_eq!(
+            rename_for_request(&rename_request, &documents, &[]).unwrap_err(),
+            "Bundled eng.* standard-library symbols are read-only and cannot be renamed."
+        );
     }
 
     #[test]

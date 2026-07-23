@@ -3533,6 +3533,223 @@ unrelated_result = SHARED_RATE
 }
 
 #[test]
+fn references_stdin_follows_bundled_stdlib_identity_without_enabling_rename() {
+    let server = env!("CARGO_BIN_EXE_eng-lsp");
+    let workspace_root = repo_root().join("build/editor-tests/stdlib_references_cli");
+    if workspace_root.exists() {
+        std::fs::remove_dir_all(&workspace_root)
+            .expect("prior stdlib reference fixture should be removable");
+    }
+    std::fs::create_dir_all(&workspace_root).expect("workspace root should be writable");
+
+    let current_path = workspace_root.join("current.eng");
+    let other_path = workspace_root.join("other.eng");
+    let unrelated_path = workspace_root.join("unrelated.eng");
+    let current_source = r#"use eng.building
+wall = Construction {
+    name = "south_wall"
+    u_value = 0.30 W/m2/K
+}
+"#;
+    let other_source = r#"use eng.building
+roof = Construction {
+    name = "roof"
+    u_value = 0.18 W/m2/K
+}
+"#;
+    let unrelated_source = r#"class Construction {
+    name: String
+}
+
+local = Construction {
+    name = "local"
+}
+"#;
+    for (path, source) in [
+        (&current_path, current_source),
+        (&other_path, other_source),
+        (&unrelated_path, unrelated_source),
+    ] {
+        std::fs::write(path, source).expect("stdlib reference source should be writable");
+    }
+
+    let current_path = current_path
+        .canonicalize()
+        .expect("current source should exist");
+    let selected_line = current_source
+        .lines()
+        .position(|line| line.contains("Construction"))
+        .expect("current source should construct a bundled class");
+    let selected_character = current_source
+        .lines()
+        .nth(selected_line)
+        .expect("selected line should exist")
+        .find("Construction")
+        .expect("selected line should contain Construction");
+
+    let run = |command: &str,
+               path: &Path,
+               source: &str,
+               line: usize,
+               character: usize,
+               trailing: &[&str]| {
+        let mut child = Command::new(server)
+            .arg(command)
+            .arg(path)
+            .arg(line.to_string())
+            .arg(character.to_string())
+            .args(trailing)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("eng-lsp stdlib navigation command should start");
+        child
+            .stdin
+            .take()
+            .expect("stdin should be piped")
+            .write_all(source.as_bytes())
+            .expect("current source should be written to stdin");
+        child
+            .wait_with_output()
+            .expect("stdlib navigation command should exit")
+    };
+
+    let workspace_root_arg = workspace_root.to_string_lossy().into_owned();
+    let references_output = run(
+        "--references-stdin",
+        &current_path,
+        current_source,
+        selected_line,
+        selected_character,
+        &["true", &workspace_root_arg],
+    );
+    assert!(
+        references_output.status.success(),
+        "stdlib references failed: {}",
+        String::from_utf8_lossy(&references_output.stderr)
+    );
+    let references: Value = serde_json::from_slice(&references_output.stdout)
+        .expect("stdlib references stdout should be JSON");
+    let references = references
+        .as_array()
+        .expect("stdlib references should be an array");
+    let current_uri = file_uri(&current_path);
+    let other_uri = file_uri(
+        &other_path
+            .canonicalize()
+            .expect("other source should exist"),
+    );
+    let unrelated_uri = file_uri(
+        &unrelated_path
+            .canonicalize()
+            .expect("unrelated source should exist"),
+    );
+    let stdlib_path = repo_root()
+        .join("stdlib/eng/building.eng")
+        .canonicalize()
+        .expect("bundled building source should exist");
+    let stdlib_uri = file_uri(&stdlib_path);
+    for expected_uri in [&current_uri, &other_uri, &stdlib_uri] {
+        assert!(
+            references
+                .iter()
+                .any(|location| location["uri"] == expected_uri.as_str()),
+            "references should include {expected_uri}: {references:?}"
+        );
+    }
+    let stdlib_source =
+        std::fs::read_to_string(&stdlib_path).expect("bundled building source should be readable");
+    let declaration_line = stdlib_source
+        .lines()
+        .position(|line| line.contains("class Construction"))
+        .expect("bundled class declaration should exist");
+    assert!(references.iter().any(|location| {
+        location["uri"] == stdlib_uri
+            && location["range"]["start"]["line"] == declaration_line
+            && location["range"]["start"]["character"] == 6
+    }));
+    assert!(
+        references
+            .iter()
+            .all(|location| location["uri"] != unrelated_uri),
+        "same-name local classes must be excluded"
+    );
+
+    let declaration_references = run(
+        "--references-stdin",
+        &stdlib_path,
+        &stdlib_source,
+        declaration_line,
+        6,
+        &["true", &workspace_root_arg],
+    );
+    let declaration_references: Value = serde_json::from_slice(&declaration_references.stdout)
+        .expect("stdlib declaration references stdout should be JSON");
+    let declaration_references = declaration_references
+        .as_array()
+        .expect("stdlib declaration references should be an array");
+    for expected_uri in [&current_uri, &other_uri, &stdlib_uri] {
+        assert!(
+            declaration_references
+                .iter()
+                .any(|location| location["uri"] == expected_uri.as_str()),
+            "declaration references should include {expected_uri}: {declaration_references:?}"
+        );
+    }
+    assert!(declaration_references
+        .iter()
+        .all(|location| location["uri"] != unrelated_uri));
+
+    let references_without_declaration = run(
+        "--references-stdin",
+        &current_path,
+        current_source,
+        selected_line,
+        selected_character,
+        &["false", &workspace_root_arg],
+    );
+    let references_without_declaration: Value =
+        serde_json::from_slice(&references_without_declaration.stdout)
+            .expect("filtered stdlib references stdout should be JSON");
+    assert!(references_without_declaration
+        .as_array()
+        .expect("filtered references should be an array")
+        .iter()
+        .all(|location| {
+            !(location["uri"] == stdlib_uri
+                && location["range"]["start"]["line"] == declaration_line)
+        }));
+
+    let prepare_output = run(
+        "--prepare-rename-stdin",
+        &current_path,
+        current_source,
+        selected_line,
+        selected_character,
+        &[],
+    );
+    let prepared: Value = serde_json::from_slice(&prepare_output.stdout)
+        .expect("stdlib prepare rename stdout should be JSON");
+    assert!(prepared.is_null(), "bundled stdlib usage must be read-only");
+
+    let rename_output = run(
+        "--rename-stdin",
+        &current_path,
+        current_source,
+        selected_line,
+        selected_character,
+        &["RenamedConstruction", &workspace_root_arg],
+    );
+    let rename: Value =
+        serde_json::from_slice(&rename_output.stdout).expect("stdlib rename stdout should be JSON");
+    assert_eq!(
+        rename["error"],
+        "Bundled eng.* standard-library symbols are read-only and cannot be renamed."
+    );
+}
+
+#[test]
 fn rename_stdin_updates_static_import_workspace_identity() {
     let server = env!("CARGO_BIN_EXE_eng-lsp");
     let workspace_root = repo_root().join("build/editor-tests/workspace_rename_cli");

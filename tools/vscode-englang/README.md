@@ -95,7 +95,8 @@ embedding compiler logic in JavaScript.
   strings, comments, literals, units, and same-named locals in other function scopes
 - standard Find All References results for compiler-resolved occurrences in the
   current unsaved file and workspace files that resolve the same static-import
-  declaration, with declaration inclusion controlled by VS Code
+  or source-backed bundled standard-library declaration, with declaration
+  inclusion controlled by VS Code and bundled sources kept read-only
 - workspace symbol search across `.eng` files in the open workspace, preferring
   every modified open EngLang buffer over its saved file
 - compiler-owned snippets from generated editor metadata, plus non-overlapping static snippets from `snippets/eng.json`
@@ -765,12 +766,16 @@ reading unchanged files from disk; bundled `use eng.<module>` imports still
 resolve to their source files. The result is discarded if any participating
 document changes while lookup is running. If live definition lookup is
 unavailable, the extension falls back to document symbols from the current
-buffer for top-level symbols and nested symbols such as schema fields, class
-fields, component ports, and object members. VS Code's workspace symbol search
-scans `.eng` files under each open workspace folder. Find All References and
-rename use the same open-document precedence plus static-import-resolved saved
-files. Unrelated same-name symbols are excluded; broader package/index identity
-support is not claimed yet.
+  buffer for top-level symbols and nested symbols such as schema fields, class
+  fields, component ports, and object members. VS Code's workspace symbol search
+  scans `.eng` files under each open workspace folder. Find All References uses
+  the same open-document precedence plus static-import-resolved saved files.
+  Source-backed bundled standard-library top-level symbols also resolve through
+  their owned `.eng` declaration from either a user-code use or the opened
+  declaration. Rename covers editable static imports but rejects bundled
+  standard-library uses and declarations. Unrelated same-name symbols are
+  excluded; namespace/member and broader package/index identity support is not
+  claimed yet.
 
 ## Grammar Maintenance
 
