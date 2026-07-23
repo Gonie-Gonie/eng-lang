@@ -3411,7 +3411,7 @@ fn definition_stdin_follows_bundled_class_declarations() {
 }
 
 #[test]
-fn references_stdin_searches_workspace_by_static_import_identity() {
+fn references_stdin_searches_workspace_by_static_import_and_member_identity() {
     let server = env!("CARGO_BIN_EXE_eng-lsp");
     let workspace_root = repo_root().join("build/editor-tests/workspace_references_cli");
     if workspace_root.exists() {
@@ -3429,16 +3429,42 @@ fn references_stdin_searches_workspace_by_static_import_identity() {
 fn shared_plus(value: HeatRate [kW]) -> HeatRate [kW] {
     return value + SHARED_RATE
 }
+
+class SharedConfig {
+    value: Length [m]
+    validate {
+        value > 0 m
+    }
+    method read() -> Length [m] = self.value
+}
 "#;
     let current_source = r#"use "module.eng"
 current_result = shared_plus(SHARED_RATE)
 print "current={SHARED_RATE: .2 kW}"
+config = SharedConfig {
+    value = 1 m
+}
+current_value = config.value
+current_read = config.read()
 "#;
     let other_source = r#"use "module.eng"
 other_result = shared_plus(SHARED_RATE)
+other_config = SharedConfig {
+    value = 2 m
+}
+other_value = other_config.value
+other_read = other_config.read()
 "#;
     let unrelated_source = r#"const SHARED_RATE: HeatRate [kW] = 9 kW
 unrelated_result = SHARED_RATE
+
+class SharedConfig {
+    value: Length [m]
+}
+local_config = SharedConfig {
+    value = 3 m
+}
+local_value = local_config.value
 "#;
     for (path, source) in [
         (&module_path, module_source),
@@ -3530,6 +3556,115 @@ unrelated_result = SHARED_RATE
             .all(|location| location["uri"] != unrelated_uri),
         "same-name symbols without the import identity must be excluded"
     );
+
+    let member_line = current_source
+        .lines()
+        .position(|line| line.contains("config.value"))
+        .expect("current source should use the imported class member");
+    let member_character = current_source
+        .lines()
+        .nth(member_line)
+        .expect("member line should exist")
+        .rfind("value")
+        .expect("member line should contain value");
+    let mut member_child = Command::new(server)
+        .arg("--references-stdin")
+        .arg(&current_path)
+        .arg(member_line.to_string())
+        .arg(member_character.to_string())
+        .arg("true")
+        .arg(&workspace_root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("eng-lsp member references command should start");
+    member_child
+        .stdin
+        .take()
+        .expect("member references stdin should be piped")
+        .write_all(current_source.as_bytes())
+        .expect("current member source should be written to stdin");
+    let member_output = member_child
+        .wait_with_output()
+        .expect("member references command should exit");
+    assert!(
+        member_output.status.success(),
+        "member references failed: {}",
+        String::from_utf8_lossy(&member_output.stderr)
+    );
+    let member_references: Value = serde_json::from_slice(&member_output.stdout)
+        .expect("member references stdout should be JSON");
+    let member_references = member_references
+        .as_array()
+        .expect("member references should be an array");
+    for expected_uri in [&current_uri, &module_uri, &other_uri] {
+        assert!(
+            member_references
+                .iter()
+                .any(|location| location["uri"] == expected_uri.as_str()),
+            "member references should include {expected_uri}: {member_references:?}"
+        );
+    }
+    assert!(
+        member_references
+            .iter()
+            .all(|location| location["uri"] != unrelated_uri),
+        "same-named class members from a different declaration must be excluded"
+    );
+
+    let method_line = current_source
+        .lines()
+        .position(|line| line.contains("config.read()"))
+        .expect("current source should call the imported class method");
+    let method_character = current_source
+        .lines()
+        .nth(method_line)
+        .expect("method line should exist")
+        .rfind("read")
+        .expect("method line should contain read");
+    let mut method_child = Command::new(server)
+        .arg("--references-stdin")
+        .arg(&current_path)
+        .arg(method_line.to_string())
+        .arg(method_character.to_string())
+        .arg("true")
+        .arg(&workspace_root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("eng-lsp method references command should start");
+    method_child
+        .stdin
+        .take()
+        .expect("method references stdin should be piped")
+        .write_all(current_source.as_bytes())
+        .expect("current method source should be written to stdin");
+    let method_output = method_child
+        .wait_with_output()
+        .expect("method references command should exit");
+    assert!(
+        method_output.status.success(),
+        "method references failed: {}",
+        String::from_utf8_lossy(&method_output.stderr)
+    );
+    let method_references: Value = serde_json::from_slice(&method_output.stdout)
+        .expect("method references stdout should be JSON");
+    let method_references = method_references
+        .as_array()
+        .expect("method references should be an array");
+    for expected_uri in [&current_uri, &module_uri, &other_uri] {
+        assert!(
+            method_references
+                .iter()
+                .any(|location| location["uri"] == expected_uri.as_str()),
+            "method references should include {expected_uri}: {method_references:?}"
+        );
+    }
+    assert!(method_references
+        .iter()
+        .all(|location| location["uri"] != unrelated_uri));
 }
 
 #[test]
@@ -3550,20 +3685,25 @@ wall = Construction {
     name = "south_wall"
     u_value = 0.30 W/m2/K
 }
+wall_u = wall.u_value
 "#;
     let other_source = r#"use eng.building
 roof = Construction {
     name = "roof"
     u_value = 0.18 W/m2/K
 }
+roof_u = roof.u_value
 "#;
     let unrelated_source = r#"class Construction {
     name: String
+    u_value: Ratio [1]
 }
 
 local = Construction {
     name = "local"
+    u_value = 0.9
 }
+local_u = local.u_value
 "#;
     for (path, source) in [
         (&current_path, current_source),
@@ -3747,6 +3887,123 @@ local = Construction {
         rename["error"],
         "Bundled eng.* standard-library symbols are read-only and cannot be renamed."
     );
+
+    let member_line = current_source
+        .lines()
+        .position(|line| line.contains("wall.u_value"))
+        .expect("current source should read a bundled class field");
+    let member_character = current_source
+        .lines()
+        .nth(member_line)
+        .expect("member line should exist")
+        .rfind("u_value")
+        .expect("member line should contain u_value");
+    let member_references = run(
+        "--references-stdin",
+        &current_path,
+        current_source,
+        member_line,
+        member_character,
+        &["true", &workspace_root_arg],
+    );
+    assert!(
+        member_references.status.success(),
+        "stdlib member references failed: {}",
+        String::from_utf8_lossy(&member_references.stderr)
+    );
+    let member_references: Value = serde_json::from_slice(&member_references.stdout)
+        .expect("stdlib member references stdout should be JSON");
+    let member_references = member_references
+        .as_array()
+        .expect("stdlib member references should be an array");
+    for expected_uri in [&current_uri, &other_uri, &stdlib_uri] {
+        assert!(
+            member_references
+                .iter()
+                .any(|location| location["uri"] == expected_uri.as_str()),
+            "member references should include {expected_uri}: {member_references:?}"
+        );
+    }
+    assert!(member_references
+        .iter()
+        .all(|location| location["uri"] != unrelated_uri));
+    let member_declaration_line = stdlib_source
+        .lines()
+        .position(|line| line.trim_start().starts_with("u_value:"))
+        .expect("bundled field declaration should exist");
+    assert!(member_references.iter().any(|location| {
+        location["uri"] == stdlib_uri
+            && location["range"]["start"]["line"] == member_declaration_line
+            && location["range"]["start"]["character"] == 4
+    }));
+
+    let member_declaration_references = run(
+        "--references-stdin",
+        &stdlib_path,
+        &stdlib_source,
+        member_declaration_line,
+        4,
+        &["true", &workspace_root_arg],
+    );
+    let member_declaration_references: Value =
+        serde_json::from_slice(&member_declaration_references.stdout)
+            .expect("member declaration references stdout should be JSON");
+    let member_declaration_references = member_declaration_references
+        .as_array()
+        .expect("member declaration references should be an array");
+    for expected_uri in [&current_uri, &other_uri, &stdlib_uri] {
+        assert!(member_declaration_references
+            .iter()
+            .any(|location| location["uri"] == expected_uri.as_str()));
+    }
+    assert!(member_declaration_references
+        .iter()
+        .all(|location| location["uri"] != unrelated_uri));
+
+    let member_without_declaration = run(
+        "--references-stdin",
+        &current_path,
+        current_source,
+        member_line,
+        member_character,
+        &["false", &workspace_root_arg],
+    );
+    let member_without_declaration: Value =
+        serde_json::from_slice(&member_without_declaration.stdout)
+            .expect("filtered member references stdout should be JSON");
+    assert!(member_without_declaration
+        .as_array()
+        .expect("filtered member references should be an array")
+        .iter()
+        .all(|location| {
+            !(location["uri"] == stdlib_uri
+                && location["range"]["start"]["line"] == member_declaration_line)
+        }));
+
+    let member_prepare = run(
+        "--prepare-rename-stdin",
+        &current_path,
+        current_source,
+        member_line,
+        member_character,
+        &[],
+    );
+    let member_prepare: Value = serde_json::from_slice(&member_prepare.stdout)
+        .expect("member prepare rename stdout should be JSON");
+    assert!(member_prepare.is_null(), "class members remain read-only");
+    let member_rename = run(
+        "--rename-stdin",
+        &current_path,
+        current_source,
+        member_line,
+        member_character,
+        &["renamed_u_value", &workspace_root_arg],
+    );
+    let member_rename: Value =
+        serde_json::from_slice(&member_rename.stdout).expect("member rename stdout should be JSON");
+    assert!(member_rename["error"]
+        .as_str()
+        .is_some_and(|error| error.contains("no editable declaration identity")));
 }
 
 #[test]

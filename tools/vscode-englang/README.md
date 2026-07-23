@@ -623,11 +623,15 @@ and after live analysis; checked code uses exact compiler ranges and does not
 recolor an unrelated bare identifier as a class field. Hover, Go to Definition,
 document highlights, and Find All References resolve a validation field to the
 declaration in its owning class, even when another class declares the same
-field name. Within the current document, the same declaration identity also
-joins class declarations, validation operands, `self.field`, object initializer
-fields, and field or method access through different objects of that class;
-same-spelled members of another class stay separate. Outline selects exact
-class, field, validation, method, object, and explicit object-field occurrences;
+field name. Across the current document and initialized workspace, the same
+declaration identity also joins class declarations, validation operands,
+`self.field`, object initializer fields, and field or method access through
+different objects of that class. Static-import and bundled `eng.*` member
+searches include the source declaration while same-spelled members backed by a
+different class declaration stay separate. Class member rename remains disabled
+until edits across those object/member contracts can be proven safe. Outline
+selects exact class, field, validation, method, object, and explicit object-field
+occurrences;
 inherited copy-with fields are not shown as links back to the source object, and
 evaluated object validation results stay in validation metadata rather than
 appearing as non-source Outline children.

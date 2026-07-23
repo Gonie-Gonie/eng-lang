@@ -599,9 +599,12 @@ fields. TextMate provides the same field/operator/unit roles while semantic
 tokens load. Hover, definition, document-highlight, and reference requests bind
 these operands to the declaration inside the enclosing class block. A
 same-spelled field in another class is a different identity and is not returned.
-Current-document member identity also joins class declarations, validation
-operands, `self` references, object initializer fields, and field/method access
-through every object whose compiler hover type resolves to that class.
+Member identity also joins class declarations, validation operands, `self`
+references, object initializer fields, and field/method access through every
+object whose compiler hover type resolves to that class. Workspace reference
+requests compare the canonical member declaration path and line, so static
+imports and bundled `eng.*` classes include their source declaration and exclude
+same-named members from unrelated classes. Member rename remains disabled.
 
 Command symbols select their target span. Assertion children select the exact
 comparison operator, with operand fallback for incomplete assertions, rather

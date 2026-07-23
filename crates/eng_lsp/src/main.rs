@@ -7532,29 +7532,17 @@ fn definition_for_request(request: &Value, documents: &Documents) -> Option<Valu
     {
         return Some(definition_location_json(&target));
     }
-    if let Some(hover) = semantic_symbol
+    if let Some(target) = semantic_symbol
         .as_ref()
         .and_then(|symbol| class_member_hover_for_semantic_symbol(&text, &snapshot.hovers, symbol))
+        .and_then(|hover| definition_target_for_hover(&path, uri, &text, documents, hover))
     {
-        let label = definition_label_for_hover_name(&hover.name);
-        if let Some(target) = (!hover.is_root_source())
-            .then(|| imported_hover_definition_target(&path, documents, hover, &label))
-            .flatten()
-            .or_else(|| definition_target_in_source(uri, &text, &label, hover.line))
-        {
-            return Some(definition_location_json(&target));
-        }
+        return Some(definition_location_json(&target));
     }
     if let Some(hover) = class_member_hover_for_definition(&snapshot.hovers, &symbol)
         .or_else(|| hover_for_symbol(&snapshot.hovers, &symbol))
     {
-        let label = definition_label_for_hover_name(&hover.name);
-        if let Some(target) = (!hover.is_root_source())
-            .then(|| imported_hover_definition_target(&path, documents, hover, &label))
-            .flatten()
-            .or_else(|| definition_target_in_source(uri, &text, &label, hover.line))
-            .or_else(|| imported_definition_target(&path, &text, documents, &label, hover.line))
-        {
+        if let Some(target) = definition_target_for_hover(&path, uri, &text, documents, hover) {
             return Some(definition_location_json(&target));
         }
     }
@@ -7715,6 +7703,7 @@ struct WorkspaceReferenceIdentity {
     label: String,
     family: String,
     source_backed: bool,
+    member_owner: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -7865,6 +7854,16 @@ fn workspace_reference_identity(
     hovers: &[eng_lsp::LspHover],
     symbol: &SemanticSymbolOccurrences,
 ) -> Option<WorkspaceReferenceIdentity> {
+    if matches!(symbol.family.as_str(), "property" | "method") {
+        return workspace_member_reference_identity(
+            uri,
+            source_path,
+            source,
+            documents,
+            hovers,
+            symbol,
+        );
+    }
     if symbol.scope.is_some()
         || has_semantic_modifier(&symbol.selected, "local")
         || !matches!(symbol.family.as_str(), "type" | "variable" | "function")
@@ -7938,6 +7937,38 @@ fn workspace_reference_identity(
         label: symbol.label.clone(),
         family: symbol.family.clone(),
         source_backed,
+        member_owner: None,
+    })
+}
+
+fn workspace_member_reference_identity(
+    uri: &str,
+    source_path: &Path,
+    source: &str,
+    documents: &Documents,
+    hovers: &[eng_lsp::LspHover],
+    symbol: &SemanticSymbolOccurrences,
+) -> Option<WorkspaceReferenceIdentity> {
+    let member_identity = semantic_member_identity(
+        source,
+        hovers,
+        &symbol.selected,
+        &symbol.label,
+        &symbol.family,
+    )?;
+    let hover = hovers
+        .iter()
+        .find(|hover| class_member_hover_matches_identity(hover, &member_identity))?;
+    let target = definition_target_for_hover(source_path, uri, source, documents, hover)?;
+    let definition_path = path_from_uri(&target.uri)?;
+    let definition_path = definition_path.canonicalize().unwrap_or(definition_path);
+    Some(WorkspaceReferenceIdentity {
+        definition_line: target.line,
+        source_backed: !hover.is_root_source() || path_is_bundled_stdlib_source(&definition_path),
+        definition_path,
+        label: symbol.label.clone(),
+        family: symbol.family.clone(),
+        member_owner: Some(member_identity.owner),
     })
 }
 
@@ -7946,8 +7977,7 @@ fn source_backed_workspace_reference_snapshot(
     documents: &Documents,
     identity: &WorkspaceReferenceIdentity,
 ) -> Option<eng_lsp::LspSnapshot> {
-    identity
-        .source_backed
+    (identity.source_backed || identity.member_owner.is_some())
         .then(|| snapshot_for_open_documents(&source.path, &source.text, documents))
 }
 
@@ -7996,6 +8026,7 @@ fn workspace_reference_locations(
         let Some(symbol) = semantic_symbol_occurrences_for_workspace_identity(
             &source.text,
             &snapshot.semantic_tokens.tokens,
+            &snapshot.hovers,
             identity,
         ) else {
             continue;
@@ -8152,6 +8183,35 @@ fn source_resolves_workspace_reference(
     if source.path == identity.definition_path {
         return true;
     }
+    if let Some(member_owner) = identity.member_owner.as_ref() {
+        let Some(hovers) = hovers else {
+            return false;
+        };
+        let member_identity = SemanticMemberIdentity {
+            owner: member_owner.clone(),
+            label: identity.label.clone(),
+            family: identity.family.clone(),
+        };
+        let Some(target) = hovers
+            .iter()
+            .find(|hover| class_member_hover_matches_identity(hover, &member_identity))
+            .and_then(|hover| {
+                definition_target_for_hover(
+                    &source.path,
+                    &source.uri,
+                    &source.text,
+                    documents,
+                    hover,
+                )
+            })
+        else {
+            return false;
+        };
+        return path_from_uri(&target.uri)
+            .map(|path| path.canonicalize().unwrap_or(path) == identity.definition_path)
+            .unwrap_or(false)
+            && target.line == identity.definition_line;
+    }
     if definition_target_for_family_in_source(
         &source.uri,
         &source.text,
@@ -8286,8 +8346,10 @@ fn workspace_semantic_symbol_occurrences(
         label,
         family: family.to_owned(),
         source_backed: false,
+        member_owner: None,
     };
-    let mut symbol = semantic_symbol_occurrences_for_workspace_identity(source, tokens, &identity)?;
+    let mut symbol =
+        semantic_symbol_occurrences_for_workspace_identity(source, tokens, hovers, &identity)?;
     symbol.selected = symbol
         .occurrences
         .iter()
@@ -8316,7 +8378,11 @@ fn prepare_rename_for_request(request: &Value, documents: &Documents) -> Option<
     }
     let workspace_identity =
         workspace_reference_identity(uri, &path, &text, documents, &snapshot.hovers, &symbol);
-    (semantic_symbol_is_renameable(&text, &symbol) || workspace_identity.is_some()).then(|| {
+    (semantic_symbol_is_renameable(&text, &symbol)
+        || workspace_identity
+            .as_ref()
+            .is_some_and(|identity| identity.member_owner.is_none()))
+    .then(|| {
         json!({
             "range": semantic_token_range_json(&symbol.selected),
             "placeholder": symbol.label
@@ -8375,7 +8441,8 @@ fn rename_for_request_with_cancellation(
     }
     let current_file_renameable = semantic_symbol_is_renameable(&text, &symbol);
     let workspace_identity =
-        workspace_reference_identity(uri, &path, &text, documents, &snapshot.hovers, &symbol);
+        workspace_reference_identity(uri, &path, &text, documents, &snapshot.hovers, &symbol)
+            .filter(|identity| identity.member_owner.is_none());
     if new_name == symbol.label {
         return Err("The new symbol name is unchanged.".to_owned());
     }
@@ -8519,6 +8586,7 @@ fn workspace_rename_for_symbol(
         let Some(symbol) = semantic_symbol_occurrences_for_workspace_identity(
             &source.text,
             &snapshot.semantic_tokens.tokens,
+            &snapshot.hovers,
             identity,
         ) else {
             if source
@@ -8610,8 +8678,52 @@ fn path_is_in_workspace(path: &Path, workspace_roots: &[PathBuf]) -> bool {
 fn semantic_symbol_occurrences_for_workspace_identity(
     source: &str,
     tokens: &[eng_lsp::LspSemanticToken],
+    hovers: &[eng_lsp::LspHover],
     identity: &WorkspaceReferenceIdentity,
 ) -> Option<SemanticSymbolOccurrences> {
+    if let Some(member_owner) = identity.member_owner.as_ref() {
+        let member_identity = SemanticMemberIdentity {
+            owner: member_owner.clone(),
+            label: identity.label.clone(),
+            family: identity.family.clone(),
+        };
+        let mut occurrences = tokens
+            .iter()
+            .filter(|token| {
+                !has_semantic_modifier(token, "local")
+                    && semantic_symbol_family(&token.token_type, &token.modifiers)
+                        == Some(identity.family.as_str())
+                    && semantic_token_text(source, token).as_deref()
+                        == Some(identity.label.as_str())
+                    && semantic_member_identity(
+                        source,
+                        hovers,
+                        token,
+                        &identity.label,
+                        &identity.family,
+                    )
+                    .as_ref()
+                        == Some(&member_identity)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        occurrences.sort_by_key(|token| (token.line, token.start, token.length));
+        occurrences.dedup_by_key(|token| (token.line, token.start, token.length));
+        let selected = occurrences
+            .iter()
+            .find(|token| {
+                token.line == identity.definition_line && semantic_token_is_declaration(token)
+            })
+            .or_else(|| occurrences.first())?
+            .clone();
+        return Some(SemanticSymbolOccurrences {
+            selected,
+            label: identity.label.clone(),
+            family: identity.family.clone(),
+            scope: None,
+            occurrences,
+        });
+    }
     let mut occurrences = tokens
         .iter()
         .filter(|token| {
@@ -9341,6 +9453,23 @@ fn class_member_hover_for_definition<'a>(
         matches!(hover.kind.as_str(), "class_field" | "class_method")
             && (hover.name == field_name || hover.name == method_name)
     })
+}
+
+fn definition_target_for_hover(
+    root_source_path: &Path,
+    root_uri: &str,
+    root_source: &str,
+    documents: &Documents,
+    hover: &eng_lsp::LspHover,
+) -> Option<DefinitionTarget> {
+    let label = definition_label_for_hover_name(&hover.name);
+    (!hover.is_root_source())
+        .then(|| imported_hover_definition_target(root_source_path, documents, hover, &label))
+        .flatten()
+        .or_else(|| definition_target_in_source(root_uri, root_source, &label, hover.line))
+        .or_else(|| {
+            imported_definition_target(root_source_path, root_source, documents, &label, hover.line)
+        })
 }
 
 fn definition_location_json(target: &DefinitionTarget) -> Value {

@@ -4343,6 +4343,7 @@ function Assert-VscodeExtensionContract {
     $SnippetsPath = Join-Path $ExtensionRoot "snippets\eng.json"
     $LspSourcePath = Join-Path $RepoRoot "crates\eng_lsp\src\lib.rs"
     $LspCliSourcePath = Join-Path $RepoRoot "crates\eng_lsp\src\main.rs"
+    $LspStdioTestPath = Join-Path $RepoRoot "crates\eng_lsp\tests\stdio.rs"
     $CompilerLexerPath = Join-Path $RepoRoot "crates\eng_compiler\src\lexer.rs"
     $EditorMetadataPath = Join-Path $ExtensionRoot "generated\editor\englang-editor-metadata.json"
     $SemanticLegendPath = Join-Path $ExtensionRoot "generated\editor\englang-semantic-legend.json"
@@ -4506,6 +4507,9 @@ function Assert-VscodeExtensionContract {
     }
     if (-not (Test-Path $LspCliSourcePath)) {
         throw "missing eng_lsp CLI source at $LspCliSourcePath"
+    }
+    if (-not (Test-Path $LspStdioTestPath)) {
+        throw "missing eng_lsp stdio tests at $LspStdioTestPath"
     }
     if (-not (Test-Path $CompilerLexerPath)) {
         throw "missing compiler lexer source at $CompilerLexerPath"
@@ -7159,6 +7163,7 @@ function Assert-VscodeExtensionContract {
 
     $LspSource = Get-Content -LiteralPath $LspSourcePath -Raw
     $LspCliSource = Get-Content -LiteralPath $LspCliSourcePath -Raw
+    $LspStdioTestSource = Get-Content -LiteralPath $LspStdioTestPath -Raw
     foreach ($RequiredClassValidationSemanticToken in @(
         "validation.left_span",
         "validation.left_unit_span",
@@ -7244,14 +7249,26 @@ function Assert-VscodeExtensionContract {
         "class_field_semantic_scope",
         "class_field_definition_target",
         "class_field_hover_for_semantic_symbol",
-        "class_validation_field_navigation_stays_in_the_owning_class",
         "SemanticMemberIdentity",
         "semantic_member_identity",
         "class_member_hover_for_semantic_symbol",
-        "class_member_references_follow_the_declaring_class_across_receivers"
+        "workspace_member_reference_identity",
+        "member_owner",
+        "definition_target_for_hover"
     )) {
         if (-not $LspCliSource.Contains($RequiredClassValidationNavigationToken)) {
             throw "eng-lsp class validation navigation missing token $RequiredClassValidationNavigationToken"
+        }
+    }
+    $LspClassNavigationTestSource = $LspCliSource + "`n" + $LspStdioTestSource
+    foreach ($RequiredClassValidationNavigationTest in @(
+        "class_validation_field_navigation_stays_in_the_owning_class",
+        "class_member_references_follow_the_declaring_class_across_receivers",
+        "references_stdin_searches_workspace_by_static_import_and_member_identity",
+        "references_stdin_follows_bundled_stdlib_identity_without_enabling_rename"
+    )) {
+        if (-not $LspClassNavigationTestSource.Contains($RequiredClassValidationNavigationTest)) {
+            throw "eng-lsp class validation navigation missing regression $RequiredClassValidationNavigationTest"
         }
     }
     foreach ($RequiredLspSignatureHelpToken in @(
