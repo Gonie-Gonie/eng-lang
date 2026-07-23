@@ -86,7 +86,8 @@ pub use review_diff::{
 };
 pub use schema::{
     ConfigPromotion, ConfigTypeMismatch, CsvPromotion, MissingPolicy, SchemaColumn,
-    SchemaConstraint, SchemaInfo,
+    SchemaConstraint, SchemaConstraintOperator, SchemaConstraintPlan, SchemaConstraintValue,
+    SchemaInfo,
 };
 pub use semantic::{
     db_read_expression, read_only_io_expression, rmse_operands, timeseries_statistic_operands,
@@ -131,7 +132,9 @@ pub use uncertainty::{
     UncertaintyNamedArgumentInfo, UncertaintyPropagationTerm, UncertaintyValueInfo,
     UNCERTAINTY_ARGUMENT_ALIASES,
 };
-pub use units::{all_unit_infos, UnitDerivation, UnitInfo};
+pub use units::{
+    all_unit_infos, convert_unit_delta_value, convert_unit_value, UnitDerivation, UnitInfo,
+};
 pub use workflow::Workflow;
 
 pub const COMPILER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -3397,10 +3400,11 @@ fn analyze_incremental_schema_block(
         || schema.span.source_id != source_id
         || schema.line != first_line
         || schema.line != schema.span.line
-        || schema
-            .constraints
-            .iter()
-            .any(|constraint| constraint.line <= schema.line || constraint.line > last_line)
+        || schema.constraints.iter().any(|constraint| {
+            constraint.line <= schema.line
+                || constraint.line > last_line
+                || !incremental_schema_constraint_ownership_matches(constraint, source_id)
+        })
         || schema
             .missing_policies
             .iter()
@@ -3459,6 +3463,46 @@ fn analyze_incremental_schema_block(
     output.semantic_program.axis_infos = empty.axis_infos.clone();
     output.semantic_program.workflow = empty.workflow.clone();
     (output.semantic_program == empty).then_some(IncrementalSchemaBlockAnalysis { schema, records })
+}
+
+fn incremental_schema_constraint_ownership_matches(
+    constraint: &SchemaConstraint,
+    source_id: usize,
+) -> bool {
+    let span_is_owned = |span: SourceSpan| {
+        span.source_id == source_id
+            && span.line == constraint.line
+            && span.start >= constraint.span.start
+            && span.end <= constraint.span.end
+            && span.start < span.end
+    };
+    let value_is_owned = |value: &SchemaConstraintValue| {
+        span_is_owned(value.span)
+            && value.unit_span.is_none_or(|span| {
+                span_is_owned(span) && span.start >= value.span.start && span.end <= value.span.end
+            })
+    };
+
+    if !span_is_owned(constraint.span) {
+        return false;
+    }
+    let Some(plan) = constraint.execution_plan.as_ref() else {
+        return false;
+    };
+    if !span_is_owned(plan.target_span()) {
+        return false;
+    }
+    match plan {
+        SchemaConstraintPlan::Monotonic { .. } => true,
+        SchemaConstraintPlan::Between { lower, upper, .. } => {
+            value_is_owned(lower) && value_is_owned(upper)
+        }
+        SchemaConstraintPlan::Bound {
+            operator_span,
+            threshold,
+            ..
+        } => span_is_owned(*operator_span) && value_is_owned(threshold),
+    }
 }
 
 fn analyze_incremental_sampling_block(
@@ -4415,10 +4459,10 @@ fn incremental_rich_prefix_definition_ownership_matches_report(report: &CheckRep
                         .unit_span
                         .is_none_or(|span| span.source_id == source_id)
             })
-            && schema
-                .constraints
-                .iter()
-                .all(|constraint| constraint.line > schema.line)
+            && schema.constraints.iter().all(|constraint| {
+                constraint.line > schema.line
+                    && incremental_schema_constraint_ownership_matches(constraint, source_id)
+            })
             && schema
                 .missing_policies
                 .iter()
@@ -9898,6 +9942,38 @@ pub fn review_json(report: &CheckReport) -> String {
                 "          \"text\": \"{}\",\n",
                 json_escape(&constraint.text)
             ));
+            let plan = constraint.execution_plan.as_ref();
+            push_optional_json_string(
+                &mut json,
+                "execution_kind",
+                plan.map(SchemaConstraintPlan::kind),
+                10,
+            );
+            push_optional_json_string(
+                &mut json,
+                "target",
+                plan.map(SchemaConstraintPlan::target),
+                10,
+            );
+            push_optional_json_string(
+                &mut json,
+                "operator",
+                plan.and_then(SchemaConstraintPlan::operator)
+                    .map(SchemaConstraintOperator::as_str),
+                10,
+            );
+            json.push_str(&format!(
+                "          \"lower_bound\": {},\n",
+                schema_constraint_value_json(plan.and_then(SchemaConstraintPlan::lower_bound))
+            ));
+            json.push_str(&format!(
+                "          \"upper_bound\": {},\n",
+                schema_constraint_value_json(plan.and_then(SchemaConstraintPlan::upper_bound))
+            ));
+            json.push_str(&format!(
+                "          \"threshold\": {},\n",
+                schema_constraint_value_json(plan.and_then(SchemaConstraintPlan::threshold))
+            ));
             json.push_str(&format!("          \"line\": {}\n", constraint.line));
             json.push_str("        }");
         }
@@ -10355,6 +10431,24 @@ fn push_optional_json_number(json: &mut String, key: &str, value: Option<f64>, i
         )),
         None => json.push_str(&format!("{spaces}\"{key}\": null,\n")),
     }
+}
+
+fn optional_json_string_value(value: Option<&str>) -> String {
+    value
+        .map(|value| format!("\"{}\"", json_escape(value)))
+        .unwrap_or_else(|| "null".to_owned())
+}
+
+fn schema_constraint_value_json(value: Option<&SchemaConstraintValue>) -> String {
+    let Some(value) = value else {
+        return "null".to_owned();
+    };
+    format!(
+        "{{ \"literal\": \"{}\", \"value\": {}, \"unit\": {} }}",
+        json_escape(&value.literal),
+        format_arg_number(value.value),
+        optional_json_string_value(value.unit.as_deref())
+    )
 }
 
 fn push_optional_json_usize(json: &mut String, key: &str, value: Option<usize>, indent: usize) {
@@ -11775,9 +11869,19 @@ fn push_review_schemas_json(json: &mut String, report: &CheckReport) {
             if constraint_index > 0 {
                 json.push_str(", ");
             }
+            let plan = constraint.execution_plan.as_ref();
             json.push_str(&format!(
-                "{{ \"text\": \"{}\", \"line\": {} }}",
+                "{{ \"text\": \"{}\", \"execution_kind\": {}, \"target\": {}, \"operator\": {}, \"lower_bound\": {}, \"upper_bound\": {}, \"threshold\": {}, \"line\": {} }}",
                 json_escape(&constraint.text),
+                optional_json_string_value(plan.map(SchemaConstraintPlan::kind)),
+                optional_json_string_value(plan.map(SchemaConstraintPlan::target)),
+                optional_json_string_value(
+                    plan.and_then(SchemaConstraintPlan::operator)
+                        .map(SchemaConstraintOperator::as_str)
+                ),
+                schema_constraint_value_json(plan.and_then(SchemaConstraintPlan::lower_bound)),
+                schema_constraint_value_json(plan.and_then(SchemaConstraintPlan::upper_bound)),
+                schema_constraint_value_json(plan.and_then(SchemaConstraintPlan::threshold)),
                 constraint.line
             ));
         }
@@ -16913,6 +17017,25 @@ factor = 0.5
             .is_none(),
             "tampered schema metadata must reject changed-block reuse"
         );
+        let mut stale_constraint = previous.clone();
+        let SchemaConstraintPlan::Monotonic { column_span, .. } =
+            stale_constraint.semantic_program.schemas[0].constraints[0]
+                .execution_plan
+                .as_mut()
+                .expect("monotonic constraint plan")
+        else {
+            panic!("expected monotonic constraint plan");
+        };
+        column_span.source_id = SourceSpan::ROOT_SOURCE_ID.wrapping_add(1);
+        assert!(
+            recheck_schema_block_and_scalar_suffix_incrementally(
+                &stale_constraint,
+                previous_source,
+                source,
+            )
+            .is_none(),
+            "tampered schema constraint ownership must reject changed-block reuse"
+        );
         let mut stale_parallel_record = previous.clone();
         stale_parallel_record.semantic_program.expected_types[0].quantity_kind =
             "Length".to_owned();
@@ -18782,6 +18905,11 @@ shared_asset = RightAsset {
             r#"schema ImportedPowerRow {
     time: DateTime index
     power: HeatRate [kW]
+
+    constraints {
+        time is monotonic
+        power >= 0 W
+    }
 }
 const imported_factor: Ratio [1] = 0.5
 "#,
@@ -18919,6 +19047,26 @@ scaled = scale_power(base, imported_factor)
             )
             .is_none(),
             "inconsistent imported schema ownership must use full analysis"
+        );
+
+        let mut stale_constraint_owner = previous.clone();
+        let SchemaConstraintPlan::Monotonic { column_span, .. } =
+            stale_constraint_owner.semantic_program.schemas[0].constraints[0]
+                .execution_plan
+                .as_mut()
+                .expect("imported monotonic constraint plan")
+        else {
+            panic!("expected imported monotonic constraint plan");
+        };
+        column_span.source_id = SourceSpan::ROOT_SOURCE_ID;
+        assert!(
+            recheck_scalar_declaration_suffix_incrementally(
+                &stale_constraint_owner,
+                previous_source,
+                source,
+            )
+            .is_none(),
+            "inconsistent imported constraint ownership must use full analysis"
         );
 
         let mut stale_registry = previous.clone();
@@ -32412,6 +32560,173 @@ with {
 
         assert!(report.has_errors());
         assert_eq!(report.diagnostics[0].code, "E-SCHEMA-MISSING-001");
+    }
+
+    #[test]
+    fn structures_executable_schema_constraints_with_typed_values_and_spans() {
+        let source = r#"schema Measurements {
+    time: DateTime index
+    energy: Energy [kWh]
+
+    constraints {
+        time is monotonic
+        energy between 3.6 MJ and 2 kWh
+        energy >= 1 kWh
+    }
+}
+"#;
+        let report = check_source(
+            "schema-constraint-plan.eng",
+            source,
+            &CheckOptions::default(),
+        );
+
+        assert!(!report.has_errors(), "{:#?}", report.diagnostics);
+        let constraints = &report.semantic_program.schemas[0].constraints;
+        assert_eq!(constraints.len(), 3);
+        assert_eq!(
+            constraints[0]
+                .execution_plan
+                .as_ref()
+                .map(SchemaConstraintPlan::kind),
+            Some("monotonic")
+        );
+        let between = constraints[1].execution_plan.as_ref().unwrap();
+        assert_eq!(between.kind(), "between");
+        assert_eq!(between.target(), "energy");
+        assert_eq!(between.lower_bound().unwrap().value, 3.6);
+        assert_eq!(between.lower_bound().unwrap().unit.as_deref(), Some("MJ"));
+        assert_eq!(between.upper_bound().unwrap().value, 2.0);
+        assert_eq!(between.upper_bound().unwrap().unit.as_deref(), Some("kWh"));
+        assert_eq!(
+            &source[between.target_span().start..between.target_span().end],
+            "energy"
+        );
+        assert_eq!(
+            &source[between.lower_bound().unwrap().span.start
+                ..between.lower_bound().unwrap().span.end],
+            "3.6 MJ"
+        );
+        let bound = constraints[2].execution_plan.as_ref().unwrap();
+        assert_eq!(
+            bound.operator().map(SchemaConstraintOperator::as_str),
+            Some(">=")
+        );
+        assert_eq!(bound.threshold().unwrap().literal, "1 kWh");
+
+        let review: serde_json::Value = serde_json::from_str(&review_json(&report)).unwrap();
+        let serialized = &review["schemas"][0]["constraints"][1];
+        assert_eq!(serialized["execution_kind"], "between");
+        assert_eq!(serialized["target"], "energy");
+        assert_eq!(serialized["lower_bound"]["value"], 3.6);
+        assert_eq!(serialized["lower_bound"]["unit"], "MJ");
+    }
+
+    #[test]
+    fn rejects_non_executable_or_incompatible_schema_constraints() {
+        let source = r#"schema Measurements {
+    time: DateTime index
+    energy: Energy [kWh]
+    label: String
+
+    constraints {
+        energy around 1 kWh
+        unknown_column >= 0
+        energy is monotonic
+        label >= 0
+        energy >= 0 degC
+        energy between 2 kWh and 3.6 MJ
+    }
+}
+"#;
+        let report = check_source(
+            "bad-schema-constraints.eng",
+            source,
+            &CheckOptions::default(),
+        );
+
+        let diagnostic_codes = report
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            diagnostic_codes,
+            [
+                "E-SCHEMA-CONSTRAINT-001",
+                "E-SCHEMA-CONSTRAINT-002",
+                "E-SCHEMA-CONSTRAINT-003",
+                "E-SCHEMA-CONSTRAINT-003",
+                "E-SCHEMA-CONSTRAINT-004",
+                "E-SCHEMA-CONSTRAINT-005",
+            ]
+        );
+        let selected_text = |code: &str| {
+            let span = report
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.code == code)
+                .and_then(|diagnostic| diagnostic.source_span)
+                .unwrap();
+            &source[span.start..span.end]
+        };
+        assert_eq!(
+            selected_text("E-SCHEMA-CONSTRAINT-001"),
+            "energy around 1 kWh"
+        );
+        assert_eq!(selected_text("E-SCHEMA-CONSTRAINT-002"), "unknown_column");
+        assert_eq!(selected_text("E-SCHEMA-CONSTRAINT-004"), "degC");
+        assert_eq!(selected_text("E-SCHEMA-CONSTRAINT-005"), "2 kWh and 3.6 MJ");
+    }
+
+    #[test]
+    fn rejects_numeric_constraints_on_non_numeric_boundary_types() {
+        let source = r#"schema OutputRecord {
+    output: DirectoryPath
+
+    constraints {
+        output >= 0
+    }
+}
+"#;
+        let report = check_source(
+            "non-numeric-schema-constraint.eng",
+            source,
+            &CheckOptions::default(),
+        );
+
+        let diagnostic = report
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "E-SCHEMA-CONSTRAINT-003")
+            .expect("non-numeric constraint target diagnostic");
+        let span = diagnostic.source_span.unwrap();
+        assert_eq!(&source[span.start..span.end], "output");
+    }
+
+    #[test]
+    fn compares_temperature_delta_constraint_units_without_affine_offsets() {
+        let source = r#"schema DeltaRecord {
+    delta: TemperatureDelta [degC]
+
+    constraints {
+        delta between 2 K and 1 degC
+    }
+}
+"#;
+        let report = check_source(
+            "temperature-delta-schema-constraint.eng",
+            source,
+            &CheckOptions::default(),
+        );
+
+        let diagnostic = report
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "E-SCHEMA-CONSTRAINT-005")
+            .expect("converted reversed delta range diagnostic");
+        let span = diagnostic.source_span.unwrap();
+        assert_eq!(&source[span.start..span.end], "2 K and 1 degC");
     }
 
     #[test]

@@ -4,8 +4,12 @@ use std::path::{Path, PathBuf};
 
 use crate::ast::{AstItem, PromotionDecl, PromotionKind};
 use crate::parser::ParseContext;
-use crate::semantic::{read_only_io_expression, ArgValueInfo};
+use crate::quantities::{
+    all_quantity_completions, candidates_for_unit, normalize_unit, parse_numeric_literal,
+};
+use crate::semantic::{read_only_io_expression, unit_compatible_with_quantity, ArgValueInfo};
 use crate::source::SourceSpan;
+use crate::units::{convert_unit_delta_value, convert_unit_value};
 use crate::Diagnostic;
 use serde_json::Value as JsonValue;
 use toml::Value as TomlValue;
@@ -24,10 +28,115 @@ pub struct SchemaColumn {
     pub span: SourceSpan,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SchemaConstraint {
     pub text: String,
+    pub span: SourceSpan,
+    pub execution_plan: Option<SchemaConstraintPlan>,
     pub line: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SchemaConstraintValue {
+    pub literal: String,
+    pub value: f64,
+    pub unit: Option<String>,
+    pub span: SourceSpan,
+    pub unit_span: Option<SourceSpan>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SchemaConstraintOperator {
+    GreaterThan,
+    GreaterThanOrEqual,
+    LessThan,
+    LessThanOrEqual,
+}
+
+impl SchemaConstraintOperator {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::GreaterThan => ">",
+            Self::GreaterThanOrEqual => ">=",
+            Self::LessThan => "<",
+            Self::LessThanOrEqual => "<=",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SchemaConstraintPlan {
+    Monotonic {
+        column: String,
+        column_span: SourceSpan,
+    },
+    Between {
+        column: String,
+        column_span: SourceSpan,
+        lower: SchemaConstraintValue,
+        upper: SchemaConstraintValue,
+    },
+    Bound {
+        column: String,
+        column_span: SourceSpan,
+        operator: SchemaConstraintOperator,
+        operator_span: SourceSpan,
+        threshold: SchemaConstraintValue,
+    },
+}
+
+impl SchemaConstraintPlan {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Monotonic { .. } => "monotonic",
+            Self::Between { .. } => "between",
+            Self::Bound { .. } => "bound",
+        }
+    }
+
+    pub fn target(&self) -> &str {
+        match self {
+            Self::Monotonic { column, .. }
+            | Self::Between { column, .. }
+            | Self::Bound { column, .. } => column,
+        }
+    }
+
+    pub fn target_span(&self) -> SourceSpan {
+        match self {
+            Self::Monotonic { column_span, .. }
+            | Self::Between { column_span, .. }
+            | Self::Bound { column_span, .. } => *column_span,
+        }
+    }
+
+    pub fn operator(&self) -> Option<SchemaConstraintOperator> {
+        match self {
+            Self::Bound { operator, .. } => Some(*operator),
+            _ => None,
+        }
+    }
+
+    pub fn lower_bound(&self) -> Option<&SchemaConstraintValue> {
+        match self {
+            Self::Between { lower, .. } => Some(lower),
+            _ => None,
+        }
+    }
+
+    pub fn upper_bound(&self) -> Option<&SchemaConstraintValue> {
+        match self {
+            Self::Between { upper, .. } => Some(upper),
+            _ => None,
+        }
+    }
+
+    pub fn threshold(&self) -> Option<&SchemaConstraintValue> {
+        match self {
+            Self::Bound { threshold, .. } => Some(threshold),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -37,7 +146,7 @@ pub struct MissingPolicy {
     pub line: usize,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SchemaInfo {
     pub name: String,
     pub span: SourceSpan,
@@ -113,7 +222,7 @@ pub struct ConfigPromotion {
     pub line: usize,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SchemaAnalysis {
     pub schemas: Vec<SchemaInfo>,
     pub csv_promotions: Vec<CsvPromotion>,
@@ -139,6 +248,331 @@ enum TablePromotionSource {
         source_binding: String,
         records_field: String,
     },
+}
+
+fn analyze_schema_constraints(schemas: &mut [SchemaInfo], diagnostics: &mut Vec<Diagnostic>) {
+    for schema in schemas {
+        let columns = &schema.columns;
+        for constraint in &mut schema.constraints {
+            let Some(plan) = parse_schema_constraint_plan(constraint) else {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "E-SCHEMA-CONSTRAINT-001",
+                        constraint.line,
+                        &format!(
+                            "Schema constraint `{}` is not a supported executable form.",
+                            constraint.text
+                        ),
+                        Some(
+                            "Use `<column> is monotonic`, `<column> between <value> and <value>`, or `<column> >=|>|<=|< <value>`.",
+                        ),
+                    )
+                    .with_source_span(constraint.span),
+                );
+                continue;
+            };
+
+            validate_schema_constraint_plan(schema.name.as_str(), columns, &plan, diagnostics);
+            constraint.execution_plan = Some(plan);
+        }
+    }
+}
+
+fn parse_schema_constraint_plan(constraint: &SchemaConstraint) -> Option<SchemaConstraintPlan> {
+    const MONOTONIC_SUFFIX: &str = " is monotonic";
+    const BETWEEN_SEPARATOR: &str = " between ";
+    const AND_SEPARATOR: &str = " and ";
+
+    let text = constraint.text.as_str();
+    if let Some(column) = text.strip_suffix(MONOTONIC_SUFFIX) {
+        let (column_start, column_end) = trimmed_range(text, 0, column.len())?;
+        return Some(SchemaConstraintPlan::Monotonic {
+            column: text[column_start..column_end].to_owned(),
+            column_span: schema_constraint_child_span(constraint.span, column_start, column_end),
+        });
+    }
+
+    if let Some(between_start) = text.find(BETWEEN_SEPARATOR) {
+        let bounds_start = between_start + BETWEEN_SEPARATOR.len();
+        let and_relative = text[bounds_start..].find(AND_SEPARATOR)?;
+        let and_start = bounds_start + and_relative;
+        let upper_start = and_start + AND_SEPARATOR.len();
+        let (column_start, column_end) = trimmed_range(text, 0, between_start)?;
+        let lower_range = trimmed_range(text, bounds_start, and_start)?;
+        let upper_range = trimmed_range(text, upper_start, text.len())?;
+        return Some(SchemaConstraintPlan::Between {
+            column: text[column_start..column_end].to_owned(),
+            column_span: schema_constraint_child_span(constraint.span, column_start, column_end),
+            lower: parse_schema_constraint_value(constraint.span, text, lower_range)?,
+            upper: parse_schema_constraint_value(constraint.span, text, upper_range)?,
+        });
+    }
+
+    for (symbol, operator) in [
+        (">=", SchemaConstraintOperator::GreaterThanOrEqual),
+        ("<=", SchemaConstraintOperator::LessThanOrEqual),
+        (">", SchemaConstraintOperator::GreaterThan),
+        ("<", SchemaConstraintOperator::LessThan),
+    ] {
+        let Some(operator_start) = text.find(symbol) else {
+            continue;
+        };
+        let threshold_start = operator_start + symbol.len();
+        let (column_start, column_end) = trimmed_range(text, 0, operator_start)?;
+        let threshold_range = trimmed_range(text, threshold_start, text.len())?;
+        return Some(SchemaConstraintPlan::Bound {
+            column: text[column_start..column_end].to_owned(),
+            column_span: schema_constraint_child_span(constraint.span, column_start, column_end),
+            operator,
+            operator_span: schema_constraint_child_span(
+                constraint.span,
+                operator_start,
+                operator_start + symbol.len(),
+            ),
+            threshold: parse_schema_constraint_value(constraint.span, text, threshold_range)?,
+        });
+    }
+
+    None
+}
+
+fn parse_schema_constraint_value(
+    constraint_span: SourceSpan,
+    text: &str,
+    range: (usize, usize),
+) -> Option<SchemaConstraintValue> {
+    let (start, end) = range;
+    let literal = text.get(start..end)?;
+    let (value, unit) = parse_numeric_literal(literal)?;
+    if !value.is_finite() {
+        return None;
+    }
+    let unit_span = unit.as_deref().and_then(|unit| {
+        let unit_start = literal.rfind(unit)? + start;
+        Some(schema_constraint_child_span(
+            constraint_span,
+            unit_start,
+            unit_start + unit.len(),
+        ))
+    });
+    Some(SchemaConstraintValue {
+        literal: literal.to_owned(),
+        value,
+        unit,
+        span: schema_constraint_child_span(constraint_span, start, end),
+        unit_span,
+    })
+}
+
+fn validate_schema_constraint_plan(
+    schema_name: &str,
+    columns: &[SchemaColumn],
+    plan: &SchemaConstraintPlan,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let Some(column) = columns.iter().find(|column| column.name == plan.target()) else {
+        diagnostics.push(
+            Diagnostic::error(
+                "E-SCHEMA-CONSTRAINT-002",
+                plan.target_span().line,
+                &format!(
+                    "Schema constraint references unknown column `{}` in schema `{schema_name}`.",
+                    plan.target()
+                ),
+                Some("Add the column to the schema or correct the constraint target."),
+            )
+            .with_source_span(plan.target_span()),
+        );
+        return;
+    };
+
+    match plan {
+        SchemaConstraintPlan::Monotonic { .. } => {
+            if column.type_name != "DateTime" {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "E-SCHEMA-CONSTRAINT-003",
+                        plan.target_span().line,
+                        &format!(
+                            "Monotonic schema constraint target `{}` has type `{}` instead of `DateTime`.",
+                            column.name, column.type_name
+                        ),
+                        Some("Use `is monotonic` on a DateTime column."),
+                    )
+                    .with_source_span(plan.target_span()),
+                );
+            }
+        }
+        SchemaConstraintPlan::Between { lower, upper, .. } => {
+            if !schema_constraint_column_is_numeric(column) {
+                push_non_numeric_schema_constraint_diagnostic(column, plan, diagnostics);
+                return;
+            }
+            let converted_lower = validate_schema_constraint_value(column, lower, diagnostics);
+            let converted_upper = validate_schema_constraint_value(column, upper, diagnostics);
+            if let (Some(converted_lower), Some(converted_upper)) =
+                (converted_lower, converted_upper)
+            {
+                if converted_lower > converted_upper {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "E-SCHEMA-CONSTRAINT-005",
+                            plan.target_span().line,
+                            &format!(
+                                "Schema constraint lower bound is greater than its upper bound after unit conversion for `{}`.",
+                                column.name
+                            ),
+                            Some("Choose an inclusive lower bound that is less than or equal to the upper bound."),
+                        )
+                        .with_source_span(schema_constraint_bounds_span(lower, upper)),
+                    );
+                }
+            }
+        }
+        SchemaConstraintPlan::Bound { threshold, .. } => {
+            if !schema_constraint_column_is_numeric(column) {
+                push_non_numeric_schema_constraint_diagnostic(column, plan, diagnostics);
+                return;
+            }
+            validate_schema_constraint_value(column, threshold, diagnostics);
+        }
+    }
+}
+
+fn push_non_numeric_schema_constraint_diagnostic(
+    column: &SchemaColumn,
+    plan: &SchemaConstraintPlan,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    diagnostics.push(
+        Diagnostic::error(
+            "E-SCHEMA-CONSTRAINT-003",
+            plan.target_span().line,
+            &format!(
+                "Numeric schema constraint target `{}` has non-numeric type `{}`.",
+                column.name, column.type_name
+            ),
+            Some("Use `between` and comparison bounds only on numeric schema columns."),
+        )
+        .with_source_span(plan.target_span()),
+    );
+}
+
+fn validate_schema_constraint_value(
+    column: &SchemaColumn,
+    value: &SchemaConstraintValue,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<f64> {
+    if let Some(unit) = value.unit.as_deref() {
+        let is_registered = !candidates_for_unit(unit).is_empty();
+        if is_registered && !schema_constraint_unit_matches_type(&column.type_name, unit) {
+            diagnostics.push(
+                Diagnostic::error(
+                    "E-SCHEMA-CONSTRAINT-004",
+                    value.span.line,
+                    &format!(
+                        "Constraint value `{}` is not compatible with `{}` column `{}`.",
+                        value.literal, column.type_name, column.name
+                    ),
+                    Some("Use a unit compatible with the constrained column quantity."),
+                )
+                .with_source_span(value.unit_span.unwrap_or(value.span)),
+            );
+            return None;
+        }
+    }
+
+    let Some(converted) = schema_constraint_value_in_column_unit(column, value) else {
+        diagnostics.push(
+            Diagnostic::error(
+                "E-SCHEMA-CONSTRAINT-004",
+                value.span.line,
+                &format!(
+                    "Constraint value `{}` cannot be converted to the display unit of column `{}`.",
+                    value.literal, column.name
+                ),
+                Some("Use the schema column unit or another registered compatible unit."),
+            )
+            .with_source_span(value.unit_span.unwrap_or(value.span)),
+        );
+        return None;
+    };
+    Some(converted)
+}
+
+fn schema_constraint_value_in_column_unit(
+    column: &SchemaColumn,
+    value: &SchemaConstraintValue,
+) -> Option<f64> {
+    let Some(source_unit) = value.unit.as_deref() else {
+        return Some(value.value);
+    };
+    let target_unit = schema_constraint_column_unit(column)?;
+    if column.type_name == "TemperatureDelta" {
+        convert_unit_delta_value(value.value, source_unit, target_unit)
+    } else {
+        convert_unit_value(value.value, source_unit, target_unit)
+    }
+}
+
+fn schema_constraint_column_unit(column: &SchemaColumn) -> Option<&str> {
+    column.unit.as_deref().or_else(|| {
+        all_quantity_completions()
+            .iter()
+            .find(|completion| completion.quantity_kind == column.type_name)
+            .map(|completion| completion.canonical_unit)
+            .or_else(|| {
+                matches!(column.type_name.as_str(), "Int" | "Float" | "Number").then_some("1")
+            })
+    })
+}
+
+fn schema_constraint_unit_matches_type(type_name: &str, unit: &str) -> bool {
+    if matches!(type_name, "Int" | "Float" | "Number") {
+        return normalize_unit(unit) == "1";
+    }
+    unit_compatible_with_quantity(type_name, unit)
+}
+
+fn schema_constraint_column_is_numeric(column: &SchemaColumn) -> bool {
+    matches!(column.type_name.as_str(), "Int" | "Float" | "Number")
+        || all_quantity_completions()
+            .iter()
+            .any(|completion| completion.quantity_kind == column.type_name)
+}
+
+fn schema_constraint_bounds_span(
+    lower: &SchemaConstraintValue,
+    upper: &SchemaConstraintValue,
+) -> SourceSpan {
+    SourceSpan::new_in_source(
+        lower.span.source_id,
+        lower.span.start,
+        upper.span.end,
+        lower.span.line,
+        lower.span.column,
+    )
+}
+
+fn trimmed_range(text: &str, start: usize, end: usize) -> Option<(usize, usize)> {
+    let value = text.get(start..end)?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let leading = value.len() - value.trim_start().len();
+    let trimmed_start = start + leading;
+    Some((trimmed_start, trimmed_start + trimmed.len()))
+}
+
+fn schema_constraint_child_span(parent: SourceSpan, start: usize, end: usize) -> SourceSpan {
+    SourceSpan::new_in_source(
+        parent.source_id,
+        parent.start + start,
+        parent.start + end,
+        parent.line,
+        parent.column + start,
+    )
 }
 
 pub fn analyze_schema(
@@ -191,6 +625,8 @@ pub fn analyze_schema(
                 if let Some(schema_index) = current_schema_index {
                     schemas[schema_index].constraints.push(SchemaConstraint {
                         text: constraint.text.clone(),
+                        span: constraint.text_span,
+                        execution_plan: None,
                         line: constraint.line,
                     });
                 }
@@ -207,6 +643,8 @@ pub fn analyze_schema(
             _ => {}
         }
     }
+
+    analyze_schema_constraints(&mut schemas, &mut diagnostics);
 
     for schema in &schemas {
         for policy in &schema.missing_policies {

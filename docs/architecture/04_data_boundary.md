@@ -192,11 +192,20 @@ column, value, source unit, target unit, and message fields.
 
 ```text
 kind = constraint | missing
-status = recorded | validated | executed
+status = recorded | executed | execution_error
 checked_rows
 violation_count
 violations
 ```
+
+Supported schema constraints are parsed once into compiler-owned executable
+plans. The runtime does not parse their source text again. Numeric thresholds
+are converted into the schema column's display unit before comparison;
+unitless thresholds already denote that display unit. Absolute temperatures
+apply affine offsets, while `TemperatureDelta` thresholds use scale-only
+conversion. `execution_error` is a defensive runtime state for an invalid or
+unavailable checked plan. Normal source mistakes are rejected by the compiler
+and do not become recorded constraint metadata.
 
 ## Current Limits
 
@@ -208,9 +217,9 @@ Implemented for the official CSV path:
 - numeric quantity column parsing
 - per-cell source-unit to canonical-unit metadata for registered units
 - per-cell conversion failure diagnostics for unsupported source units
-- time is monotonic checks
-- between checks
-- numeric bound checks such as m_dot >= 0 and m_dot <= 0.25
+- compiler-validated `DateTime` monotonic checks
+- compiler-validated inclusive between checks with compatible-unit conversion
+- compiler-validated numeric bounds such as m_dot >= 0 and m_dot <= 0.25
 - missing error policy checks
 - numeric missing value interpolation with surrounding values
 ```

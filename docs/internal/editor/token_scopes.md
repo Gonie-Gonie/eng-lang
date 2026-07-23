@@ -508,6 +508,15 @@ connection Outline selections reuse those ranges; generated residuals are not
 shown as source children. A dedicated corpus guard requires every targeted
 diagnostic in these families to retain a valid compiler-owned range.
 
+Executable schema constraints use compiler-owned plan spans rather than LSP
+text searches. Constraint column targets emit `property.validation`, explicit
+bound units emit `type.unit.validation`, and comparison operators emit
+`operator.validation`. Unsupported forms select the complete constraint text;
+unknown or invalid targets select the column token; incompatible units and
+reversed converted ranges select the failing unit or bound range. The schema
+constraint fixture guard requires every `E-SCHEMA-CONSTRAINT-*` diagnostic to
+retain one of those exact ranges before UTF-16 conversion.
+
 Promotion schema lookup diagnostics select the exact schema token after `as`.
 CSV/JSON source, required-column, Args-source, and config source/validation
 diagnostics select the complete source operand. The fixture guard covers
@@ -684,7 +693,7 @@ from generic fallback colors. Important pairings:
 | `function.external`, `keyword.external`, `variable.external` | External boundaries and bindings. |
 | `function.path` | Path construction and inspection helpers. |
 | `function.temporal` | Supported calendar date construction helpers. |
-| `keyword.validation`, `variable.validation`, `function.validation` | Validation and coverage operations. |
+| `keyword.validation`, `variable.validation`, `property.validation`, `function.validation`, `type.validation`, `operator.validation` | Validation and coverage operations, including schema constraint targets, units, and operators. |
 | `keyword.report`, `variable.report`, `property.report` | Report and plot operations. |
 | `type.solver`, `class.solver`, `function.solver`, `keyword.solver`, `variable.solver`, `property.solver` | Solver types, declarations, fields, and equation operations. |
 | `class.deprecated`, `property.deprecated` | Deprecated legacy declaration names and deprecated property roles. |

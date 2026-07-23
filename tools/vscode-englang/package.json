@@ -331,6 +331,11 @@
             "constant.other.unit.englang",
             "support.type.englang"
           ],
+          "type.validation": [
+            "constant.other.unit.englang",
+            "support.type.englang",
+            "keyword.control.validation.englang"
+          ],
           "type.quantity": [
             "support.type.englang",
             "meta.type.generic.englang",
@@ -539,6 +544,10 @@
           "property.validation": [
             "keyword.control.validation.englang",
             "variable.other.property.englang"
+          ],
+          "operator.validation": [
+            "keyword.operator.englang",
+            "keyword.control.validation.englang"
           ],
           "function.validation": [
             "support.function.validation.englang",

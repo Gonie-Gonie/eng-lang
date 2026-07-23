@@ -3432,10 +3432,20 @@ fn parse_constraint_decl(
     ) {
         return None;
     }
+    let last = tokens.last()?;
+    let line_start = first.span.column.checked_sub(1)?;
+    let text_end = line_start.checked_add(last.span.end.checked_sub(first.span.start)?)?;
     Some(ConstraintDecl {
-        text: line_text.trim().to_owned(),
+        text: line_text.get(line_start..text_end)?.to_owned(),
         line: first.span.line,
         span: first.span,
+        text_span: SourceSpan::new_in_source(
+            first.span.source_id,
+            first.span.start,
+            last.span.end,
+            first.span.line,
+            first.span.column,
+        ),
     })
 }
 

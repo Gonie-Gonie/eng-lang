@@ -435,6 +435,16 @@ schema SensorData {
 }
 ```
 
+Schema constraints are executable data-boundary checks, not free-form notes.
+The supported forms are `column is monotonic` for `DateTime`, inclusive
+`column between lower and upper`, and numeric `>`, `>=`, `<`, or `<=` bounds.
+The compiler rejects unsupported forms, unknown columns, non-numeric targets,
+incompatible units, and reversed ranges. A bound without a unit uses the
+column's display unit. An explicit compatible unit is converted into that
+display unit before rows are compared, including affine absolute-temperature
+conversion such as `K` to `degC`. `TemperatureDelta` bounds use scale-only
+conversion and never apply an absolute-temperature offset.
+
 Promote a CSV into a typed table:
 
 ```eng partial

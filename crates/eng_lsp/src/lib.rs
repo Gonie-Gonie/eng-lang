@@ -2561,6 +2561,38 @@ fn semantic_tokens(report: &CheckReport, source: &str) -> LspSemanticTokens {
                 &["between", "monotonic", "is", "none", "and", "or"],
                 &["validation"],
             );
+            let Some(plan) = constraint.execution_plan.as_ref() else {
+                continue;
+            };
+            builder.push_atomic_named_span(
+                plan.target_span(),
+                plan.target(),
+                "property",
+                &["validation"],
+            );
+            for value in [plan.lower_bound(), plan.upper_bound(), plan.threshold()]
+                .into_iter()
+                .flatten()
+            {
+                if let (Some(unit), Some(unit_span)) = (&value.unit, value.unit_span) {
+                    builder.push_atomic_named_span(
+                        unit_span,
+                        unit,
+                        "type",
+                        &["unit", "validation"],
+                    );
+                }
+            }
+            if let eng_compiler::SchemaConstraintPlan::Bound { operator_span, .. } = plan {
+                builder.push_atomic_named_span(
+                    *operator_span,
+                    plan.operator()
+                        .map(|operator| operator.as_str())
+                        .unwrap_or(""),
+                    "operator",
+                    &["validation"],
+                );
+            }
         }
         for policy in &schema.missing_policies {
             builder.push_on_line(policy.line, &policy.column, "property", &["validation"]);
@@ -16521,6 +16553,41 @@ print "done"
     }
 
     #[test]
+    fn schema_constraint_diagnostics_select_the_invalid_source_terms() {
+        let source = r#"schema Measurements {
+    time: DateTime index
+    energy: Energy [kWh]
+
+    constraints {
+        energy around 1 kWh
+        unknown_column >= 0
+        energy >= 0 degC
+        energy between 2 kWh and 3.6 MJ
+    }
+}
+"#;
+        let snapshot = snapshot_for_source(Path::new("schema-constraint-errors.eng"), source);
+
+        for (code, expected) in [
+            ("E-SCHEMA-CONSTRAINT-001", "energy around 1 kWh"),
+            ("E-SCHEMA-CONSTRAINT-002", "unknown_column"),
+            ("E-SCHEMA-CONSTRAINT-004", "degC"),
+            ("E-SCHEMA-CONSTRAINT-005", "2 kWh and 3.6 MJ"),
+        ] {
+            let diagnostic = snapshot
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.code == code)
+                .unwrap_or_else(|| panic!("missing {code}: {:?}", snapshot.diagnostics));
+            let line = source.lines().nth(diagnostic.line - 1).unwrap();
+            assert_eq!(
+                &line[diagnostic.start_character..diagnostic.end_character],
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn run_case_option_diagnostics_convert_compiler_spans_after_utf16_text() {
         let source = concat!(
             "designs = sample grid\r\n",
@@ -17079,6 +17146,7 @@ system RoomThermal {
     constraints {
         time is monotonic
         T_supply between 0 degC and 60 degC
+        T_supply >= 273.15 K
     }
 
     missing {
@@ -17434,6 +17502,26 @@ write standard_text sensor to file("outputs/sensor_copy.txt")
         assert_semantic_token_modifier(&snapshot, source, "missing", "validation");
         assert_semantic_token_modifier(&snapshot, source, "monotonic", "validation");
         assert_semantic_token_modifier(&snapshot, source, "between", "validation");
+        for (line, label, token_type) in [
+            ("        time is monotonic", "time", "property"),
+            (
+                "        T_supply between 0 degC and 60 degC",
+                "T_supply",
+                "property",
+            ),
+            ("        T_supply >= 273.15 K", "T_supply", "property"),
+            ("        T_supply >= 273.15 K", ">=", "operator"),
+            ("        T_supply >= 273.15 K", "K", "type"),
+        ] {
+            assert_semantic_token_on_line_with_modifier(
+                &snapshot,
+                source,
+                line,
+                label,
+                token_type,
+                "validation",
+            );
+        }
         assert_semantic_token_modifier(&snapshot, source, "interpolate", "validation");
         assert_semantic_token_modifier(&snapshot, source, "max_gap", "validation");
         assert_semantic_token_modifier(&snapshot, source, "error", "validation");

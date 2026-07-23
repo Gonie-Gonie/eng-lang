@@ -337,6 +337,66 @@ pub fn unit_info_for_symbol(symbol: &str) -> Option<UnitInfo> {
         .copied()
 }
 
+pub fn convert_unit_value(value: f64, from_unit: &str, to_unit: &str) -> Option<f64> {
+    if !value.is_finite() {
+        return None;
+    }
+
+    let normalized_from = normalize_unit(from_unit);
+    let normalized_to = normalize_unit(to_unit);
+    if normalized_from == normalized_to {
+        return Some(value);
+    }
+
+    let from = unit_info_for_symbol(from_unit)?;
+    let to = unit_info_for_symbol(to_unit)?;
+    if normalize_unit(from.canonical_unit) != normalize_unit(to.canonical_unit) {
+        return None;
+    }
+
+    let from_scale = from.scale_to_canonical.parse::<f64>().ok()?;
+    let from_offset = from
+        .affine_offset
+        .and_then(|offset| offset.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let to_scale = to.scale_to_canonical.parse::<f64>().ok()?;
+    if !from_scale.is_finite() || !to_scale.is_finite() || to_scale.abs() <= f64::EPSILON {
+        return None;
+    }
+    let to_offset = to
+        .affine_offset
+        .and_then(|offset| offset.parse::<f64>().ok())
+        .unwrap_or(0.0);
+
+    Some((value * from_scale + from_offset - to_offset) / to_scale)
+}
+
+pub fn convert_unit_delta_value(value: f64, from_unit: &str, to_unit: &str) -> Option<f64> {
+    if !value.is_finite() {
+        return None;
+    }
+
+    let normalized_from = normalize_unit(from_unit);
+    let normalized_to = normalize_unit(to_unit);
+    if normalized_from == normalized_to {
+        return Some(value);
+    }
+
+    let from = unit_info_for_symbol(from_unit)?;
+    let to = unit_info_for_symbol(to_unit)?;
+    if normalize_unit(from.canonical_unit) != normalize_unit(to.canonical_unit) {
+        return None;
+    }
+
+    let from_scale = from.scale_to_canonical.parse::<f64>().ok()?;
+    let to_scale = to.scale_to_canonical.parse::<f64>().ok()?;
+    if !from_scale.is_finite() || !to_scale.is_finite() || to_scale.abs() <= f64::EPSILON {
+        return None;
+    }
+
+    Some(value * from_scale / to_scale)
+}
+
 pub fn unit_derivation(
     name: &str,
     expression: Option<&str>,
@@ -380,5 +440,31 @@ pub fn unit_derivation(
         quantity_kind: quantity_kind.to_owned(),
         steps,
         line,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_absolute_values_between_registered_units() {
+        assert_eq!(convert_unit_value(0.0, "degC", "K"), Some(273.15));
+        assert_eq!(convert_unit_value(3.6, "MJ", "kWh"), Some(1.0));
+        assert_eq!(convert_unit_value(25.0, "%", "1"), Some(0.25));
+    }
+
+    #[test]
+    fn converts_delta_values_without_affine_offsets() {
+        assert_eq!(convert_unit_delta_value(2.0, "K", "degC"), Some(2.0));
+        assert_eq!(convert_unit_delta_value(2.0, "degC", "K"), Some(2.0));
+        assert_eq!(convert_unit_delta_value(3.6, "MJ", "kWh"), Some(1.0));
+    }
+
+    #[test]
+    fn preserves_matching_unregistered_units_but_rejects_incompatible_units() {
+        assert_eq!(convert_unit_value(2.0, "lb/s", "lb/s"), Some(2.0));
+        assert_eq!(convert_unit_value(2.0, "kg/s", "degC"), None);
+        assert_eq!(convert_unit_value(2.0, "lb/s", "kg/s"), None);
     }
 }

@@ -105,6 +105,15 @@ assembly_summary
 component_graph
 ```
 
+Each `schemas[].constraints[]` and
+`review_document.schemas[].constraints[]` entry retains `text` and `line` and
+also exposes the checked execution contract. `execution_kind` is `monotonic`,
+`between`, or `bound`; `target` names the schema column; `operator` is populated
+for a bound; and `lower_bound`, `upper_bound`, or `threshold` contain
+`literal`, numeric `value`, and nullable `unit` as applicable. Invalid or
+unsupported forms are compiler diagnostics, so successful checks do not use a
+free-form metadata-only constraint entry.
+
 For the domain/component metadata track, each `domain_summary.type_parameters`
 entry is an object with `kind`, `name`, and `display` fields. For example,
 `Fluid[Medium M]` records `{ kind: "Medium", name: "M", display: "Medium M" }`.

@@ -7,16 +7,42 @@ are the main way to turn external data into reviewable EngLang tables.
 
 ```englang
 schema Sensor {
-    time: DateTime [iso8601]
+    time: DateTime index
+    temperature: AbsoluteTemperature [degC]
     heat: HeatRate [kW]
     status: String
+
+    constraints {
+        time is monotonic
+        temperature between 273.15 K and 333.15 K
+        heat >= 0 W
+    }
 }
 ```
 
-- Each column needs a name, a quantity/type, and a source unit or format marker.
-- `DateTime [iso8601]` marks ISO-8601 timestamp columns.
+- Each column needs a name and a quantity/type; physical numeric columns also
+  declare their source/display unit.
+- `DateTime index` marks the table time axis.
 - Optional/default field policy is supported where the config or promotion
   command defines that behavior.
+
+## Executable Constraints
+
+- `DateTime` columns support `column is monotonic`.
+- Numeric columns support inclusive `between` and `>`, `>=`, `<`, `<=` bounds.
+- Unitless bounds use the column display unit.
+- Compatible explicit units are converted to the column display unit before
+  comparison. Absolute temperatures use affine conversion; temperature
+  differences use scale conversion without an absolute offset.
+- Unsupported syntax, unknown columns, incompatible target types or units, and
+  ranges whose converted lower bound exceeds the upper bound are compiler
+  errors. They are not retained as silently unexecuted metadata.
+
+The compiler API exposes each accepted constraint as a
+`SchemaConstraintPlan`. Review JSON mirrors that plan with `execution_kind`,
+`target`, `operator`, `lower_bound`, `upper_bound`, and `threshold`; value
+objects contain the source `literal`, parsed numeric `value`, and optional
+`unit`.
 
 ## Promotion
 
@@ -24,6 +50,8 @@ schema Sensor {
 - `promote json records payload.records as Sensor` promotes JSON record arrays.
 - Promotion records row diagnostics, source hashes, and table metadata for
   review/report artifacts.
+- Runtime policy results record executed row counts and row-level violations
+  from the compiler-owned constraint plan.
 
 ## Related References
 

@@ -4,11 +4,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use eng_compiler::{
-    all_quantity_completions, all_unit_infos, format_gregorian_date, normalize_unit,
-    parse_gregorian_date, parse_numeric_literal, parse_percentile_fraction,
-    parse_zoned_datetime_seconds, rmse_operands, timeseries_statistic_operands, CheckReport,
-    SchemaColumn, SchemaInfo, BEHAVIOR_GRAPH_EXECUTED, BEHAVIOR_GRAPH_NOT_EXECUTED,
-    BEHAVIOR_IDENTITY_RUNTIME, BEHAVIOR_RELATIONSHIP_EXECUTED,
+    all_quantity_completions, all_unit_infos, convert_unit_delta_value, convert_unit_value,
+    format_gregorian_date, normalize_unit, parse_gregorian_date, parse_numeric_literal,
+    parse_percentile_fraction, parse_zoned_datetime_seconds, rmse_operands,
+    timeseries_statistic_operands, CheckReport, SchemaColumn, SchemaConstraintOperator,
+    SchemaConstraintPlan, SchemaConstraintValue, SchemaInfo, BEHAVIOR_GRAPH_EXECUTED,
+    BEHAVIOR_GRAPH_NOT_EXECUTED, BEHAVIOR_IDENTITY_RUNTIME, BEHAVIOR_RELATIONSHIP_EXECUTED,
     BEHAVIOR_RUNTIME_DIAGNOSTICS_AVAILABLE, BEHAVIOR_SOLUTION_NOT_EXECUTED,
     BEHAVIOR_STATUS_DECLARED, BEHAVIOR_STATUS_EXECUTED, BEHAVIOR_STATUS_NOT_DECLARED,
     BEHAVIOR_VARIABLE_NOT_EVALUATED,
@@ -5323,7 +5324,7 @@ fn quality_result_status(status: &str) -> &'static str {
     match status {
         "passed" | "ok" | "complete" | "computed" => "passed",
         "failed" | "violation" | "violated" | "invalid" => "failed",
-        "unavailable" | "unknown" => "unavailable",
+        "unavailable" | "unknown" | "execution_error" => "unavailable",
         "warning" | "gapped" | "irregular" => "warning",
         _ if status.contains("fail") || status.contains("violation") => "failed",
         _ if status.contains("warn") || status.contains("gap") => "warning",
@@ -5370,6 +5371,8 @@ fn policy_quality_reason(policy: &RuntimePolicyResult) -> &'static str {
         "schema constraint policy reported row-level violations"
     } else if matches!(policy.status.as_str(), "executed" | "validated") {
         "schema constraint policy passed"
+    } else if policy.status == "execution_error" {
+        "schema constraint policy could not be executed"
     } else {
         "schema constraint policy was recorded but not executed"
     }
@@ -5380,6 +5383,8 @@ fn constraint_quality_reason(constraint: &RuntimeConstraintResult) -> &'static s
         "schema constraint reported row-level field failures"
     } else if constraint.status == "passed" {
         "schema constraint passed"
+    } else if constraint.status == "unavailable" {
+        "schema constraint could not be executed"
     } else {
         "schema constraint was recorded but not executed"
     }
@@ -21748,29 +21753,26 @@ fn execute_constraint_policy(
     schema: &SchemaInfo,
     constraint: &eng_compiler::SchemaConstraint,
 ) -> RuntimePolicyResult {
-    let text = constraint.text.trim();
-    if let Some(column) = text.strip_suffix(" is monotonic").map(str::trim) {
-        return execute_monotonic_constraint(table, schema, constraint, column);
+    let Some(plan) = constraint.execution_plan.as_ref() else {
+        return constraint_execution_error(table, schema, constraint, constraint.text.trim());
+    };
+    match plan {
+        SchemaConstraintPlan::Monotonic { column, .. } => {
+            execute_monotonic_constraint(table, schema, constraint, column)
+        }
+        SchemaConstraintPlan::Between {
+            column,
+            lower,
+            upper,
+            ..
+        } => execute_between_constraint(table, schema, constraint, column, lower, upper),
+        SchemaConstraintPlan::Bound {
+            column,
+            operator,
+            threshold,
+            ..
+        } => execute_bound_constraint(table, schema, constraint, column, *operator, threshold),
     }
-    if let Some((column, min, max)) = parse_between_constraint(text) {
-        return execute_between_constraint(table, schema, constraint, &column, min, max);
-    }
-    if let Some(bound) = parse_bound_constraint(text) {
-        return execute_bound_constraint(table, schema, constraint, &bound);
-    }
-    policy_result(
-        table,
-        schema,
-        PolicyResultDraft {
-            kind: "constraint",
-            target: text,
-            policy: text,
-            status: "recorded",
-            checked_rows: 0,
-            violations: Vec::new(),
-            line: constraint.line,
-        },
-    )
 }
 
 fn execute_monotonic_constraint(
@@ -21780,34 +21782,10 @@ fn execute_monotonic_constraint(
     column_name: &str,
 ) -> RuntimePolicyResult {
     let Some(column) = table.column(column_name) else {
-        return policy_result(
-            table,
-            schema,
-            PolicyResultDraft {
-                kind: "constraint",
-                target: column_name,
-                policy: &constraint.text,
-                status: "recorded",
-                checked_rows: 0,
-                violations: Vec::new(),
-                line: constraint.line,
-            },
-        );
+        return constraint_execution_error(table, schema, constraint, column_name);
     };
     let RuntimeValues::Text(values) = &column.values else {
-        return policy_result(
-            table,
-            schema,
-            PolicyResultDraft {
-                kind: "constraint",
-                target: column_name,
-                policy: &constraint.text,
-                status: "recorded",
-                checked_rows: 0,
-                violations: Vec::new(),
-                line: constraint.line,
-            },
-        );
+        return constraint_execution_error(table, schema, constraint, column_name);
     };
     let mut previous = None;
     let mut violations = Vec::new();
@@ -21851,25 +21829,23 @@ fn execute_between_constraint(
     schema: &SchemaInfo,
     constraint: &eng_compiler::SchemaConstraint,
     column_name: &str,
-    min: f64,
-    max: f64,
+    lower: &SchemaConstraintValue,
+    upper: &SchemaConstraintValue,
 ) -> RuntimePolicyResult {
     let Some(column) = table.column(column_name) else {
-        return policy_result(
-            table,
-            schema,
-            PolicyResultDraft {
-                kind: "constraint",
-                target: column_name,
-                policy: &constraint.text,
-                status: "recorded",
-                checked_rows: 0,
-                violations: Vec::new(),
-                line: constraint.line,
-            },
-        );
+        return constraint_execution_error(table, schema, constraint, column_name);
+    };
+    let (Some(min), Some(max)) = (
+        runtime_constraint_value_in_column_unit(column, lower),
+        runtime_constraint_value_in_column_unit(column, upper),
+    ) else {
+        return constraint_execution_error(table, schema, constraint, column_name);
     };
     let values = numeric_values(column);
+    if values.is_empty() && !matches!(&column.values, RuntimeValues::Number(_)) {
+        return constraint_execution_error(table, schema, constraint, column_name);
+    }
+    let unit = runtime_constraint_unit_suffix(column);
     let violations = values
         .iter()
         .enumerate()
@@ -21880,7 +21856,7 @@ fn execute_between_constraint(
                     row: index + 2,
                     column: column_name.to_owned(),
                     value: value.to_string(),
-                    message: format!("value is outside [{min}, {max}]"),
+                    message: format!("value is outside [{min}, {max}]{unit}"),
                 })
             } else {
                 None
@@ -21895,7 +21871,7 @@ fn execute_between_constraint(
             target: column_name,
             policy: &constraint.text,
             status: "executed",
-            checked_rows: values.len(),
+            checked_rows: values.iter().flatten().count(),
             violations,
             line: constraint.line,
         },
@@ -21906,35 +21882,32 @@ fn execute_bound_constraint(
     table: &RuntimeTable,
     schema: &SchemaInfo,
     constraint: &eng_compiler::SchemaConstraint,
-    bound: &BoundConstraint,
+    column_name: &str,
+    operator: SchemaConstraintOperator,
+    threshold: &SchemaConstraintValue,
 ) -> RuntimePolicyResult {
-    let Some(column) = table.column(&bound.column) else {
-        return policy_result(
-            table,
-            schema,
-            PolicyResultDraft {
-                kind: "constraint",
-                target: &bound.column,
-                policy: &constraint.text,
-                status: "recorded",
-                checked_rows: 0,
-                violations: Vec::new(),
-                line: constraint.line,
-            },
-        );
+    let Some(column) = table.column(column_name) else {
+        return constraint_execution_error(table, schema, constraint, column_name);
+    };
+    let Some(threshold) = runtime_constraint_value_in_column_unit(column, threshold) else {
+        return constraint_execution_error(table, schema, constraint, column_name);
     };
     let values = numeric_values(column);
+    if values.is_empty() && !matches!(&column.values, RuntimeValues::Number(_)) {
+        return constraint_execution_error(table, schema, constraint, column_name);
+    }
+    let unit = runtime_constraint_unit_suffix(column);
     let violations = values
         .iter()
         .enumerate()
         .filter_map(|(index, value)| {
             let value = (*value)?;
-            if !bound.accepts(value) {
+            if !runtime_constraint_bound_accepts(operator, value, threshold) {
                 Some(RuntimePolicyViolation {
                     row: index + 2,
-                    column: bound.column.clone(),
+                    column: column_name.to_owned(),
                     value: value.to_string(),
-                    message: bound.violation_message(),
+                    message: runtime_constraint_bound_violation_message(operator, threshold, &unit),
                 })
             } else {
                 None
@@ -21946,11 +21919,95 @@ fn execute_bound_constraint(
         schema,
         PolicyResultDraft {
             kind: "constraint",
-            target: &bound.column,
+            target: column_name,
             policy: &constraint.text,
             status: "executed",
-            checked_rows: values.len(),
+            checked_rows: values.iter().flatten().count(),
             violations,
+            line: constraint.line,
+        },
+    )
+}
+
+fn runtime_constraint_value_in_column_unit(
+    column: &RuntimeColumn,
+    value: &SchemaConstraintValue,
+) -> Option<f64> {
+    let Some(source_unit) = value.unit.as_deref() else {
+        return Some(value.value);
+    };
+    let target_unit = column
+        .unit
+        .as_deref()
+        .or(column.canonical_unit.as_deref())
+        .unwrap_or("1");
+    if column.type_name == "TemperatureDelta" {
+        convert_unit_delta_value(value.value, source_unit, target_unit)
+    } else {
+        convert_unit_value(value.value, source_unit, target_unit)
+    }
+}
+
+fn runtime_constraint_unit_suffix(column: &RuntimeColumn) -> String {
+    column
+        .unit
+        .as_deref()
+        .or(column.canonical_unit.as_deref())
+        .filter(|unit| normalize_unit(unit) != "1")
+        .map(|unit| format!(" {unit}"))
+        .unwrap_or_default()
+}
+
+fn runtime_constraint_bound_accepts(
+    operator: SchemaConstraintOperator,
+    value: f64,
+    threshold: f64,
+) -> bool {
+    match operator {
+        SchemaConstraintOperator::GreaterThan => value > threshold,
+        SchemaConstraintOperator::GreaterThanOrEqual => value >= threshold,
+        SchemaConstraintOperator::LessThan => value < threshold,
+        SchemaConstraintOperator::LessThanOrEqual => value <= threshold,
+    }
+}
+
+fn runtime_constraint_bound_violation_message(
+    operator: SchemaConstraintOperator,
+    threshold: f64,
+    unit: &str,
+) -> String {
+    match operator {
+        SchemaConstraintOperator::GreaterThan => {
+            format!("value is not greater than {threshold}{unit}")
+        }
+        SchemaConstraintOperator::GreaterThanOrEqual => {
+            format!("value is below lower bound {threshold}{unit}")
+        }
+        SchemaConstraintOperator::LessThan => {
+            format!("value is not less than {threshold}{unit}")
+        }
+        SchemaConstraintOperator::LessThanOrEqual => {
+            format!("value is above upper bound {threshold}{unit}")
+        }
+    }
+}
+
+fn constraint_execution_error(
+    table: &RuntimeTable,
+    schema: &SchemaInfo,
+    constraint: &eng_compiler::SchemaConstraint,
+    target: &str,
+) -> RuntimePolicyResult {
+    policy_result(
+        table,
+        schema,
+        PolicyResultDraft {
+            kind: "constraint",
+            target,
+            policy: &constraint.text,
+            status: "execution_error",
+            checked_rows: 0,
+            violations: Vec::new(),
             line: constraint.line,
         },
     )
@@ -22217,16 +22274,6 @@ impl BoundConstraint {
             "<=" => value <= self.threshold,
             "<" => value < self.threshold,
             _ => true,
-        }
-    }
-
-    fn violation_message(&self) -> String {
-        match self.operator.as_str() {
-            ">=" => format!("value is below lower bound {}", self.threshold),
-            ">" => format!("value is not greater than {}", self.threshold),
-            "<=" => format!("value is above upper bound {}", self.threshold),
-            "<" => format!("value is not less than {}", self.threshold),
-            _ => "value violates bound constraint".to_owned(),
         }
     }
 }
@@ -22571,34 +22618,7 @@ fn convert_display_value(value: f64, from_unit: &str, to_unit: &str) -> f64 {
 }
 
 fn try_convert_display_value(value: f64, from_unit: &str, to_unit: &str) -> Option<f64> {
-    let from_unit = normalize_unit(from_unit);
-    let to_unit = normalize_unit(to_unit);
-    if from_unit == to_unit {
-        return Some(value);
-    }
-    let from_info = all_unit_infos()
-        .iter()
-        .find(|info| normalize_unit(info.symbol) == from_unit)?;
-    let to_info = all_unit_infos()
-        .iter()
-        .find(|info| normalize_unit(info.symbol) == to_unit)?;
-    if normalize_unit(from_info.canonical_unit) != normalize_unit(to_info.canonical_unit) {
-        return None;
-    }
-    let from_scale = from_info.scale_to_canonical.parse::<f64>().ok()?;
-    let from_offset = from_info
-        .affine_offset
-        .and_then(|offset| offset.parse::<f64>().ok())
-        .unwrap_or(0.0);
-    let to_scale = to_info.scale_to_canonical.parse::<f64>().ok()?;
-    if !to_scale.is_finite() || to_scale.abs() <= f64::EPSILON {
-        return None;
-    }
-    let to_offset = to_info
-        .affine_offset
-        .and_then(|offset| offset.parse::<f64>().ok())
-        .unwrap_or(0.0);
-    Some((value * from_scale + from_offset - to_offset) / to_scale)
+    convert_unit_value(value, from_unit, to_unit)
 }
 
 fn try_convert_delta_display_value(value: f64, from_unit: &str, to_unit: &str) -> Option<f64> {
@@ -24866,6 +24886,95 @@ Q_unc = propagate(Q_missing, method=linear, samples=8)
             .policy_results
             .iter()
             .all(|policy| policy.violations.is_empty()));
+    }
+
+    #[test]
+    fn executes_schema_constraints_after_affine_unit_conversion() {
+        let source_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("examples/official/01_csv_plot/main.eng");
+        let source = std::fs::read_to_string(&source_path).unwrap().replace(
+            "T_supply between 0 degC and 60 degC",
+            "T_supply between 273.15 K and 333.15 K\n        T_supply >= 300 K",
+        );
+        let report = eng_compiler::check_source(&source_path, &source, &CheckOptions::default());
+        let runtime = materialize_runtime_data(&report, &source);
+
+        assert!(!report.has_errors(), "{:#?}", report.diagnostics);
+        let constraint = report.semantic_program.schemas[0]
+            .constraints
+            .iter()
+            .find(|constraint| constraint.text.starts_with("T_supply between"))
+            .expect("T_supply constraint");
+        let plan = constraint.execution_plan.as_ref().unwrap();
+        assert_eq!(plan.lower_bound().unwrap().unit.as_deref(), Some("K"));
+        assert_eq!(plan.upper_bound().unwrap().unit.as_deref(), Some("K"));
+
+        let result = runtime
+            .policy_results
+            .iter()
+            .find(|policy| policy.target == "T_supply")
+            .expect("T_supply policy result");
+        assert_eq!(result.status, "executed");
+        assert_eq!(result.checked_rows, 4);
+        assert!(result.violations.is_empty());
+
+        let bound = runtime
+            .policy_results
+            .iter()
+            .find(|policy| policy.policy == "T_supply >= 300 K")
+            .expect("converted T_supply bound result");
+        assert_eq!(bound.status, "executed");
+        assert_eq!(bound.violations.len(), 4);
+        assert!(bound
+            .violations
+            .iter()
+            .all(|violation| violation.message.ends_with(" degC")));
+    }
+
+    #[test]
+    fn executes_temperature_delta_constraints_without_affine_offsets() {
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repo root");
+        let source_dir = repo_root
+            .join("build")
+            .join("runtime-data-temperature-delta-constraint");
+        let _ = std::fs::remove_dir_all(&source_dir);
+        std::fs::create_dir_all(source_dir.join("data")).expect("source data dir");
+        std::fs::write(
+            source_dir.join("data").join("delta.csv"),
+            "delta\n1.5\n2.5\n",
+        )
+        .expect("delta csv");
+        let source_path = source_dir.join("main.eng");
+        let source = concat!(
+            "schema DeltaRecord {\n",
+            "    delta: TemperatureDelta [degC]\n",
+            "\n",
+            "    constraints {\n",
+            "        delta >= 2 K\n",
+            "    }\n",
+            "}\n\n",
+            "deltas = promote csv file(\"data/delta.csv\") as DeltaRecord\n",
+        );
+        let report = eng_compiler::check_source(&source_path, source, &CheckOptions::default());
+        assert!(!report.has_errors(), "{:#?}", report.diagnostics);
+
+        let runtime = materialize_runtime_data(&report, source);
+        let result = runtime
+            .policy_results
+            .iter()
+            .find(|policy| policy.target == "delta")
+            .expect("temperature delta policy result");
+        assert_eq!(result.status, "executed");
+        assert_eq!(result.checked_rows, 2);
+        assert_eq!(result.violations.len(), 1);
+        assert_eq!(result.violations[0].value, "1.5");
+        assert!(result.violations[0].message.ends_with("2 degC"));
+
+        std::fs::remove_dir_all(&source_dir).expect("delta fixture should be removed");
     }
 
     #[test]

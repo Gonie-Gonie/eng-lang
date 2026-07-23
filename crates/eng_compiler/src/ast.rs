@@ -348,6 +348,7 @@ pub struct ConstraintDecl {
     pub text: String,
     pub line: usize,
     pub span: SourceSpan,
+    pub text_span: SourceSpan,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
