@@ -73,6 +73,9 @@ E-SCHEMA-PROMOTE-001   unknown schema in promote csv
 E-SCHEMA-CSV-001       CSV source cannot be read
 E-SCHEMA-CSV-002       CSV source missing required columns
 E-SCHEMA-MISSING-001   missing policy references unknown column
+E-SCHEMA-MISSING-002   missing policy is not an executable form
+E-SCHEMA-MISSING-003   interpolation target or DateTime index is incompatible
+E-SCHEMA-MISSING-004   max_gap is not a positive finite Duration
 E-CONFIG-SOURCE-001    JSON/TOML config source cannot be read or parsed
 E-CONFIG-MISSING-FIELD config source is missing a required schema field
 E-CONFIG-UNKNOWN-FIELD config source contains a field outside the schema

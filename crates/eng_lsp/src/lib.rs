@@ -2601,9 +2601,35 @@ fn semantic_tokens(report: &CheckReport, source: &str) -> LspSemanticTokens {
             }
         }
         for policy in &schema.missing_policies {
-            builder.push_on_line(policy.line, &policy.column, "property", &["validation"]);
-            builder.push_on_line(policy.line, "max_gap", "property", &["validation"]);
-            builder.push_keywords_on_line(policy.line, &["interpolate", "error"], &["validation"]);
+            builder.push_atomic_named_span(
+                policy.column_span,
+                &policy.column,
+                "property",
+                &["validation"],
+            );
+            let Some(plan) = policy.execution_plan.as_ref() else {
+                continue;
+            };
+            builder.push_atomic_named_span(
+                plan.method_span(),
+                plan.kind(),
+                "keyword",
+                &["validation"],
+            );
+            if let Some(max_gap) = plan.max_gap() {
+                builder.push_atomic_named_span(
+                    max_gap.key_span,
+                    "max_gap",
+                    "property",
+                    &["validation"],
+                );
+                builder.push_atomic_named_span(
+                    max_gap.unit_span,
+                    &max_gap.unit,
+                    "type",
+                    &["unit", "validation"],
+                );
+            }
         }
     }
 
@@ -4539,7 +4565,12 @@ fn add_review_risk_semantic_tokens(report: &CheckReport, builder: &mut SemanticT
             if let Some(modifier) =
                 review_risk_modifier(classify_review_risk("data_quality", "info").level)
             {
-                builder.push_on_line(policy.line, &policy.column, "property", &[modifier]);
+                builder.push_named_span(
+                    policy.column_span,
+                    &policy.column,
+                    "property",
+                    &[modifier],
+                );
             }
         }
     }
@@ -16659,6 +16690,90 @@ print "done"
                 expected
             );
         }
+    }
+
+    #[test]
+    fn missing_policy_diagnostics_select_the_invalid_source_terms() {
+        let source = r#"schema SensorData {
+    time: DateTime index
+    value: Energy [kWh]
+    label: String
+
+    missing {
+        value:
+        label: interpolate
+        value: fill_forward
+        value: interpolate max_gap=0 min
+        value: interpolate max_gap=2 m
+    }
+}
+"#;
+        let snapshot = snapshot_for_source(Path::new("missing-policy-errors.eng"), source);
+        let selections = snapshot
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code.starts_with("E-SCHEMA-MISSING-"))
+            .map(|diagnostic| {
+                let line = source.lines().nth(diagnostic.line - 1).unwrap();
+                (
+                    diagnostic.code.as_str(),
+                    &line[diagnostic.start_character..diagnostic.end_character],
+                )
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            selections,
+            [
+                ("E-SCHEMA-MISSING-002", ":"),
+                ("E-SCHEMA-MISSING-003", "label"),
+                ("E-SCHEMA-MISSING-002", "fill_forward"),
+                ("E-SCHEMA-MISSING-004", "0 min"),
+                ("E-SCHEMA-MISSING-004", "m"),
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_policy_tokens_use_compiler_owned_spans() {
+        let source = r#"schema SensorData {
+    time: DateTime index
+    T_supply: AbsoluteTemperature [degC]
+    m_dot: MassFlowRate [kg/s]
+
+    missing {
+        T_supply: interpolate max_gap=10 min
+        m_dot: error
+    }
+}
+"#;
+        let snapshot = snapshot_for_source(Path::new("missing-policy-tokens.eng"), source);
+        let lines = source.lines().collect::<Vec<_>>();
+        let token_at = |line_index: usize, label: &str, token_type: &str| {
+            let line = lines[line_index];
+            let byte_start = line.find(label).expect("missing policy token source text");
+            snapshot.semantic_tokens.tokens.iter().find(|token| {
+                token.line == line_index
+                    && token.start == utf16_len(&line[..byte_start])
+                    && token.length == utf16_len(label)
+                    && token.token_type == token_type
+            })
+        };
+
+        for (label, token_type) in [
+            ("T_supply", "property"),
+            ("interpolate", "keyword"),
+            ("max_gap", "property"),
+            ("min", "type"),
+        ] {
+            let token = token_at(6, label, token_type)
+                .unwrap_or_else(|| panic!("missing semantic token for {label}"));
+            assert!(semantic_token_has_modifier(token, "validation"));
+        }
+        let unit = token_at(6, "min", "type").unwrap();
+        assert!(semantic_token_has_modifier(unit, "unit"));
+        let error = token_at(7, "error", "keyword").expect("error policy token");
+        assert!(semantic_token_has_modifier(error, "validation"));
     }
 
     #[test]

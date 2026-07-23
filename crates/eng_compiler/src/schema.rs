@@ -139,10 +139,57 @@ impl SchemaConstraintPlan {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct MissingPolicyDuration {
+    pub literal: String,
+    pub value: f64,
+    pub unit: String,
+    pub seconds: f64,
+    pub key_span: SourceSpan,
+    pub span: SourceSpan,
+    pub unit_span: SourceSpan,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MissingPolicyPlan {
+    Error {
+        method_span: SourceSpan,
+    },
+    Interpolate {
+        method_span: SourceSpan,
+        max_gap: Option<MissingPolicyDuration>,
+    },
+}
+
+impl MissingPolicyPlan {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Error { .. } => "error",
+            Self::Interpolate { .. } => "interpolate",
+        }
+    }
+
+    pub fn method_span(&self) -> SourceSpan {
+        match self {
+            Self::Error { method_span } | Self::Interpolate { method_span, .. } => *method_span,
+        }
+    }
+
+    pub fn max_gap(&self) -> Option<&MissingPolicyDuration> {
+        match self {
+            Self::Interpolate { max_gap, .. } => max_gap.as_ref(),
+            Self::Error { .. } => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct MissingPolicy {
     pub column: String,
+    pub column_span: SourceSpan,
     pub policy: String,
+    pub policy_span: SourceSpan,
+    pub execution_plan: Option<MissingPolicyPlan>,
     pub line: usize,
 }
 
@@ -276,6 +323,232 @@ fn analyze_schema_constraints(schemas: &mut [SchemaInfo], diagnostics: &mut Vec<
             constraint.execution_plan = Some(plan);
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MissingPolicyPlanErrorKind {
+    UnsupportedForm,
+    InvalidMaxGap,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct MissingPolicyPlanError {
+    kind: MissingPolicyPlanErrorKind,
+    span: SourceSpan,
+}
+
+fn analyze_schema_missing_policies(schemas: &mut [SchemaInfo], diagnostics: &mut Vec<Diagnostic>) {
+    for schema in schemas {
+        let columns = &schema.columns;
+        for policy in &mut schema.missing_policies {
+            let plan = match parse_missing_policy_plan(policy) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    let (code, message, help) = match error.kind {
+                        MissingPolicyPlanErrorKind::UnsupportedForm => (
+                            "E-SCHEMA-MISSING-002",
+                            format!(
+                                "Missing policy `{}` is not a supported executable form.",
+                                policy.policy
+                            ),
+                            "Use `error`, `interpolate`, or `interpolate max_gap=<positive Duration>`.",
+                        ),
+                        MissingPolicyPlanErrorKind::InvalidMaxGap => (
+                            "E-SCHEMA-MISSING-004",
+                            format!(
+                                "Missing policy max_gap in `{}` is not a positive finite Duration.",
+                                policy.policy
+                            ),
+                            "Use a positive duration such as `max_gap=10 min`.",
+                        ),
+                    };
+                    diagnostics.push(
+                        Diagnostic::error(code, policy.line, &message, Some(help))
+                            .with_source_span(error.span),
+                    );
+                    continue;
+                }
+            };
+
+            validate_missing_policy_plan(schema.name.as_str(), columns, policy, &plan, diagnostics);
+            policy.execution_plan = Some(plan);
+        }
+    }
+}
+
+fn parse_missing_policy_plan(
+    policy: &MissingPolicy,
+) -> Result<MissingPolicyPlan, MissingPolicyPlanError> {
+    const ERROR: &str = "error";
+    const INTERPOLATE: &str = "interpolate";
+    const MAX_GAP: &str = "max_gap";
+
+    let text = policy.policy.as_str();
+    if text == ERROR {
+        return Ok(MissingPolicyPlan::Error {
+            method_span: missing_policy_child_span(policy.policy_span, 0, ERROR.len()),
+        });
+    }
+    if text == INTERPOLATE {
+        return Ok(MissingPolicyPlan::Interpolate {
+            method_span: missing_policy_child_span(policy.policy_span, 0, INTERPOLATE.len()),
+            max_gap: None,
+        });
+    }
+    let Some(after_method) = text.strip_prefix(INTERPOLATE) else {
+        return Err(MissingPolicyPlanError {
+            kind: MissingPolicyPlanErrorKind::UnsupportedForm,
+            span: policy.policy_span,
+        });
+    };
+    if !after_method.starts_with(char::is_whitespace) {
+        return Err(MissingPolicyPlanError {
+            kind: MissingPolicyPlanErrorKind::UnsupportedForm,
+            span: policy.policy_span,
+        });
+    }
+
+    let key_start = skip_missing_policy_whitespace(text, INTERPOLATE.len());
+    if !text[key_start..].starts_with(MAX_GAP) {
+        return Err(MissingPolicyPlanError {
+            kind: MissingPolicyPlanErrorKind::UnsupportedForm,
+            span: missing_policy_child_span(policy.policy_span, key_start, text.len()),
+        });
+    }
+    let key_end = key_start + MAX_GAP.len();
+    let equals_index = skip_missing_policy_whitespace(text, key_end);
+    if text.as_bytes().get(equals_index) != Some(&b'=') {
+        return Err(MissingPolicyPlanError {
+            kind: MissingPolicyPlanErrorKind::UnsupportedForm,
+            span: missing_policy_child_span(policy.policy_span, key_start, text.len()),
+        });
+    }
+    let duration_start = skip_missing_policy_whitespace(text, equals_index + 1);
+    let Some((duration_start, duration_end)) = trimmed_range(text, duration_start, text.len())
+    else {
+        return Err(MissingPolicyPlanError {
+            kind: MissingPolicyPlanErrorKind::InvalidMaxGap,
+            span: missing_policy_child_span(policy.policy_span, key_start, text.len()),
+        });
+    };
+    let literal = &text[duration_start..duration_end];
+    let duration_span = missing_policy_child_span(policy.policy_span, duration_start, duration_end);
+    let Some((value, Some(unit))) = parse_numeric_literal(literal) else {
+        return Err(MissingPolicyPlanError {
+            kind: MissingPolicyPlanErrorKind::InvalidMaxGap,
+            span: duration_span,
+        });
+    };
+    let unit_start = literal.rfind(unit.as_str()).unwrap_or(0) + duration_start;
+    let unit_span =
+        missing_policy_child_span(policy.policy_span, unit_start, unit_start + unit.len());
+    let Some(seconds) = convert_unit_value(value, &unit, "s") else {
+        return Err(MissingPolicyPlanError {
+            kind: MissingPolicyPlanErrorKind::InvalidMaxGap,
+            span: unit_span,
+        });
+    };
+    if !value.is_finite() || value <= 0.0 || !seconds.is_finite() || seconds <= 0.0 {
+        return Err(MissingPolicyPlanError {
+            kind: MissingPolicyPlanErrorKind::InvalidMaxGap,
+            span: duration_span,
+        });
+    }
+
+    Ok(MissingPolicyPlan::Interpolate {
+        method_span: missing_policy_child_span(policy.policy_span, 0, INTERPOLATE.len()),
+        max_gap: Some(MissingPolicyDuration {
+            literal: literal.to_owned(),
+            value,
+            unit,
+            seconds,
+            key_span: missing_policy_child_span(policy.policy_span, key_start, key_end),
+            span: duration_span,
+            unit_span,
+        }),
+    })
+}
+
+fn validate_missing_policy_plan(
+    schema_name: &str,
+    columns: &[SchemaColumn],
+    policy: &MissingPolicy,
+    plan: &MissingPolicyPlan,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let Some(column) = columns.iter().find(|column| column.name == policy.column) else {
+        diagnostics.push(
+            Diagnostic::error(
+                "E-SCHEMA-MISSING-001",
+                policy.line,
+                &format!(
+                    "Missing policy references unknown column `{}` in schema `{schema_name}`.",
+                    policy.column
+                ),
+                Some("Add the column to the schema or correct the missing policy target."),
+            )
+            .with_source_span(policy.column_span),
+        );
+        return;
+    };
+
+    let MissingPolicyPlan::Interpolate { max_gap, .. } = plan else {
+        return;
+    };
+    if !schema_constraint_column_is_numeric(column) {
+        diagnostics.push(
+            Diagnostic::error(
+                "E-SCHEMA-MISSING-003",
+                policy.line,
+                &format!(
+                    "Interpolation target `{}` has non-numeric type `{}`.",
+                    column.name, column.type_name
+                ),
+                Some("Use `interpolate` only on numeric schema columns, or use `error`."),
+            )
+            .with_source_span(policy.column_span),
+        );
+    }
+    if let Some(max_gap) = max_gap {
+        let has_time_index = columns
+            .iter()
+            .any(|column| column.type_name == "DateTime" && column.is_index);
+        if !has_time_index {
+            diagnostics.push(
+                Diagnostic::error(
+                    "E-SCHEMA-MISSING-003",
+                    policy.line,
+                    &format!(
+                        "Missing policy max_gap for `{}` requires a `DateTime index` column.",
+                        column.name
+                    ),
+                    Some("Add a `DateTime index` column or omit `max_gap` for row-based interpolation."),
+                )
+                .with_source_span(max_gap.key_span),
+            );
+        }
+    }
+}
+
+fn skip_missing_policy_whitespace(text: &str, mut index: usize) -> usize {
+    while text
+        .as_bytes()
+        .get(index)
+        .is_some_and(u8::is_ascii_whitespace)
+    {
+        index += 1;
+    }
+    index
+}
+
+fn missing_policy_child_span(parent: SourceSpan, start: usize, end: usize) -> SourceSpan {
+    SourceSpan::new_in_source(
+        parent.source_id,
+        parent.start + start,
+        parent.start + end,
+        parent.line,
+        parent.column + start,
+    )
 }
 
 fn parse_schema_constraint_plan(constraint: &SchemaConstraint) -> Option<SchemaConstraintPlan> {
@@ -635,7 +908,10 @@ pub fn analyze_schema(
                 if let Some(schema_index) = current_schema_index {
                     schemas[schema_index].missing_policies.push(MissingPolicy {
                         column: policy.column.clone(),
+                        column_span: policy.span,
                         policy: policy.policy.clone(),
+                        policy_span: policy.policy_span,
+                        execution_plan: None,
                         line: policy.line,
                     });
                 }
@@ -645,26 +921,7 @@ pub fn analyze_schema(
     }
 
     analyze_schema_constraints(&mut schemas, &mut diagnostics);
-
-    for schema in &schemas {
-        for policy in &schema.missing_policies {
-            let column_exists = schema
-                .columns
-                .iter()
-                .any(|column| column.name == policy.column);
-            if !column_exists {
-                diagnostics.push(Diagnostic::error(
-                    "E-SCHEMA-MISSING-001",
-                    policy.line,
-                    &format!(
-                        "Missing policy references unknown schema column `{}`.",
-                        policy.column
-                    ),
-                    Some("Add the column to the schema or remove the missing policy."),
-                ));
-            }
-        }
-    }
+    analyze_schema_missing_policies(&mut schemas, &mut diagnostics);
 
     for item in &program.items {
         let AstItem::FastBinding(binding) = item else {

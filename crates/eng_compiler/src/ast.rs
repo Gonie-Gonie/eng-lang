@@ -357,6 +357,7 @@ pub struct MissingPolicyDecl {
     pub policy: String,
     pub line: usize,
     pub span: SourceSpan,
+    pub policy_span: SourceSpan,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

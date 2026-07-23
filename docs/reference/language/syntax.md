@@ -445,6 +445,24 @@ display unit before rows are compared, including affine absolute-temperature
 conversion such as `K` to `degC`. `TemperatureDelta` bounds use scale-only
 conversion and never apply an absolute-temperature offset.
 
+Missing policies are executable as well. The supported forms are `error`,
+`interpolate`, and `interpolate max_gap=<positive Duration>`. Interpolation is
+valid only for numeric columns. When the schema has a `DateTime index`, values
+are linearly interpolated from the actual timestamp coordinates; `max_gap`
+limits the elapsed time between the two valid values that bound the entire
+missing run. A run that exceeds the limit, lacks either boundary, contains an
+invalid numeric cell, or has invalid/non-increasing timestamps remains missing
+and is reported as a policy violation. Without a DateTime index, plain
+`interpolate` uses row positions; `max_gap` requires a DateTime index. No form
+extrapolates beyond the first or last valid value. Successful interpolation
+updates both the display-unit and canonical-unit column values before later
+constraints and table transforms execute.
+
+Review metadata exposes each policy's raw `policy`, normalized
+`execution_kind`, and optional typed `max_gap` object with `literal`, `value`,
+`unit`, and canonical `seconds` fields. Consumers do not need to parse the raw
+policy string.
+
 Promote a CSV into a typed table:
 
 ```eng partial

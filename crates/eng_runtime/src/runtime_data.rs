@@ -8,9 +8,9 @@ use eng_compiler::{
     format_gregorian_date, normalize_unit, parse_gregorian_date, parse_numeric_literal,
     parse_percentile_fraction, parse_zoned_datetime_seconds, rmse_operands,
     timeseries_statistic_operands, CheckReport, ExpectationOperator, ExpectationPlan,
-    ExpectationValue, SchemaColumn, SchemaConstraintOperator, SchemaConstraintPlan,
-    SchemaConstraintValue, SchemaInfo, BEHAVIOR_GRAPH_EXECUTED, BEHAVIOR_GRAPH_NOT_EXECUTED,
-    BEHAVIOR_IDENTITY_RUNTIME, BEHAVIOR_RELATIONSHIP_EXECUTED,
+    ExpectationValue, MissingPolicyPlan, SchemaColumn, SchemaConstraintOperator,
+    SchemaConstraintPlan, SchemaConstraintValue, SchemaInfo, BEHAVIOR_GRAPH_EXECUTED,
+    BEHAVIOR_GRAPH_NOT_EXECUTED, BEHAVIOR_IDENTITY_RUNTIME, BEHAVIOR_RELATIONSHIP_EXECUTED,
     BEHAVIOR_RUNTIME_DIAGNOSTICS_AVAILABLE, BEHAVIOR_SOLUTION_NOT_EXECUTED,
     BEHAVIOR_STATUS_DECLARED, BEHAVIOR_STATUS_EXECUTED, BEHAVIOR_STATUS_NOT_DECLARED,
     BEHAVIOR_VARIABLE_NOT_EVALUATED,
@@ -22392,16 +22392,31 @@ fn execute_missing_policy(
                 kind: "missing",
                 target: &policy.column,
                 policy: &policy.policy,
-                status: "recorded",
+                status: "execution_error",
                 checked_rows: 0,
                 violations: Vec::new(),
                 line: policy.line,
             },
         );
     };
-    let missing_rows = missing_rows(&table.columns[column_index]);
-    if policy.policy.trim() == "error" {
-        let violations = missing_rows
+    let missing_rows = missing_rows(table, column_index);
+    let Some(plan) = policy.execution_plan.as_ref() else {
+        return policy_result(
+            table,
+            schema,
+            PolicyResultDraft {
+                kind: "missing",
+                target: &policy.column,
+                policy: &policy.policy,
+                status: "execution_error",
+                checked_rows: 0,
+                violations: Vec::new(),
+                line: policy.line,
+            },
+        );
+    };
+    let violations = match plan {
+        MissingPolicyPlan::Error { .. } => missing_rows
             .iter()
             .map(|row| RuntimePolicyViolation {
                 row: *row,
@@ -22409,40 +22424,14 @@ fn execute_missing_policy(
                 value: String::new(),
                 message: "missing value violates `error` policy".to_owned(),
             })
-            .collect::<Vec<_>>();
-        return policy_result(
+            .collect::<Vec<_>>(),
+        MissingPolicyPlan::Interpolate { max_gap, .. } => interpolate_missing_values(
             table,
-            schema,
-            PolicyResultDraft {
-                kind: "missing",
-                target: &policy.column,
-                policy: &policy.policy,
-                status: "executed",
-                checked_rows: table.columns[column_index].len(),
-                violations,
-                line: policy.line,
-            },
-        );
-    }
-
-    if policy.policy.trim_start().starts_with("interpolate") {
-        let violations =
-            interpolate_missing_values(&mut table.columns[column_index], &missing_rows);
-        return policy_result(
-            table,
-            schema,
-            PolicyResultDraft {
-                kind: "missing",
-                target: &policy.column,
-                policy: &policy.policy,
-                status: "executed",
-                checked_rows: table.columns[column_index].len(),
-                violations,
-                line: policy.line,
-            },
-        );
-    }
-
+            column_index,
+            &missing_rows,
+            max_gap.as_ref().map(|duration| duration.seconds),
+        ),
+    };
     policy_result(
         table,
         schema,
@@ -22450,59 +22439,272 @@ fn execute_missing_policy(
             kind: "missing",
             target: &policy.column,
             policy: &policy.policy,
-            status: "recorded",
+            status: "executed",
             checked_rows: table.columns[column_index].len(),
-            violations: Vec::new(),
+            violations,
             line: policy.line,
         },
     )
 }
 
 fn interpolate_missing_values(
-    column: &mut RuntimeColumn,
+    table: &mut RuntimeTable,
+    column_index: usize,
     missing_rows: &[usize],
+    max_gap_seconds: Option<f64>,
 ) -> Vec<RuntimePolicyViolation> {
+    let time_coordinates = interpolation_time_coordinates(table);
+    let column = &mut table.columns[column_index];
+    let column_name = column.name.clone();
+    let column_type = column.type_name.clone();
+    let display_unit = column.unit.clone();
+    let canonical_unit = column.canonical_unit.clone();
+    let canonical_values = &mut column.canonical_values;
+    let missing_count = &mut column.missing_count;
     let RuntimeValues::Number(values) = &mut column.values else {
         return missing_rows
             .iter()
             .map(|row| RuntimePolicyViolation {
                 row: *row,
-                column: column.name.clone(),
+                column: column_name.clone(),
                 value: String::new(),
                 message: "interpolation requires a numeric column".to_owned(),
             })
             .collect();
     };
 
+    let missing_indexes = missing_rows
+        .iter()
+        .filter_map(|row| row.checked_sub(2))
+        .collect::<HashSet<_>>();
+    let original_values = values.clone();
     let mut violations = Vec::new();
-    for row in missing_rows {
-        let Some(index) = row.checked_sub(2) else {
-            continue;
-        };
-        if values.get(index).and_then(|value| *value).is_some() {
+    let mut index = 0usize;
+    while index < original_values.len() {
+        if original_values[index].is_some() {
+            index += 1;
             continue;
         }
-        let previous = (0..index)
-            .rev()
-            .find_map(|candidate| values[candidate].map(|value| (candidate, value)));
-        let next = ((index + 1)..values.len())
-            .find_map(|candidate| values[candidate].map(|value| (candidate, value)));
-        let (Some((previous_index, previous_value)), Some((next_index, next_value))) =
-            (previous, next)
-        else {
-            violations.push(RuntimePolicyViolation {
-                row: *row,
-                column: column.name.clone(),
-                value: String::new(),
-                message: "cannot interpolate without surrounding numeric values".to_owned(),
-            });
+        let run_start = index;
+        while index < original_values.len() && original_values[index].is_none() {
+            index += 1;
+        }
+        let run_end = index;
+        let run_missing_indexes = (run_start..run_end)
+            .filter(|candidate| missing_indexes.contains(candidate))
+            .collect::<Vec<_>>();
+        if run_missing_indexes.is_empty() {
+            continue;
+        }
+        if run_missing_indexes.len() != run_end - run_start {
+            push_missing_interpolation_violations(
+                &mut violations,
+                &column_name,
+                &run_missing_indexes,
+                "cannot interpolate across an invalid numeric cell",
+            );
+            continue;
+        }
+
+        let Some(previous_index) = run_start.checked_sub(1) else {
+            push_missing_interpolation_violations(
+                &mut violations,
+                &column_name,
+                &run_missing_indexes,
+                "cannot interpolate without a preceding numeric value",
+            );
             continue;
         };
-        let fraction = (index - previous_index) as f64 / (next_index - previous_index) as f64;
-        values[index] = Some(previous_value + (next_value - previous_value) * fraction);
+        let next_index = run_end;
+        let (Some(previous_value), Some(next_value)) = (
+            original_values.get(previous_index).and_then(|value| *value),
+            original_values.get(next_index).and_then(|value| *value),
+        ) else {
+            push_missing_interpolation_violations(
+                &mut violations,
+                &column_name,
+                &run_missing_indexes,
+                "cannot interpolate without surrounding numeric values",
+            );
+            continue;
+        };
+
+        let coordinates = if let Some(time_coordinates) = time_coordinates.as_ref() {
+            let Some(previous_x) = time_coordinates.get(previous_index).copied().flatten() else {
+                push_missing_interpolation_violations(
+                    &mut violations,
+                    &column_name,
+                    &run_missing_indexes,
+                    "cannot interpolate because the preceding DateTime is invalid",
+                );
+                continue;
+            };
+            let Some(next_x) = time_coordinates.get(next_index).copied().flatten() else {
+                push_missing_interpolation_violations(
+                    &mut violations,
+                    &column_name,
+                    &run_missing_indexes,
+                    "cannot interpolate because the following DateTime is invalid",
+                );
+                continue;
+            };
+            let gap = next_x - previous_x;
+            if !gap.is_finite() || gap <= 0.0 {
+                push_missing_interpolation_violations(
+                    &mut violations,
+                    &column_name,
+                    &run_missing_indexes,
+                    "cannot interpolate across non-increasing DateTime values",
+                );
+                continue;
+            }
+            if max_gap_seconds.is_some_and(|max_gap| {
+                !max_gap.is_finite()
+                    || max_gap <= 0.0
+                    || gap > max_gap + time_step_tolerance(max_gap)
+            }) {
+                let message = format!(
+                    "interpolation gap {} s exceeds max_gap {} s",
+                    format_number(gap),
+                    format_number(max_gap_seconds.unwrap_or_default())
+                );
+                push_missing_interpolation_violations(
+                    &mut violations,
+                    &column_name,
+                    &run_missing_indexes,
+                    &message,
+                );
+                continue;
+            }
+            let Some(run_coordinates) = run_missing_indexes
+                .iter()
+                .map(|candidate| {
+                    let x = time_coordinates.get(*candidate).copied().flatten()?;
+                    (x > previous_x && x < next_x).then_some(x)
+                })
+                .collect::<Option<Vec<_>>>()
+            else {
+                push_missing_interpolation_violations(
+                    &mut violations,
+                    &column_name,
+                    &run_missing_indexes,
+                    "cannot interpolate because a missing row has an invalid or non-increasing DateTime",
+                );
+                continue;
+            };
+            run_coordinates
+                .into_iter()
+                .map(|x| (x - previous_x) / gap)
+                .collect::<Vec<_>>()
+        } else {
+            if max_gap_seconds.is_some() {
+                push_missing_interpolation_violations(
+                    &mut violations,
+                    &column_name,
+                    &run_missing_indexes,
+                    "cannot apply max_gap without a DateTime index",
+                );
+                continue;
+            }
+            let gap = (next_index - previous_index) as f64;
+            run_missing_indexes
+                .iter()
+                .map(|candidate| (*candidate - previous_index) as f64 / gap)
+                .collect::<Vec<_>>()
+        };
+
+        let interpolated = run_missing_indexes
+            .iter()
+            .zip(coordinates)
+            .map(|(candidate, fraction)| {
+                (
+                    *candidate,
+                    previous_value + (next_value - previous_value) * fraction,
+                )
+            })
+            .collect::<Vec<_>>();
+        if interpolated.iter().any(|(_, value)| !value.is_finite()) {
+            push_missing_interpolation_violations(
+                &mut violations,
+                &column_name,
+                &run_missing_indexes,
+                "interpolation produced a non-finite numeric value",
+            );
+            continue;
+        }
+
+        let canonical = if let Some(target_unit) = canonical_unit.as_deref() {
+            let converted = interpolated
+                .iter()
+                .map(|(_, value)| {
+                    convert_to_canonical_unit(
+                        *value,
+                        display_unit.as_deref(),
+                        target_unit,
+                        &column_type,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>();
+            let Ok(converted) = converted else {
+                push_missing_interpolation_violations(
+                    &mut violations,
+                    &column_name,
+                    &run_missing_indexes,
+                    "cannot convert interpolated values to the canonical unit",
+                );
+                continue;
+            };
+            Some(converted)
+        } else {
+            None
+        };
+
+        for (offset, (candidate, value)) in interpolated.into_iter().enumerate() {
+            values[candidate] = Some(value);
+            if let Some(canonical) = canonical.as_ref() {
+                if let Some(slot) = canonical_values.get_mut(candidate) {
+                    *slot = Some(canonical[offset]);
+                }
+            }
+        }
     }
-    column.missing_count = values.iter().filter(|value| value.is_none()).count();
+    *missing_count = missing_indexes
+        .iter()
+        .filter(|index| values.get(**index).is_none_or(Option::is_none))
+        .count();
     violations
+}
+
+fn interpolation_time_coordinates(table: &RuntimeTable) -> Option<Vec<Option<f64>>> {
+    let column = table.time_index_column()?;
+    let RuntimeValues::Text(values) = &column.values else {
+        return Some(vec![None; table.row_count]);
+    };
+    let timestamps = values
+        .iter()
+        .map(|value| parse_utc_timestamp_seconds(value))
+        .collect::<Vec<_>>();
+    let origin = timestamps.iter().flatten().next().copied();
+    Some(
+        timestamps
+            .into_iter()
+            .map(|timestamp| Some((timestamp? - origin?) as f64))
+            .collect(),
+    )
+}
+
+fn push_missing_interpolation_violations(
+    violations: &mut Vec<RuntimePolicyViolation>,
+    column_name: &str,
+    indexes: &[usize],
+    message: &str,
+) {
+    violations.extend(indexes.iter().map(|index| RuntimePolicyViolation {
+        row: index + 2,
+        column: column_name.to_owned(),
+        value: String::new(),
+        message: message.to_owned(),
+    }));
 }
 
 struct PolicyResultDraft<'a> {
@@ -22594,7 +22796,8 @@ fn numeric_values(column: &RuntimeColumn) -> &[Option<f64>] {
     values
 }
 
-fn missing_rows(column: &RuntimeColumn) -> Vec<usize> {
+fn missing_rows(table: &RuntimeTable, column_index: usize) -> Vec<usize> {
+    let column = &table.columns[column_index];
     match &column.values {
         RuntimeValues::Text(values) => values
             .iter()
@@ -22602,12 +22805,22 @@ fn missing_rows(column: &RuntimeColumn) -> Vec<usize> {
             .filter(|(_, value)| value.trim().is_empty())
             .map(|(index, _)| index + 2)
             .collect(),
-        RuntimeValues::Number(values) => values
-            .iter()
-            .enumerate()
-            .filter(|(_, value)| value.is_none())
-            .map(|(index, _)| index + 2)
-            .collect(),
+        RuntimeValues::Number(values) => {
+            let parse_failure_rows = table
+                .parse_failures
+                .iter()
+                .filter(|failure| failure.column == column.name)
+                .map(|failure| failure.row)
+                .collect::<HashSet<_>>();
+            values
+                .iter()
+                .enumerate()
+                .filter(|(index, value)| {
+                    value.is_none() && !parse_failure_rows.contains(&(index + 2))
+                })
+                .map(|(index, _)| index + 2)
+                .collect()
+        }
     }
 }
 
@@ -25201,6 +25414,138 @@ Q_unc = propagate(Q_missing, method=linear, samples=8)
             .policy_results
             .iter()
             .all(|policy| policy.violations.is_empty()));
+    }
+
+    #[test]
+    fn interpolates_schema_missing_values_on_datetime_coordinates_with_max_gap() {
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repo root");
+        let source_dir = repo_root
+            .join("build")
+            .join("runtime-data-schema-missing-interpolation");
+        let _ = std::fs::remove_dir_all(&source_dir);
+        std::fs::create_dir_all(source_dir.join("data")).expect("source data dir");
+        std::fs::write(
+            source_dir.join("data").join("sensor.csv"),
+            concat!(
+                "time,T_supply\n",
+                "2026-01-01T00:00:00Z,10\n",
+                "2026-01-01T00:02:00Z,\n",
+                "2026-01-01T00:10:00Z,30\n",
+                "2026-01-01T00:20:00Z,\n",
+                "2026-01-01T00:40:00Z,50\n",
+            ),
+        )
+        .expect("sensor csv");
+        let source_path = source_dir.join("main.eng");
+        let source = concat!(
+            "schema SensorData {\n",
+            "    time: DateTime index\n",
+            "    T_supply: AbsoluteTemperature [degC]\n",
+            "    missing {\n",
+            "        T_supply: interpolate max_gap=15 min\n",
+            "    }\n",
+            "}\n\n",
+            "sensor = promote csv file(\"data/sensor.csv\") as SensorData\n",
+        );
+        let report = check_source(&source_path, source, &CheckOptions::default());
+        let runtime = materialize_runtime_data(&report, source);
+
+        assert!(!report.has_errors(), "{:#?}", report.diagnostics);
+        let column = runtime.tables[0].column("T_supply").unwrap();
+        let RuntimeValues::Number(values) = &column.values else {
+            panic!("T_supply should be numeric");
+        };
+        assert_eq!(
+            values,
+            &[Some(10.0), Some(14.0), Some(30.0), None, Some(50.0)]
+        );
+        assert_eq!(
+            column.canonical_values,
+            [Some(283.15), Some(287.15), Some(303.15), None, Some(323.15)]
+        );
+        assert_eq!(column.missing_count, 1);
+        let policy = runtime
+            .policy_results
+            .iter()
+            .find(|policy| policy.kind == "missing" && policy.target == "T_supply")
+            .expect("T_supply missing policy result");
+        assert_eq!(policy.status, "executed");
+        assert_eq!(policy.checked_rows, 5);
+        assert_eq!(policy.violations.len(), 1);
+        assert_eq!(policy.violations[0].row, 5);
+        assert_eq!(
+            policy.violations[0].message,
+            "interpolation gap 1800 s exceeds max_gap 900 s"
+        );
+    }
+
+    #[test]
+    fn row_interpolation_does_not_hide_invalid_numeric_cells() {
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repo root");
+        let source_dir = repo_root
+            .join("build")
+            .join("runtime-data-schema-row-interpolation");
+        let _ = std::fs::remove_dir_all(&source_dir);
+        std::fs::create_dir_all(source_dir.join("data")).expect("source data dir");
+        std::fs::write(
+            source_dir.join("data").join("rows.csv"),
+            "id,value,smooth\none,0,0\ntwo,,\nthree,bad,6\nfour,9,9\n",
+        )
+        .expect("rows csv");
+        let source_path = source_dir.join("main.eng");
+        let source = concat!(
+            "schema Rows {\n",
+            "    id: String\n",
+            "    value: Float\n",
+            "    smooth: Float\n",
+            "    missing {\n",
+            "        value: interpolate\n",
+            "        smooth: interpolate\n",
+            "    }\n",
+            "}\n\n",
+            "rows = promote csv file(\"data/rows.csv\") as Rows\n",
+        );
+        let report = check_source(&source_path, source, &CheckOptions::default());
+        let runtime = materialize_runtime_data(&report, source);
+
+        assert!(!report.has_errors(), "{:#?}", report.diagnostics);
+        let table = &runtime.tables[0];
+        let column = table.column("value").unwrap();
+        let RuntimeValues::Number(values) = &column.values else {
+            panic!("value should be numeric");
+        };
+        assert_eq!(values, &[Some(0.0), None, None, Some(9.0)]);
+        assert_eq!(column.missing_count, 1);
+        let smooth = table.column("smooth").unwrap();
+        let RuntimeValues::Number(smooth_values) = &smooth.values else {
+            panic!("smooth should be numeric");
+        };
+        assert_eq!(smooth_values, &[Some(0.0), Some(3.0), Some(6.0), Some(9.0)]);
+        assert_eq!(smooth.missing_count, 0);
+        assert_eq!(table.parse_failures.len(), 1);
+        let policy = runtime
+            .policy_results
+            .iter()
+            .find(|policy| policy.kind == "missing" && policy.target == "value")
+            .expect("row missing policy result");
+        assert_eq!(policy.violations.len(), 1);
+        assert_eq!(policy.violations[0].row, 3);
+        assert_eq!(
+            policy.violations[0].message,
+            "cannot interpolate across an invalid numeric cell"
+        );
+        let smooth_policy = runtime
+            .policy_results
+            .iter()
+            .find(|policy| policy.kind == "missing" && policy.target == "smooth")
+            .expect("smooth missing policy result");
+        assert!(smooth_policy.violations.is_empty());
     }
 
     #[test]

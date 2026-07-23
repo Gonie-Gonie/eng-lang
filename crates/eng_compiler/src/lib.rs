@@ -85,9 +85,9 @@ pub use review_diff::{
     ReviewDocumentError, ReviewDocumentRefreshError, ReviewSemanticDiffError,
 };
 pub use schema::{
-    ConfigPromotion, ConfigTypeMismatch, CsvPromotion, MissingPolicy, SchemaColumn,
-    SchemaConstraint, SchemaConstraintOperator, SchemaConstraintPlan, SchemaConstraintValue,
-    SchemaInfo,
+    ConfigPromotion, ConfigTypeMismatch, CsvPromotion, MissingPolicy, MissingPolicyDuration,
+    MissingPolicyPlan, SchemaColumn, SchemaConstraint, SchemaConstraintOperator,
+    SchemaConstraintPlan, SchemaConstraintValue, SchemaInfo,
 };
 pub use semantic::{
     db_read_expression, read_only_io_expression, rmse_operands, timeseries_statistic_operands,
@@ -3405,10 +3405,11 @@ fn analyze_incremental_schema_block(
                 || constraint.line > last_line
                 || !incremental_schema_constraint_ownership_matches(constraint, source_id)
         })
-        || schema
-            .missing_policies
-            .iter()
-            .any(|policy| policy.line <= schema.line || policy.line > last_line)
+        || schema.missing_policies.iter().any(|policy| {
+            policy.line <= schema.line
+                || policy.line > last_line
+                || !incremental_missing_policy_ownership_matches(policy, source_id)
+        })
     {
         return None;
     }
@@ -3503,6 +3504,34 @@ fn incremental_schema_constraint_ownership_matches(
             ..
         } => span_is_owned(*operator_span) && value_is_owned(threshold),
     }
+}
+
+fn incremental_missing_policy_ownership_matches(policy: &MissingPolicy, source_id: usize) -> bool {
+    let line_span_is_owned = |span: SourceSpan| {
+        span.source_id == source_id && span.line == policy.line && span.start < span.end
+    };
+    let policy_span_is_owned = |span: SourceSpan| {
+        line_span_is_owned(span)
+            && span.start >= policy.policy_span.start
+            && span.end <= policy.policy_span.end
+    };
+
+    if !line_span_is_owned(policy.column_span) || !line_span_is_owned(policy.policy_span) {
+        return false;
+    }
+    let Some(plan) = policy.execution_plan.as_ref() else {
+        return false;
+    };
+    if !policy_span_is_owned(plan.method_span()) {
+        return false;
+    }
+    plan.max_gap().is_none_or(|max_gap| {
+        policy_span_is_owned(max_gap.key_span)
+            && policy_span_is_owned(max_gap.span)
+            && policy_span_is_owned(max_gap.unit_span)
+            && max_gap.unit_span.start >= max_gap.span.start
+            && max_gap.unit_span.end <= max_gap.span.end
+    })
 }
 
 fn analyze_incremental_sampling_block(
@@ -4463,10 +4492,10 @@ fn incremental_rich_prefix_definition_ownership_matches_report(report: &CheckRep
                 constraint.line > schema.line
                     && incremental_schema_constraint_ownership_matches(constraint, source_id)
             })
-            && schema
-                .missing_policies
-                .iter()
-                .all(|policy| policy.line > schema.line)
+            && schema.missing_policies.iter().all(|policy| {
+                policy.line > schema.line
+                    && incremental_missing_policy_ownership_matches(policy, source_id)
+            })
     }) && program.systems.iter().all(|system| {
         incremental_system_definition_ownership_matches_report(system, &source_ids, program)
     }) && incremental_state_space_definition_ownership_matches_report(program, &source_ids)
@@ -10019,6 +10048,17 @@ pub fn review_json(report: &CheckReport) -> String {
                 "          \"policy\": \"{}\",\n",
                 json_escape(&policy.policy)
             ));
+            let plan = policy.execution_plan.as_ref();
+            push_optional_json_string(
+                &mut json,
+                "execution_kind",
+                plan.map(MissingPolicyPlan::kind),
+                10,
+            );
+            json.push_str(&format!(
+                "          \"max_gap\": {},\n",
+                missing_policy_duration_json(plan.and_then(MissingPolicyPlan::max_gap))
+            ));
             json.push_str(&format!("          \"line\": {}\n", policy.line));
             json.push_str("        }");
         }
@@ -10475,6 +10515,19 @@ fn schema_constraint_value_json(value: Option<&SchemaConstraintValue>) -> String
         json_escape(&value.literal),
         format_arg_number(value.value),
         optional_json_string_value(value.unit.as_deref())
+    )
+}
+
+fn missing_policy_duration_json(value: Option<&MissingPolicyDuration>) -> String {
+    let Some(value) = value else {
+        return "null".to_owned();
+    };
+    format!(
+        "{{ \"literal\": \"{}\", \"value\": {}, \"unit\": \"{}\", \"seconds\": {} }}",
+        json_escape(&value.literal),
+        format_arg_number(value.value),
+        json_escape(&value.unit),
+        format_arg_number(value.seconds)
     )
 }
 
@@ -11930,10 +11983,13 @@ fn push_review_schemas_json(json: &mut String, report: &CheckReport) {
             if policy_index > 0 {
                 json.push_str(", ");
             }
+            let plan = policy.execution_plan.as_ref();
             json.push_str(&format!(
-                "{{ \"column\": \"{}\", \"policy\": \"{}\", \"line\": {} }}",
+                "{{ \"column\": \"{}\", \"policy\": \"{}\", \"execution_kind\": {}, \"max_gap\": {}, \"line\": {} }}",
                 json_escape(&policy.column),
                 json_escape(&policy.policy),
+                optional_json_string_value(plan.map(MissingPolicyPlan::kind)),
+                missing_policy_duration_json(plan.and_then(MissingPolicyPlan::max_gap)),
                 policy.line
             ));
         }
@@ -32760,14 +32816,107 @@ with {
 
     #[test]
     fn rejects_missing_policy_for_unknown_column() {
-        let report = check_source(
-            "bad.eng",
-            "schema SensorData {\n    time: DateTime index\n    missing {\n        T_supply: interpolate max_gap=10 min\n    }\n}\n",
-            &CheckOptions::default(),
-        );
+        let source =
+            "schema SensorData {\n    time: DateTime index\n    missing {\n        T_supply: interpolate max_gap=10 min\n    }\n}\n";
+        let report = check_source("bad.eng", source, &CheckOptions::default());
 
         assert!(report.has_errors());
         assert_eq!(report.diagnostics[0].code, "E-SCHEMA-MISSING-001");
+        let span = report.diagnostics[0].source_span.unwrap();
+        assert_eq!(&source[span.start..span.end], "T_supply");
+    }
+
+    #[test]
+    fn structures_executable_missing_policies_with_typed_duration_and_spans() {
+        let source = r#"schema SensorData {
+    time: DateTime index
+    T_supply: AbsoluteTemperature [degC]
+    m_dot: MassFlowRate [kg/s]
+
+    missing {
+        T_supply: interpolate max_gap = 10 min
+        m_dot: error
+    }
+}
+"#;
+        let report = check_source("missing-policy-plan.eng", source, &CheckOptions::default());
+
+        assert!(!report.has_errors(), "{:#?}", report.diagnostics);
+        let policies = &report.semantic_program.schemas[0].missing_policies;
+        let interpolation = policies[0].execution_plan.as_ref().unwrap();
+        assert_eq!(interpolation.kind(), "interpolate");
+        assert_eq!(
+            &source[interpolation.method_span().start..interpolation.method_span().end],
+            "interpolate"
+        );
+        let max_gap = interpolation.max_gap().unwrap();
+        assert_eq!(max_gap.literal, "10 min");
+        assert_eq!(max_gap.value, 10.0);
+        assert_eq!(max_gap.unit, "min");
+        assert_eq!(max_gap.seconds, 600.0);
+        assert_eq!(
+            &source[max_gap.key_span.start..max_gap.key_span.end],
+            "max_gap"
+        );
+        assert_eq!(&source[max_gap.span.start..max_gap.span.end], "10 min");
+        assert_eq!(
+            &source[max_gap.unit_span.start..max_gap.unit_span.end],
+            "min"
+        );
+        assert_eq!(policies[1].execution_plan.as_ref().unwrap().kind(), "error");
+
+        let review: serde_json::Value = serde_json::from_str(&review_json(&report)).unwrap();
+        let serialized = &review["schemas"][0]["missing_policies"][0];
+        assert_eq!(serialized["execution_kind"], "interpolate");
+        assert_eq!(serialized["max_gap"]["literal"], "10 min");
+        assert_eq!(serialized["max_gap"]["seconds"], 600.0);
+    }
+
+    #[test]
+    fn rejects_non_executable_or_incompatible_missing_policies() {
+        let source = r#"schema SensorData {
+    time: DateTime index
+    value: Energy [kWh]
+    label: String
+
+    missing {
+        value:
+        label: interpolate
+        value: fill_forward
+        value: interpolate max_gap=0 min
+        value: interpolate max_gap=2 m
+    }
+}
+
+schema RowsOnly {
+    value: Energy [kWh]
+
+    missing {
+        value: interpolate max_gap=1 h
+    }
+}
+"#;
+        let report = check_source("bad-missing-policies.eng", source, &CheckOptions::default());
+
+        let diagnostics = report
+            .diagnostics
+            .iter()
+            .map(|diagnostic| {
+                let span = diagnostic.source_span.unwrap();
+                (diagnostic.code.as_str(), &source[span.start..span.end])
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            diagnostics,
+            [
+                ("E-SCHEMA-MISSING-002", ":"),
+                ("E-SCHEMA-MISSING-003", "label"),
+                ("E-SCHEMA-MISSING-002", "fill_forward"),
+                ("E-SCHEMA-MISSING-004", "0 min"),
+                ("E-SCHEMA-MISSING-004", "m"),
+                ("E-SCHEMA-MISSING-003", "max_gap"),
+            ]
+        );
     }
 
     #[test]

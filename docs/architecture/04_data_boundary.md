@@ -120,6 +120,16 @@ E-SCHEMA-CSV-002
 E-SCHEMA-MISSING-001
   Missing policy references an unknown schema column.
 
+E-SCHEMA-MISSING-002
+  Missing policy is not one of the executable forms: error, interpolate, or
+  interpolate max_gap=<positive Duration>.
+
+E-SCHEMA-MISSING-003
+  Interpolation targets a non-numeric column, or max_gap has no DateTime index.
+
+E-SCHEMA-MISSING-004
+  max_gap is missing, non-positive, non-finite, or not a Duration.
+
 E-ARGS-CSV-001
   CSV promotion path references an Args field without a value.
 ```
@@ -131,6 +141,15 @@ operand such as `args.input`, `payload.records`, or `file("data/input.csv")`.
 When a source cannot be opened or parsed, the compiler reports that boundary
 failure without also reporting required columns or fields as missing from an
 empty synthetic payload.
+
+Missing-policy analysis publishes a typed execution plan with exact spans for
+the target column, method, `max_gap` key, duration literal, and unit. At runtime,
+DateTime-indexed interpolation uses elapsed timestamp coordinates and compares
+the full bounding interval with `max_gap`; plain interpolation on a schema
+without a DateTime index uses row positions. Successful values are written to
+both display and canonical storage. Unbounded, over-limit, temporally invalid,
+or parse-error-adjacent runs remain missing and produce row-level policy
+violations instead of being silently filled.
 
 ## Database Targets
 

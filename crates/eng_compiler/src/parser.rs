@@ -3484,12 +3484,30 @@ fn parse_missing_policy(
     if !matches!(second.kind, TokenKind::Symbol(Symbol::Colon)) {
         return None;
     }
-    let policy = line_text.split_once(':')?.1.trim().to_owned();
+    let (policy, policy_span) = if let Some(policy_first) = tokens.get(2) {
+        let policy_last = tokens.last()?;
+        let line_start = policy_first.span.column.checked_sub(1)?;
+        let text_end =
+            line_start.checked_add(policy_last.span.end.checked_sub(policy_first.span.start)?)?;
+        (
+            line_text.get(line_start..text_end)?.to_owned(),
+            SourceSpan::new_in_source(
+                policy_first.span.source_id,
+                policy_first.span.start,
+                policy_last.span.end,
+                policy_first.span.line,
+                policy_first.span.column,
+            ),
+        )
+    } else {
+        (String::new(), second.span)
+    };
     Some(MissingPolicyDecl {
         column: column.clone(),
         policy,
         line: first.span.line,
         span: first.span,
+        policy_span,
     })
 }
 
