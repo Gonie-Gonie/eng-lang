@@ -377,6 +377,14 @@ validation values without treating `object_summary` as executable data. Static
 evidence belongs to `result.engres.typed_payload.class_objects` and
 runtime-enriched review rows.
 
+`use eng.building` is a source-backed stdlib import rather than a metadata-only
+namespace marker. The module registry selects the bundled
+`stdlib/eng/building.eng` source, the import resolver parses its classes under a
+non-root source ID, and the ordinary class semantic/runtime path handles root
+objects constructed from those definitions. Repeated imports reuse the same
+bundled source record, while unsupported or internal `eng.*` modules retain the
+registry-only diagnostic path.
+
 ## Editor Payload
 
 `eng_lsp` maps the same `CheckReport` into editor-facing data:

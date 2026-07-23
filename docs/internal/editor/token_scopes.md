@@ -465,8 +465,8 @@ Core semantic role expectations:
 | Internal `eng.*` module import | `namespace` with `declaration`, `imported`, `defaultLibrary`, and `internal`. |
 | String interpolation expression | `variable`/`parameter` plus `property` path segments inside `{...}` fields; format precision digits use `number`, and format units use `type` with `unit`. |
 
-`planned` is currently emitted for source-visible planned stdlib module imports
-such as `use eng.building`; internal stdlib imports such as `use eng.system`
+`planned` is emitted for source-visible modules whose registry status is
+planned; internal stdlib imports such as `use eng.system`
 carry `internal`. Native imports such as `use eng.stats` do not carry either
 status modifier.
 

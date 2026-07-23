@@ -5,7 +5,10 @@ objects.
 
 This example shows:
 
-- `class` declarations with typed fields and default field values.
+- `use eng.building` loading the bundled native `Construction`, `Zone`,
+  `WeatherData`, and `Building` class declarations.
+- Typed fields and default field values, including
+  `Construction.u_value: ThermalTransmittance [W/m2/K]`.
 - Class `validate` blocks for simple object invariants.
 - Native zero-argument methods such as `building.summary()`.
 - Object literals such as `wall = Construction { ... }`.
@@ -16,7 +19,7 @@ This example shows:
 - A `WeatherData` value that carries a data-source contract without reading the
   named file.
 - Executed field access such as `wall.u_value`, which produces a native
-  `Conductance [W/K]` scalar.
+  `ThermalTransmittance [W/m2/K]` scalar.
 - Executed method access such as `building.summary()`, which produces `"Lab"`.
 - Actual runtime fields, nested references, copy provenance, method values,
   validation results, and value hashes in `result.engres` and Runtime Review,

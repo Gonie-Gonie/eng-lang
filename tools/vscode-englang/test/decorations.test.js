@@ -149,10 +149,10 @@ const document = testDocument();
 const review = {
   review_document: {
     validations: [
-      objectValidation("good", 2, "pass", "u_value > 0 W/K", "10 W/K", "0 W/K"),
+      objectValidation("good", 2, "pass", "conductance > 0 W/K", "10 W/K", "0 W/K"),
       objectValidation("good", 2, "pass", "thickness > 0 m", "0.2 m", "0 m"),
       objectValidation("bad", 4, "pass", "thickness > 0 m", "0.2 m", "0 m"),
-      objectValidation("bad", 4, "fail", "u_value > 0 W/K", "0 W/K", "0 W/K"),
+      objectValidation("bad", 4, "fail", "conductance > 0 W/K", "0 W/K", "0 W/K"),
       { kind: "class_validation", status: "declared", line: 1 },
       { kind: "command_validation", status: "pending_runtime", line: 6 },
       objectValidation("outside", 99, "fail", "x > 0", "0", "0")
@@ -180,7 +180,7 @@ assert.match(options.fail[0].hoverMessage.value, /bad \(Construction\) - failed/
 assert.match(options.fail[0].hoverMessage.value, /Observed: 0 W\/K > 0 W\/K/);
 
 const snapshotOptions = reviewValidationDecorationOptions(document, {
-  validations: [objectValidation("live", 2, "pass", "u_value > 0 W/K", "5 W/K", "0 W/K")]
+  validations: [objectValidation("live", 2, "pass", "conductance > 0 W/K", "5 W/K", "0 W/K")]
 });
 assert.strictEqual(snapshotOptions.pass.length, 1);
 assert.strictEqual(snapshotOptions.fail.length, 0);
@@ -528,7 +528,7 @@ assert.strictEqual(fallbackType.overviewRulerLane, 4);
 const reviewHtml = renderReviewSummaryHtml(review, "C:/workspace/main.eng", "nonce", []);
 assert.match(reviewHtml, /<th>Result<\/th><th>Rule<\/th><th>Target<\/th><th>Expression<\/th>/);
 assert.match(reviewHtml, /<strong>good<\/strong>/);
-assert.match(reviewHtml, /u_value &gt; 0 W\/K/);
+assert.match(reviewHtml, /conductance &gt; 0 W\/K/);
 assert.match(reviewHtml, /pill good">pass<\/span>/);
 assert.match(reviewHtml, /data-source-path="rules\/Construction\.eng"/);
 assert.match(reviewHtml, /Construction\.eng L1:C5/);

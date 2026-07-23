@@ -362,7 +362,9 @@ visible:
 - Class/domain object authoring for typed fields/defaults, immutable native
   object values, simple validation execution, direct `self.<field>` methods,
   copy-with, field access, object-store/result/review serialization, IDE value
-  inspection, and LSP metadata.
+  inspection, and LSP metadata. `use eng.building` is backed by bundled
+  `Construction`, `Zone`, `WeatherData`, and `Building` source declarations;
+  it is no longer a planned-only namespace.
 
 Detailed solver, state-space, component, JIT, uncertainty, ML, and LSP tracks
 are tracked in [main_internal_status.md](main_internal_status.md) and

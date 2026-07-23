@@ -219,13 +219,13 @@ examples = ["examples/official/01_csv_plot", "examples/workflows/03_uncertain_se
 tests = ["cargo test -p eng_report plot"]
 
 [module."eng.building"]
-status = "planned"
-backing = "none"
-purpose = "Building, zone, and construction object vocabulary before domain simulation adapters."
-artifacts = ["review.objects"]
-diagnostics = []
-examples = ["planned_building_examples"]
-tests = ["planned_building_tests"]
+status = "native_preview"
+backing = "bundled_source"
+purpose = "Bundled immutable Construction, Zone, WeatherData, and Building classes with typed fields, defaults, validation, copy-with, direct field methods, runtime values, and IDE inspection; simulation adapters remain planned."
+artifacts = ["object_store.ClassObject", "typed_payload.class_objects", "review.class_summary", "review.object_summary", "review_document.runtime_result"]
+diagnostics = ["E-CLASS-FIELD-MISSING-001", "E-CLASS-FIELD-UNKNOWN-001", "E-CLASS-FIELD-TYPE-001", "E-CLASS-VALIDATION-002", "E-CLASS-METHOD-CALL-002", "E-CLASS-COPY-001"]
+examples = ["examples/official/19_class_object"]
+tests = ["cargo test -p eng_compiler bundled_building", "cargo test -p eng_runtime native_class_objects", "cargo test -p eng_lsp building_module"]
 
 [module."eng.system"]
 status = "internal_planned"

@@ -1,10 +1,10 @@
 class Construction {
     name: String
-    u_value: Conductance [W/K]
-    method bad() -> Length [m] = self.u_value
+    conductance: Conductance [W/K]
+    method bad() -> Length [m] = self.conductance
 }
 
 wall = Construction {
     name = "south"
-    u_value = 120 W/K
+    conductance = 120 W/K
 }

@@ -1,0 +1,45 @@
+class Construction {
+    name: String
+    u_value: ThermalTransmittance [W/m2/K]
+    thickness: Length [m] = 0.2 m
+    validate {
+        name != ""
+        u_value > 0 W/m2/K
+        thickness > 0 m
+    }
+    method summary() -> String = self.name
+}
+
+class Zone {
+    name: String
+    thermal_capacity: HeatCapacity [J/K]
+    occupancy: Count = 1
+    validate {
+        name != ""
+        thermal_capacity > 0 J/K
+        occupancy >= 0
+    }
+    method summary() -> String = self.name
+}
+
+class WeatherData {
+    source_file: String
+    temperature_column: String = "T_out"
+    solar_column: String = "solar"
+    validate {
+        source_file != ""
+        temperature_column != ""
+    }
+    method summary() -> String = self.source_file
+}
+
+class Building {
+    name: String
+    zone: Zone
+    envelope: Construction
+    weather: WeatherData
+    validate {
+        name != ""
+    }
+    method summary() -> String = self.name
+}

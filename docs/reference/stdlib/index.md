@@ -14,14 +14,16 @@ is checked by `dev.bat docs-check` against the registry.
 | Area | Current scope |
 |---|---|
 | Core built-ins | `eng.path`, `eng.io`, `eng.fs`, `eng.log`, `eng.process`, `eng.test`, and `eng.config` expose supported or supported-narrow compiler/runtime behavior. |
-| Native workflow support | `eng.table`, `eng.timeseries`, `eng.stats`, `eng.sampling`, `eng.case`, `eng.artifact`, `eng.review`, `eng.model`, `eng.db`, `eng.net`, `eng.cache`, `eng.quality`, `eng.template`, `eng.workflow`, `eng.report`, `eng.plot`, and `eng.uncertainty` preserve typed workflow records, artifacts, and review metadata in the documented scopes. |
-| Planned/internal boundaries | `eng.building`, `eng.system`, and `eng.ml` remain planned or internal unless a current status document says otherwise. |
+| Native workflow support | `eng.table`, `eng.timeseries`, `eng.stats`, `eng.sampling`, `eng.case`, `eng.artifact`, `eng.review`, `eng.model`, `eng.db`, `eng.net`, `eng.cache`, `eng.quality`, `eng.template`, `eng.workflow`, `eng.report`, `eng.plot`, `eng.uncertainty`, and source-backed `eng.building` preserve typed values, workflow records, artifacts, and review evidence in the documented scopes. |
+| Internal boundaries | `eng.system` and `eng.ml` remain internal unless a current status document says otherwise. |
 
 ## Source Files
 
-Current `stdlib/eng/*.eng` files are module boundary notes. They are useful for
-definition lookup and editor navigation, but a file existing under `stdlib/eng`
-does not by itself mean that every helper is importable or stable.
+Most `stdlib/eng/*.eng` files are module boundary notes.
+`stdlib/eng/building.eng` is executable bundled source loaded by
+`use eng.building`; its four classes are public in the documented immutable
+scope. A file existing under `stdlib/eng` still does not imply that every
+broader helper or adapter is importable or stable.
 
 Generated stdlib reference output should come from static metadata extraction,
 not from executing EngLang workflows.

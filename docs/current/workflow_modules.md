@@ -112,7 +112,7 @@ maintaining an editor-only signature list.
 | `eng.report` | Native workflow support | eng_report | `report_spec`<br>`report_html`<br>`review_document.runtime_result`<br>`output_manifest` | - | `examples/workflows/03_uncertain_sensor_report` | `cargo test -p eng_report report_html_`<br>`cargo test -p eng_runtime run_source_materializes_uncertainty_validation_results`<br>`dev.bat workflows-test` |
 | `eng.stats` | Native workflow support | Compiler/runtime | `typed_payload.numeric_values`<br>`typed_payload.statistics`<br>`report_spec.computed_statistics`<br>`review_document.calculations`<br>`review_document.report_outputs` | `E-STATS-DURATION-CALL-001`<br>`E-STATS-DURATION-SOURCE-001`<br>`E-STATS-DURATION-UNIT-001`<br>`W-STATS-SUM-001` | `examples/official/01_csv_plot`<br>`examples/workflows/03_uncertain_sensor_report` | `cargo test -p eng_compiler duration_above_`<br>`cargo test -p eng_compiler explicit_computed_scalars_share_native_validation_and_metadata`<br>`cargo test -p eng_runtime computes_heat_rate_statistics_and_integral`<br>`cargo test -p eng_runtime run_file_materializes_explicit_computed_scalars_in_declared_units`<br>`cargo test -p eng_jit executes_native_sum_statistic_reduction` |
 | `eng.plot` | Native workflow support | eng_report | `plot_spec`<br>`plot_manifest`<br>`plot_svg`<br>`output_manifest` | - | `examples/official/01_csv_plot`<br>`examples/workflows/03_uncertain_sensor_report` | `cargo test -p eng_report plot` |
-| `eng.building` | Planned | No executable backing | `review.objects` | - | `planned_building_examples` | `planned_building_tests` |
+| `eng.building` | Native workflow support | Bundled .eng source | `object_store.ClassObject`<br>`typed_payload.class_objects`<br>`review.class_summary`<br>`review.object_summary`<br>`review_document.runtime_result` | `E-CLASS-FIELD-MISSING-001`<br>`E-CLASS-FIELD-UNKNOWN-001`<br>`E-CLASS-FIELD-TYPE-001`<br>`E-CLASS-VALIDATION-002`<br>`E-CLASS-METHOD-CALL-002`<br>`E-CLASS-COPY-001` | `examples/official/19_class_object` | `cargo test -p eng_compiler bundled_building`<br>`cargo test -p eng_runtime native_class_objects`<br>`cargo test -p eng_lsp building_module` |
 | `eng.system` | Internal target | Internal | `review.systems`<br>`system_ir` | - | `examples/advanced_solver/31_external_behavior_solver` | `cargo test -p eng_runtime system` |
 | `eng.ml` | Internal | Compiler/runtime | `typed_payload.ml`<br>`typed_payload.model_specs`<br>`typed_payload.model_cards` | `E-MODEL-FEATURE-MISSING`<br>`E-MODEL-TARGET-MISSING`<br>`E-MODEL-CARD-MISSING` | `examples/internal/05_data_driven_modeling` | `cargo test -p eng_runtime model` |
 | `eng.uncertainty` | Native workflow support | Compiler/runtime | `typed_payload.uncertainties`<br>`review.uncertainty`<br>`timeseries_uncertainty`<br>`report_spec.confidence_band`<br>`plot_spec.confidence_band` | `W-UNC-INDEPENDENCE-ASSUMED`<br>`W-WITH-UNCERTAINTY-SEED-001` | `examples/workflows/03_uncertain_sensor_report` | `cargo test -p eng_compiler uncertainty`<br>`cargo test -p eng_runtime uncertainty` |
@@ -123,13 +123,17 @@ some behavior as built-ins before it is factored into `.eng` stdlib modules.
 
 ## Stdlib Boundary Files
 
-The current `stdlib/eng/` files are module boundary notes. They distinguish:
+Most current `stdlib/eng/` files are module boundary notes. They distinguish:
 
 ```text
 compiler/runtime built-ins that are supported today
 planned pure .eng helper vocabulary
 internal vocabulary used by current examples or artifacts
 ```
+
+`stdlib/eng/building.eng` is the source-backed exception: `use eng.building`
+loads its class declarations into the compiler, runtime, LSP, and IDE from the
+same bundled source.
 
 The supported and native-workflow built-ins are reflected as explicit files:
 
@@ -148,8 +152,8 @@ promotion from `read json` bindings is supported for config validation, and
 `promote json records payload.records as SchemaName` materializes typed tables
 from JSON record arrays. Broader unit mismatch policy remains planned.
 
-IDE and LSP completions expose the module boundary names so users can discover
-the current surface without implying that every planned helper is executable.
+IDE and LSP completions expose public module boundaries, including
+`eng.building`, while planned/internal module names remain excluded.
 
 ## Review Requirements
 

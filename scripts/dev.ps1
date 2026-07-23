@@ -2767,6 +2767,7 @@ function Convert-ModuleRegistryBackingLabel {
     param([string] $Backing)
     switch ($Backing) {
         "compiler_runtime_builtin" { return "Compiler/runtime" }
+        "bundled_source" { return "Bundled .eng source" }
         "none" { return "No executable backing" }
         "internal" { return "Internal" }
         default { return $Backing }
@@ -7534,7 +7535,7 @@ function Assert-VscodeExtensionContract {
             throw "generated VS Code SQLite snippet must pass FilePath args directly instead of wrapping args.database_target in file(...)"
         }
     }
-    foreach ($RequiredCompletion in @("records", "promote json records", "sample random", "sample lhs", "read json", "eng.table", "split")) {
+    foreach ($RequiredCompletion in @("records", "promote json records", "sample random", "sample lhs", "read json", "eng.table", "eng.building", "split")) {
         $Completion = @($EditorMetadata.completion_items | Where-Object { $_.label -eq $RequiredCompletion }) | Select-Object -First 1
         if ($null -eq $Completion) {
             throw "generated VS Code editor metadata missing completion item $RequiredCompletion"
@@ -7564,7 +7565,7 @@ function Assert-VscodeExtensionContract {
     if ([string]$ReadJsonCompletion.detail -ne "eng.io direct JSON read") {
         throw "generated VS Code editor metadata read json completion must use direct JSON wording"
     }
-    foreach ($UnavailableModuleCompletion in @("eng.building", "eng.system", "eng.ml")) {
+    foreach ($UnavailableModuleCompletion in @("eng.system", "eng.ml")) {
         if ($MetadataCompletionLabels -contains $UnavailableModuleCompletion) {
             throw "generated VS Code completion items must not advertise planned/internal module $UnavailableModuleCompletion"
         }

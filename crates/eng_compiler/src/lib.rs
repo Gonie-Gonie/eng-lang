@@ -5656,8 +5656,24 @@ fn resolve_file_imports(
         let AstItem::Import(import) = item else {
             continue;
         };
-        if handle_stdlib_module_import(import, diagnostics) {
-            continue;
+        match handle_stdlib_module_import(import, diagnostics) {
+            StdlibModuleImportResolution::NotStdlib => {}
+            StdlibModuleImportResolution::Handled => continue,
+            StdlibModuleImportResolution::BundledSource(module) => {
+                let source_path = PathBuf::from(module.source_path);
+                if source_files.iter().any(|source| source.path == source_path) {
+                    continue;
+                }
+                let source_id = register_import_source(&source_path, source_files);
+                let imported = parser::parse_source_in_source(module.source, source_id);
+                imported_items.extend(
+                    imported
+                        .items
+                        .into_iter()
+                        .filter(importable_definition_item),
+                );
+                continue;
+            }
         }
         if import_target_is_dynamic(&import.target) {
             diagnostics.push(
@@ -5787,10 +5803,35 @@ fn register_import_source(path: &Path, source_files: &mut Vec<SourceFileInfo>) -
     source_id
 }
 
-fn handle_stdlib_module_import(import: &ImportDecl, diagnostics: &mut Vec<Diagnostic>) -> bool {
+#[derive(Clone, Copy)]
+struct BundledStdlibModule {
+    source_path: &'static str,
+    source: &'static str,
+}
+
+enum StdlibModuleImportResolution {
+    NotStdlib,
+    Handled,
+    BundledSource(BundledStdlibModule),
+}
+
+fn bundled_stdlib_module(target: &str) -> Option<BundledStdlibModule> {
+    match target {
+        "eng.building" => Some(BundledStdlibModule {
+            source_path: "stdlib/eng/building.eng",
+            source: include_str!("../../../stdlib/eng/building.eng"),
+        }),
+        _ => None,
+    }
+}
+
+fn handle_stdlib_module_import(
+    import: &ImportDecl,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> StdlibModuleImportResolution {
     let target = import.target.trim();
     if !stdlib_module_import_target_is_valid(target) {
-        return false;
+        return StdlibModuleImportResolution::NotStdlib;
     }
 
     let registry = match bundled_module_registry() {
@@ -5805,7 +5846,7 @@ fn handle_stdlib_module_import(import: &ImportDecl, diagnostics: &mut Vec<Diagno
                 )
                 .with_source_span(import.target_span),
             );
-            return true;
+            return StdlibModuleImportResolution::Handled;
         }
     };
 
@@ -5824,7 +5865,7 @@ fn handle_stdlib_module_import(import: &ImportDecl, diagnostics: &mut Vec<Diagno
             )
             .with_source_span(import.target_span),
         );
-        return true;
+        return StdlibModuleImportResolution::Handled;
     };
 
     match module.status.as_str() {
@@ -5857,7 +5898,13 @@ fn handle_stdlib_module_import(import: &ImportDecl, diagnostics: &mut Vec<Diagno
         _ => {}
     }
 
-    true
+    if module.is_public_api() && module.backing == "bundled_source" {
+        if let Some(module) = bundled_stdlib_module(target) {
+            return StdlibModuleImportResolution::BundledSource(module);
+        }
+    }
+
+    StdlibModuleImportResolution::Handled
 }
 
 fn stdlib_module_import_target_is_valid(target: &str) -> bool {
@@ -15789,7 +15836,9 @@ const const_result: Length [cm] = add_lengths(add_lengths(imported_length, impor
         )
         .is_none());
 
-        for unsupported_prefix in ["use eng.building\n", "use missing.eng\n"] {
+        for (unsupported_prefix, expect_diagnostic) in
+            [("use eng.building\n", false), ("use missing.eng\n", true)]
+        {
             let previous_source = format!("{unsupported_prefix}base = 2 m\nfactor = 0.5\n");
             let source = format!("{unsupported_prefix}base = 2 m\nfactor = 0.75\n");
             let previous = check_source(
@@ -15797,7 +15846,7 @@ const const_result: Length [cm] = add_lengths(add_lengths(imported_length, impor
                 &previous_source,
                 &CheckOptions::default(),
             );
-            assert!(!previous.diagnostics.is_empty());
+            assert_eq!(!previous.diagnostics.is_empty(), expect_diagnostic);
             assert!(recheck_scalar_declaration_suffix_incrementally(
                 &previous,
                 &previous_source,
@@ -18628,22 +18677,22 @@ adjusted = base * factor
             root.join("class.eng"),
             r#"class ImportedConstruction {
     name: String
-    u_value: Conductance [W/K]
+    conductance: Conductance [W/K]
     thickness: Length [m] = 0.2 m
     validate {
         name != ""
-        u_value > 0 W/K
+        conductance > 0 W/K
     }
-    method conductance() -> Conductance [W/K] = self.u_value
+    method value() -> Conductance [W/K] = self.conductance
 }
 
 imported_wall = ImportedConstruction {
     name = "south_wall"
-    u_value = 120 W/K
+    conductance = 120 W/K
 }
 
 imported_better_wall = imported_wall with {
-    u_value = 100 W/K
+    conductance = 100 W/K
 }
 "#,
         )
@@ -18652,12 +18701,12 @@ imported_better_wall = imported_wall with {
             .expect("recursive class module should be written");
         let main_path = root.join("main.eng");
         let previous_source = r#"use "shared.eng"
-imported_wall_value = imported_better_wall.u_value
+imported_wall_value = imported_better_wall.conductance
 factor = 0.5
 adjusted_conductance = imported_wall_value * factor
 "#;
         let source = r#"use "shared.eng"
-imported_wall_value = imported_better_wall.conductance()
+imported_wall_value = imported_better_wall.value()
 factor = 0.75
 adjusted_conductance = imported_wall_value * factor
 "#;
@@ -18700,7 +18749,7 @@ adjusted_conductance = imported_wall_value * factor
             .iter()
             .any(|field| field.name == "name" && field.status == "copied"));
         assert!(imported_copy.fields.iter().any(|field| {
-            field.name == "u_value" && field.expression == "100 W/K" && field.status == "typed"
+            field.name == "conductance" && field.expression == "100 W/K" && field.status == "typed"
         }));
         assert_eq!(imported_copy.validations.len(), 2);
         assert!(semantic::class_object_metadata_matches_derived(
@@ -18735,10 +18784,7 @@ adjusted_conductance = imported_wall_value * factor
             .iter()
             .find(|declaration| declaration.name == "imported_wall_value")
             .expect("changed method access should retain inferred metadata");
-        assert_eq!(
-            reused_member.expression,
-            "imported_better_wall.conductance()"
-        );
+        assert_eq!(reused_member.expression, "imported_better_wall.value()");
         let adjusted = reused
             .semantic_program
             .typed_bindings
@@ -18749,7 +18795,7 @@ adjusted_conductance = imported_wall_value * factor
         assert_eq!(adjusted.semantic_type.display_unit, "W/K");
 
         let missing_method_source = source.replace(
-            "imported_better_wall.conductance()",
+            "imported_better_wall.value()",
             "imported_better_wall.missing()",
         );
         assert!(
@@ -23139,7 +23185,7 @@ system Envelope {
     fn records_native_class_object_contracts_and_field_access() {
         let report = check_source(
             "class_object.eng",
-            "class Construction {\n    name: String\n    u_value: Conductance [W/K]\n    thickness: Length [m] = 0.2 m\n    validate {\n        u_value > 0 W/K\n        thickness > 0 m\n    }\n    method summary() -> String = self.name\n}\n\nclass Zone {\n    name: String\n    capacity: HeatCapacity [J/K]\n}\n\nwall = Construction {\n    name = \"South\"\n    u_value = 120 W/K\n}\n\nbetter_wall = wall with {\n    u_value = 100 W/K\n}\n\nzone = Zone {\n    name = \"Office\"\n    capacity = 120000 J/K\n}\n\nwall_u = better_wall.u_value\nwall_summary = better_wall.summary()\n",
+            "class Construction {\n    name: String\n    conductance: Conductance [W/K]\n    thickness: Length [m] = 0.2 m\n    validate {\n        conductance > 0 W/K\n        thickness > 0 m\n    }\n    method summary() -> String = self.name\n}\n\nclass Zone {\n    name: String\n    capacity: HeatCapacity [J/K]\n}\n\nwall = Construction {\n    name = \"South\"\n    conductance = 120 W/K\n}\n\nbetter_wall = wall with {\n    conductance = 100 W/K\n}\n\nzone = Zone {\n    name = \"Office\"\n    capacity = 120000 J/K\n}\n\nwall_conductance = better_wall.conductance\nwall_summary = better_wall.summary()\n",
             &CheckOptions::default(),
         );
 
@@ -23181,7 +23227,8 @@ system Envelope {
             .typed_bindings
             .iter()
             .any(|binding| {
-                binding.name == "wall_u" && binding.semantic_type.quantity_kind == "Conductance"
+                binding.name == "wall_conductance"
+                    && binding.semantic_type.quantity_kind == "Conductance"
             }));
         assert!(report
             .semantic_program
@@ -23203,7 +23250,7 @@ system Envelope {
             .and_then(|validations| {
                 validations.iter().find(|validation| {
                     validation["kind"] == "class_validation"
-                        && validation["expression"] == "u_value > 0 W/K"
+                        && validation["expression"] == "conductance > 0 W/K"
                 })
             })
             .expect("class validation review row");
@@ -23222,7 +23269,7 @@ system Envelope {
             .find(|validation| {
                 validation["kind"] == "class_object_validation"
                     && validation["target"] == "wall"
-                    && validation["expression"] == "u_value > 0 W/K"
+                    && validation["expression"] == "conductance > 0 W/K"
             })
             .expect("evaluated wall validation review row");
         assert_eq!(wall_validation["status"].as_str(), Some("pass"));
@@ -23241,7 +23288,7 @@ system Envelope {
     fn rejects_failed_class_validation() {
         let report = check_source(
             "bad_class_validation.eng",
-            "class Construction {\n    u_value: Conductance [W/K]\n    validate {\n        u_value > 0 W/K\n    }\n}\n\nbad = Construction {\n    u_value = 0 W/K\n}\n",
+            "class Construction {\n    conductance: Conductance [W/K]\n    validate {\n        conductance > 0 W/K\n    }\n}\n\nbad = Construction {\n    conductance = 0 W/K\n}\n",
             &CheckOptions::default(),
         );
 
@@ -23273,7 +23320,7 @@ system Envelope {
     fn rejects_invalid_class_methods_and_copy_with() {
         let report = check_source(
             "bad_class_methods.eng",
-            "class Construction {\n    name: String\n    u_value: Conductance [W/K]\n    method bad() -> Length [m] = self.u_value\n}\n\nwall = Construction {\n    name = \"South\"\n    u_value = 120 W/K\n}\n\ncopy_missing = nope with {\n    u_value = 100 W/K\n}\n\nbad_call = wall.missing()\n",
+            "class Construction {\n    name: String\n    conductance: Conductance [W/K]\n    method bad() -> Length [m] = self.conductance\n}\n\nwall = Construction {\n    name = \"South\"\n    conductance = 120 W/K\n}\n\ncopy_missing = nope with {\n    conductance = 100 W/K\n}\n\nbad_call = wall.missing()\n",
             &CheckOptions::default(),
         );
 
@@ -23297,7 +23344,7 @@ system Envelope {
     fn rejects_invalid_class_object_fields() {
         let report = check_source(
             "bad_class.eng",
-            "class Construction {\n    u_value: Conductance [W/K]\n    thickness: Length [m]\n}\n\nbad = Construction {\n    u_value = 2 m\n    unknown = 1 m\n}\n",
+            "class Construction {\n    conductance: Conductance [W/K]\n    thickness: Length [m]\n}\n\nbad = Construction {\n    conductance = 2 m\n    unknown = 1 m\n}\n",
             &CheckOptions::default(),
         );
 
@@ -23433,23 +23480,23 @@ system Envelope {
 
         let object_source = concat!(
             "class Construction {\r\n",
-            "    u_value: Conductance [W/K]\r\n",
+            "    conductance: Conductance [W/K]\r\n",
             "    thickness: Length [m]\r\n",
-            "    validate { u_value > 0 W/K }\r\n",
+            "    validate { conductance > 0 W/K }\r\n",
             "}\r\n",
             "wall = Construction {\r\n",
-            "    u_value = 3 m // repeated 3 m\r\n",
+            "    conductance = 3 m // repeated 3 m\r\n",
             "    color = \"white\"\r\n",
             "}\r\n",
             "failed = Construction {\r\n",
-            "    u_value = 0 W/K // repeated 0 W/K\r\n",
+            "    conductance = 0 W/K // repeated 0 W/K\r\n",
             "    thickness = 1 m\r\n",
             "}\r\n",
             "missing_class = MissingClass {\r\n",
             "    value = 1\r\n",
             "}\r\n",
             "copy_missing = nope with {\r\n",
-            "    u_value = 100 W/K\r\n",
+            "    conductance = 100 W/K\r\n",
             "}\r\n",
         );
         let object_report = check_source(
@@ -23461,7 +23508,7 @@ system Envelope {
             &object_report,
             object_source,
             "E-CLASS-FIELD-TYPE-001",
-            "field `u_value`",
+            "field `conductance`",
             "3 m",
         );
         assert_span(
@@ -23503,8 +23550,8 @@ system Envelope {
             &object_report,
             object_source,
             "E-CLASS-OBJECT-002",
-            "Object field `u_value`",
-            "u_value",
+            "Object field `conductance`",
+            "conductance",
         );
         let wall = object_report
             .semantic_program
@@ -23512,13 +23559,14 @@ system Envelope {
             .iter()
             .find(|object| object.name == "wall")
             .expect("wall object");
-        let wall_u_value = wall
+        let wall_conductance = wall
             .fields
             .iter()
-            .find(|field| field.name == "u_value")
-            .expect("wall u_value");
+            .find(|field| field.name == "conductance")
+            .expect("wall conductance");
         assert_eq!(
-            &object_source[wall_u_value.expression_span.start..wall_u_value.expression_span.end],
+            &object_source
+                [wall_conductance.expression_span.start..wall_conductance.expression_span.end],
             "3 m"
         );
 
@@ -28493,17 +28541,71 @@ with {
     }
 
     #[test]
-    fn planned_and_internal_stdlib_module_imports_are_warnings() {
+    fn bundled_building_module_imports_native_class_definitions() {
         let report = check_source(
-            "warn.eng",
-            "use eng.building\nuse eng.system\nQ = 1 kW\n",
+            "building-module.eng",
+            r#"use eng.building
+
+wall = Construction {
+    name = "south wall"
+    u_value = 0.30 W/m2/K
+}
+
+better_wall = wall with {
+    u_value = 0.25 W/m2/K
+}
+
+wall_u = better_wall.u_value
+"#,
             &CheckOptions::default(),
         );
 
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
-        assert!(report.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "W-STDLIB-MODULE-PLANNED" && diagnostic.severity == Severity::Warning
+        assert!(report
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "W-STDLIB-MODULE-PLANNED"));
+        assert_eq!(report.syntax_summary.classes, 4);
+        assert_eq!(report.semantic_program.classes.len(), 4);
+        assert!(report
+            .semantic_program
+            .classes
+            .iter()
+            .all(|class_info| class_info.status == "native_runtime"));
+        assert!(report.semantic_program.classes.iter().any(|class_info| {
+            class_info.name == "Construction"
+                && class_info.fields.iter().any(|field| {
+                    field.name == "u_value"
+                        && field.quantity_kind == "ThermalTransmittance"
+                        && field.display_unit == "W/m2/K"
+                })
         }));
+        assert_eq!(report.semantic_program.class_objects.len(), 2);
+        assert!(report.semantic_program.class_objects.iter().any(|object| {
+            object.name == "better_wall"
+                && object.class_name == "Construction"
+                && object.source_object.as_deref() == Some("wall")
+        }));
+        assert_eq!(report.source_files.len(), 2);
+        assert_eq!(
+            report.source_files[1].path,
+            PathBuf::from("stdlib/eng/building.eng")
+        );
+        assert_ne!(
+            report.semantic_program.classes[0].span.source_id,
+            SourceSpan::ROOT_SOURCE_ID
+        );
+    }
+
+    #[test]
+    fn internal_stdlib_module_imports_are_warnings() {
+        let report = check_source(
+            "warn.eng",
+            "use eng.system\nuse eng.ml\nQ = 1 kW\n",
+            &CheckOptions::default(),
+        );
+
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
         assert!(report.diagnostics.iter().any(|diagnostic| {
             diagnostic.code == "W-STDLIB-MODULE-INTERNAL"
                 && diagnostic.severity == Severity::Warning

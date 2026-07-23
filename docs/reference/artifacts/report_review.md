@@ -1062,6 +1062,11 @@ falls back to static `object_summary` only when runtime values are unavailable.
 Mutation, inheritance, argument-bearing or broader method bodies, polymorphic
 dispatch, and simulation lowering are not implied by this artifact surface.
 
+`use eng.building` loads `stdlib/eng/building.eng` as bundled source. Its class
+rows therefore retain imported source ownership while root object rows and
+runtime values retain the user's source location. The module status is
+`native_preview`, not `planned`.
+
 ## Sample Generation Metadata
 
 The canonical sampling declarations are `sample grid`, `sample random`, and

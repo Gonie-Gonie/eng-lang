@@ -1692,7 +1692,6 @@ report {
         "E-GOLDEN-001",
         "E-GOLDEN-002",
         "W-STATS-SUM-001",
-        "W-STDLIB-MODULE-PLANNED",
         "W-STDLIB-MODULE-INTERNAL",
         "E-WHERE-FWD-001",
         "E-NAME-LOCAL-001",
@@ -1833,21 +1832,10 @@ report {
         .as_array()
         .expect("code action result should be an array");
     assert_action_edit(actions, &uri, "Replace eng.nte with eng.net", "eng.net");
-    let planned_stdlib_line = source
-        .lines()
-        .position(|line| line.trim_start() == "use eng.building")
-        .expect("source should include planned stdlib import");
     let internal_stdlib_line = source
         .lines()
         .position(|line| line.trim_start() == "use eng.system")
         .expect("source should include internal stdlib import");
-    assert_action_edit_at_line(
-        actions,
-        &uri,
-        "Remove planned stdlib module import",
-        "",
-        planned_stdlib_line,
-    );
     assert_action_edit_at_line(
         actions,
         &uri,
@@ -2532,21 +2520,10 @@ report {
     let actions = payload["actions"]
         .as_array()
         .expect("actions should be an array");
-    let planned_stdlib_line = source
-        .lines()
-        .position(|line| line.trim_start() == "use eng.building")
-        .expect("source should include planned stdlib import");
     let internal_stdlib_line = source
         .lines()
         .position(|line| line.trim_start() == "use eng.system")
         .expect("source should include internal stdlib import");
-    assert_action_edit_at_line(
-        actions,
-        &uri,
-        "Remove planned stdlib module import",
-        "",
-        planned_stdlib_line,
-    );
     assert_action_edit_at_line(
         actions,
         &uri,

@@ -173,7 +173,8 @@ and next cleanup action.
   references, simple validation execution, direct `self.<field>` methods,
   copy-with values, field access, diagnostics, object-store/result/review
   artifacts, IDE value inspection, LSP metadata, and static-module reuse with
-  duplicate-name diagnostics.
+  duplicate-name diagnostics. `use eng.building` loads bundled source-backed
+  `Construction`, `Zone`, `WeatherData`, and `Building` class contracts.
 - Main internal: mutation, inheritance, argument-bearing or broader method
   bodies, polymorphic dispatch, and simulation lowering remain planned.
 - Next cleanup: make every newly accepted field-expression shape either

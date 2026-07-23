@@ -11036,7 +11036,7 @@ fn analyze_class_validation(
                     "Class `{}` validation `{}` is not a supported comparison.",
                     class_info.name, validation.expression
                 ),
-                Some("Use a simple comparison such as `u_value > 0 W/K` or `name != \"\"`."),
+                Some("Use a simple comparison such as `conductance > 0 W/K` or `name != \"\"`."),
             )
             .with_source_span(validation.expression_span),
         );

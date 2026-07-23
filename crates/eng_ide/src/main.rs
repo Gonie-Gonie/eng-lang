@@ -1650,10 +1650,10 @@ fn base_completion_items() -> Vec<CompletionView> {
         .collect::<Vec<_>>();
     push_native_completion(&mut items, CompletionView {
         label: "class object".to_owned(),
-        insert: "class Construction {\n    name: String\n    u_value: Conductance [W/K]\n    validate {\n        u_value > 0 W/K\n    }\n    method summary() -> String = self.name\n}\n\nwall = Construction {\n    name = \"south_wall\"\n    u_value = 120 W/K\n}\n\nbetter_wall = wall with {\n    u_value = 100 W/K\n}"
+        insert: "use eng.building\n\nwall = Construction {\n    name = \"south_wall\"\n    u_value = 0.30 W/m2/K\n}\n\nbetter_wall = wall with {\n    u_value = 0.25 W/m2/K\n}"
             .to_owned(),
         insert_snippet: None,
-        detail: "class declaration, validation, method, object literal, and copy-with".to_owned(),
+        detail: "eng.building object literal, validation, method, and copy-with".to_owned(),
         kind: "snippet".to_owned(),
     });
     items
@@ -6792,6 +6792,7 @@ with {
         for required in [
             "promote json records",
             "eng.table",
+            "eng.building",
             "HeatRate",
             "Array[T]",
             "List[T]",
@@ -6817,7 +6818,9 @@ with {
             .iter()
             .find(|completion| completion.label == "class object")
             .expect("native IDE snippet");
-        assert!(snippet.insert.contains("validate"));
+        assert!(snippet.insert.contains("use eng.building"));
+        assert!(snippet.insert.contains("u_value = 0.30 W/m2/K"));
+        assert!(snippet.insert.contains("better_wall = wall with"));
         assert!(
             completions
                 .iter()

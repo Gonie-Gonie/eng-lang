@@ -161,6 +161,21 @@ E-UNC-ARGS-003        unsupported uncertainty option
 W-UNC-ARG-ALIAS       compatibility-only uncertainty argument name
 W-UNC-INDEPENDENCE-ASSUMED uncertainty propagation assumed independent inputs
 W-WITH-UNCERTAINTY-SEED-001 reproducible uncertainty sampling needs an explicit seed
+E-CLASS-OBJECT-001     object literal references an unknown class
+E-CLASS-OBJECT-002     object field is outside a class object literal
+E-CLASS-OBJECT-DUPLICATE-001 class object name conflicts with an existing binding
+E-CLASS-FIELD-MISSING-001 object literal omits a required class field
+E-CLASS-FIELD-UNKNOWN-001 object literal sets an undeclared class field
+E-CLASS-FIELD-TYPE-001 class field value has an incompatible type or quantity
+E-CLASS-FIELD-TYPE-002 class declaration uses an unknown field type
+E-CLASS-VALIDATION-001 class validation is not a supported comparison
+E-CLASS-VALIDATION-002 object value violates a class validation
+E-CLASS-METHOD-SELF-001 class method cannot resolve its direct self field
+E-CLASS-METHOD-RETURN-001 class method return does not match its declaration
+E-CLASS-METHOD-CALL-001 method call references an unknown object
+E-CLASS-METHOD-CALL-002 method call references an unknown class method
+E-CLASS-METHOD-CALL-003 zero-argument class method received arguments
+E-CLASS-COPY-001       copy-with references an unknown source object
 E-DOMAIN-CONTRACT-001  domain has no across variable
 E-DOMAIN-CONTRACT-002  domain has no through variable
 E-DOMAIN-CONTRACT-003  domain has no conservation contract

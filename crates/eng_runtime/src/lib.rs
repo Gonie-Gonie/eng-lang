@@ -24159,7 +24159,7 @@ mod tests {
         let output = run_file(&source_path, &build_root, &RunOptions::default()).expect("run");
         assert_eq!(
             output.stdout.trim(),
-            "Class objects: wall=120.0 W/K; better=100.0 W/K; building=Lab; summary=Lab"
+            "Class objects: wall=0.30 W/m2/K; better=0.25 W/m2/K; building=Lab; summary=Lab"
         );
 
         let result: Value = serde_json::from_str(&output.result_json).expect("result json");

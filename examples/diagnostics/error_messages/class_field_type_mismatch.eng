@@ -1,7 +1,7 @@
 class Construction {
-    u_value: Conductance [W/K]
+    conductance: Conductance [W/K]
 }
 
 wall = Construction {
-    u_value = 3 m
+    conductance = 3 m
 }

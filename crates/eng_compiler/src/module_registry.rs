@@ -696,6 +696,19 @@ mod tests {
                     .iter()
                     .any(|test| test.contains("run_file_executes_and_collects_native_case_results"))
         }));
+        assert!(registry.modules.iter().any(|module| {
+            module.name == "eng.building"
+                && module.status == "native_preview"
+                && module.backing == "bundled_source"
+                && module
+                    .artifacts
+                    .iter()
+                    .any(|artifact| artifact == "typed_payload.class_objects")
+                && module
+                    .examples
+                    .iter()
+                    .any(|example| example == "examples/official/19_class_object")
+        }));
         let net_module = registry
             .modules
             .iter()
@@ -744,7 +757,7 @@ mod tests {
     fn bundled_registry_distinguishes_public_api_modules() {
         let registry = bundled_module_registry().expect("bundled registry should parse");
 
-        for name in ["eng.path", "eng.net", "eng.uncertainty"] {
+        for name in ["eng.path", "eng.net", "eng.uncertainty", "eng.building"] {
             let module = registry
                 .modules
                 .iter()
@@ -752,7 +765,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{name} should be registered"));
             assert!(module.is_public_api(), "{name} should be public");
         }
-        for name in ["eng.building", "eng.system", "eng.ml"] {
+        for name in ["eng.system", "eng.ml"] {
             let module = registry
                 .modules
                 .iter()

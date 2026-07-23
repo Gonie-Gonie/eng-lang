@@ -7495,7 +7495,7 @@ impl<'a> SemanticTokenBuilder<'a> {
                         continue;
                     };
                     if is_identifier_label_token(line, index)
-                        || self.has_semantic_token_at_byte_range(
+                        || self.has_non_string_semantic_token_overlapping_byte_range(
                             line_index,
                             token_start,
                             index - token_start,
@@ -7513,6 +7513,28 @@ impl<'a> SemanticTokenBuilder<'a> {
                 }
             }
         }
+    }
+
+    fn has_non_string_semantic_token_overlapping_byte_range(
+        &self,
+        line: usize,
+        byte_start: usize,
+        byte_length: usize,
+    ) -> bool {
+        let Some(line_text) = self.lines.get(line).copied() else {
+            return false;
+        };
+        if byte_start + byte_length > line_text.len() {
+            return false;
+        }
+        let start = utf16_len(&line_text[..byte_start]);
+        let end = start + utf16_len(&line_text[byte_start..byte_start + byte_length]);
+        self.tokens.iter().any(|token| {
+            token.line == line
+                && token.token_type != "string"
+                && token.start < end
+                && start < token.start.saturating_add(token.length)
+        })
     }
 
     fn has_semantic_token_at_byte_range(
@@ -14816,7 +14838,7 @@ print "done"
                 "uncertainty compatibility alias {alias} must not be advertised globally"
             );
         }
-        for label in ["eng.path", "eng.net", "eng.uncertainty"] {
+        for label in ["eng.path", "eng.net", "eng.uncertainty", "eng.building"] {
             assert!(
                 completion_items
                     .iter()
@@ -14824,7 +14846,7 @@ print "done"
                 "public stdlib module {label} should be advertised"
             );
         }
-        for label in ["eng.building", "eng.system", "eng.ml"] {
+        for label in ["eng.system", "eng.ml"] {
             assert!(
                 !completion_items
                     .iter()
@@ -25495,19 +25517,19 @@ where {
     #[test]
     fn snapshot_marks_object_copy_with_semantic_modifiers() {
         let source = r#"class Construction {
-    u_value: Conductance [W/K]
+    conductance: Conductance [W/K]
 }
 
 wall = Construction {
-    u_value = 120 W/K
+    conductance = 120 W/K
 }
 
 better_wall = wall with {
-    u_value = 100 W/K
+    conductance = 100 W/K
 }
 
 copy_missing = nope with {
-    u_value = 90 W/K
+    conductance = 90 W/K
 }
 "#;
         let snapshot = snapshot_for_source(Path::new("object_copy_with_modifiers.eng"), source);
@@ -25629,7 +25651,7 @@ copy_missing = nope with {
     fn object_literal_completion_marks_required_and_default_fields() {
         let source = r#"class Construction {
     name: String
-    u_value: Conductance [W/K]
+    conductance: Conductance [W/K]
     thickness: Length [m] = 0.2 m
 }
 
@@ -25667,6 +25689,62 @@ wall = Construction {
         assert!(!completions
             .iter()
             .any(|completion| completion.label == "schema"));
+    }
+
+    #[test]
+    fn building_module_completion_exposes_imported_native_class_fields() {
+        let source = r#"use eng.building
+
+building = Construction {
+
+}
+"#;
+        let object_start_line = source
+            .lines()
+            .position(|line| line.contains("building = Construction {"))
+            .expect("Construction object literal");
+        let line = object_start_line + 1;
+        let report = check_source(
+            Path::new("building_module_completion.eng"),
+            source,
+            &CheckOptions::default(),
+        );
+        let completions = completion_items_at(&report, source, line, 0);
+
+        assert!(report
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "W-STDLIB-MODULE-PLANNED"));
+        assert!(completions.iter().any(|completion| {
+            completion.label == "name"
+                && completion
+                    .detail
+                    .contains("required String [-] from Construction")
+        }));
+        assert!(completions.iter().any(|completion| {
+            completion.label == "u_value"
+                && completion
+                    .detail
+                    .contains("required ThermalTransmittance [W/m2/K] from Construction")
+        }));
+        assert!(completions.iter().any(|completion| {
+            completion.label == "thickness"
+                && completion
+                    .detail
+                    .contains("default = 0.2 m Length [m] from Construction")
+        }));
+        let snapshot = snapshot_from_report_with_source(&report, Some(source));
+        assert_no_semantic_token_overlaps(&snapshot, "building_module_completion.eng");
+        assert!(snapshot.semantic_tokens.tokens.iter().any(|token| {
+            token.line == 0
+                && token.token_type == "namespace"
+                && semantic_token_source_text(source, token) == Some("eng.building")
+        }));
+        assert!(!snapshot.semantic_tokens.tokens.iter().any(|token| {
+            token.line == 0
+                && token.token_type == "variable"
+                && semantic_token_source_text(source, token) == Some("building")
+        }));
     }
 
     #[test]
@@ -25716,18 +25794,18 @@ wall_value = wall.
     #[test]
     fn snapshot_exposes_normalized_object_validation_results() {
         let source = r#"class Construction {
-    u_value: Conductance [W/K]
+    conductance: Conductance [W/K]
     validate {
-        u_value > 0 W/K
+        conductance > 0 W/K
     }
 }
 
 good = Construction {
-    u_value = 10 W/K
+    conductance = 10 W/K
 }
 
 bad = Construction {
-    u_value = 0 W/K
+    conductance = 0 W/K
 }
 "#;
         let snapshot = snapshot_for_source(Path::new("class_validation_snapshot.eng"), source);

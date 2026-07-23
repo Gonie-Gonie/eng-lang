@@ -5,16 +5,28 @@ It is for typed engineering library objects such as buildings, zones, and
 constructions. The runtime materializes these objects as immutable values; this
 scope does not include mutation, inheritance, or polymorphic dispatch.
 
+## Bundled Building Module
+
+```text
+use eng.building
+```
+
+This public native module loads the declarations in
+`stdlib/eng/building.eng`: `Construction`, `Zone`, `WeatherData`, and
+`Building`. The compiler, runtime, LSP, native IDE, and VS Code extension read
+the same class contracts. Projects can still declare their own classes without
+using this module.
+
 ## Class Declarations
 
 ```text
 class Construction {
     name: String
-    u_value: Conductance [W/K]
+    u_value: ThermalTransmittance [W/m2/K]
     thickness: Length [m] = 0.2 m
     validate {
         name != ""
-        u_value > 0 W/K
+        u_value > 0 W/m2/K
     }
 }
 ```
@@ -25,7 +37,8 @@ Fields without defaults are required in object literals.
 Supported field type categories:
 
 - built-in scalar/path types such as `String`, `Bool`, `Count`, and `Float`;
-- built-in quantity types such as `Length`, `Conductance`, and `HeatCapacity`;
+- built-in quantity types such as `Length`, `ThermalTransmittance`, and
+  `HeatCapacity`;
 - another declared class name for nested object references.
 
 ## Class Validations
@@ -33,11 +46,11 @@ Supported field type categories:
 ```text
 class Zone {
     name: String
-    capacity: HeatCapacity [J/K]
+    thermal_capacity: HeatCapacity [J/K]
     occupancy: Count = 1
     validate {
         name != ""
-        capacity > 0 J/K
+        thermal_capacity > 0 J/K
         occupancy >= 0
     }
 }
@@ -66,7 +79,7 @@ materialized receiver object.
 
 ```text
 better_wall = wall with {
-    u_value = 100 W/K
+    u_value = 0.25 W/m2/K
 }
 ```
 
@@ -80,7 +93,7 @@ from class defaults.
 ```text
 wall = Construction {
     name = "south_wall"
-    u_value = 120 W/K
+    u_value = 0.30 W/m2/K
 }
 ```
 
@@ -96,7 +109,7 @@ Nested objects use declared class types:
 ```text
 class Zone {
     name: String
-    capacity: HeatCapacity [J/K]
+    thermal_capacity: HeatCapacity [J/K]
 }
 
 class Building {
@@ -107,7 +120,7 @@ class Building {
 
 office = Zone {
     name = "office"
-    capacity = 120000 J/K
+    thermal_capacity = 120000 J/K
 }
 
 building = Building {
@@ -124,8 +137,9 @@ wall_u = wall.u_value
 ```
 
 Field access is type-checked and reads the materialized object value. The
-example above becomes a native `Conductance [W/K]` scalar that can be formatted,
-printed, serialized, and consumed by later supported scalar expressions.
+example above becomes a native `ThermalTransmittance [W/m2/K]` scalar that can
+be formatted, printed, serialized, and consumed by later supported scalar
+expressions.
 
 ## Static Module Objects
 
@@ -233,6 +247,8 @@ member completion and for fields inside an object literal or copy-with block.
 Current:
 
 - parser and AST support for `class` declarations;
+- source-backed `use eng.building` definitions for `Construction`, `Zone`,
+  `WeatherData`, and `Building`;
 - typed fields with default values;
 - object literals;
 - static import of top-level object literals and copy-with values;

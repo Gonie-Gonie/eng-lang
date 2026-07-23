@@ -170,7 +170,8 @@ separate.
   immutable runtime values, simple validation execution, direct
   `self.<field>` methods, copy-with values, field access, diagnostics,
   object-store/result/review serialization, IDE value inspection, and LSP
-  metadata.
+  metadata. `use eng.building` loads bundled `Construction`, `Zone`,
+  `WeatherData`, and `Building` declarations from one source-backed module.
 - Evidence: `examples/official/19_class_object`, diagnostics, report/IDE
   artifacts, and compiler/runtime/IDE tests.
 - Not included: mutation, inheritance, method arguments, broader method bodies,

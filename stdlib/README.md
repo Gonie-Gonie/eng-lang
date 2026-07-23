@@ -43,6 +43,7 @@ is still future work.
 | `eng.stats` | Compiler-checked TimeSeries summaries plus native `duration_above(series, threshold)` and `sum(series)` scalar values, JIT reductions, and report/review artifacts. |
 | `eng.review` | Review IR, risk/fallback, and semantic diff vocabulary. |
 | `eng.workflow` | Static/runtime RunPlan, run lock, dependency graph, rerun decisions, and workflow node status artifacts. |
+| `eng.building` | Bundled immutable `Construction`, `Zone`, `WeatherData`, and `Building` classes with native values, validation, copy-with, field access, and IDE inspection. |
 
 ## Additional Native, Planned, And Internal Boundaries
 
@@ -64,20 +65,20 @@ APIs unless a status document says so.
 | `eng.case` | Supported bounded native scope | Native template rendering and typed per-case calculations with explicit sequential or bounded parallel scheduling, deterministic worker slots, result/run manifests, calculation-hash/result-SHA resume, content-addressed local cache replay and repair, and fail/continue policy; automatic external-adapter dispatch remains planned. |
 | `eng.model` | Supported model-spec and predict-table scope | ModelSpec, FeatureSpec, TargetSpec, model-card, native prediction table, held-out error-estimate, prediction-manifest, metric, residual, and hash review vocabulary. |
 | `eng.uncertainty` | Native workflow support | Narrow uncertainty constructors, linear propagation metadata, sensor_std TimeSeries review metadata, probability/statistic validation, and report confidence-band artifacts; broad probabilistic propagation remains planned. |
-| `eng.building` | Planned | Building/Zone/Construction object vocabulary before simulation adapters. |
+| `eng.building` | Native immutable object scope | Source-backed `Construction`, `Zone`, `WeatherData`, and `Building` values; mutation, inheritance, polymorphism, and simulation adapters remain planned. |
 | `eng.system` | Internal target | Solver-facing adapters, not the public identity of stdlib. |
 | `eng.ml` | Internal | Data-driven modeling review vocabulary, target contracts, model specs, and model-card artifacts. |
 
 ## Module File Policy
 
-`stdlib/eng/*.eng` files currently define module boundaries. Each file must say
-whether its surface is supported compiler/runtime behavior, planned pure `.eng`
-helper vocabulary, or internal vocabulary. A module file is not by itself a
-claim that the behavior is importable or production-ready.
+`stdlib/eng/*.eng` files define module boundaries. Most are boundary notes;
+`stdlib/eng/building.eng` is an executable bundled source module loaded by
+`use eng.building`. A module file is not by itself a claim that every broader
+helper or adapter is importable or production-ready.
 
 ## Building Vocabulary Rule
 
-The first building examples should show typed objects and review artifacts:
+Building examples show typed objects and review artifacts:
 
 ```text
 Building

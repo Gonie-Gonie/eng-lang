@@ -1,65 +1,21 @@
-class Construction {
-    name: String
-    u_value: Conductance [W/K]
-    thickness: Length [m] = 0.2 m
-    validate {
-        name != ""
-        u_value > 0 W/K
-        thickness > 0 m
-    }
-    method summary() -> String = self.name
-}
-
-class Zone {
-    name: String
-    capacity: HeatCapacity [J/K]
-    occupancy: Count = 1
-    validate {
-        name != ""
-        capacity > 0 J/K
-        occupancy >= 0
-    }
-    method summary() -> String = self.name
-}
-
-class WeatherData {
-    source: String
-    temperature_column: String = "T_out"
-    solar_column: String = "solar"
-    validate {
-        source != ""
-        temperature_column != ""
-    }
-    method summary() -> String = self.source
-}
-
-class Building {
-    name: String
-    zone: Zone
-    envelope: Construction
-    weather: WeatherData
-    validate {
-        name != ""
-    }
-    method summary() -> String = self.name
-}
+use eng.building
 
 wall = Construction {
     name = "south_wall"
-    u_value = 120 W/K
+    u_value = 0.30 W/m2/K
 }
 
 better_wall = wall with {
-    u_value = 100 W/K
+    u_value = 0.25 W/m2/K
 }
 
 office = Zone {
     name = "office"
-    capacity = 120000 J/K
+    thermal_capacity = 120000 J/K
 }
 
 weather = WeatherData {
-    source = "weather.csv"
+    source_file = "weather.csv"
 }
 
 building = Building {
@@ -74,4 +30,4 @@ better_wall_u = better_wall.u_value
 building_name = building.name
 building_summary = building.summary()
 
-print "Class objects: wall={wall_u: .1 W/K}; better={better_wall_u: .1 W/K}; building={building_name}; summary={building_summary}"
+print "Class objects: wall={wall_u: .2 W/m2/K}; better={better_wall_u: .2 W/m2/K}; building={building_name}; summary={building_summary}"

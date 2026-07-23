@@ -17,7 +17,7 @@ implemented and tested without being part of the published release assets.
 | LSP/VS Code | Persistent stdio document sync, diagnostics, cancellable editor requests, direct protocol semantic tokens, and compiler-derived user-function, class-method, and structured built-in API signature help exist alongside compatibility CLI endpoints and optional VS Code source. | Implemented internal editor service, without a public cross-release compatibility guarantee. |
 | Uncertainty | Deterministic samples, diagnostics, propagation metadata, and histogram artifacts exist. | Internal track. |
 | Data-driven modeling | Train/test, metrics, model specs/cards, prediction manifests, parity/residual plots, and diagnostics exist. | Internal track. |
-| Class/domain objects | Typed fields/defaults, immutable native object values, simple validation execution, direct `self.<field>` methods, copy-with, field access, object-store/result/review evidence, and IDE/LSP support exist. | Narrow immutable object surface; no mutation, inheritance, argument methods, polymorphism, or simulation lowering. |
+| Class/domain objects | Typed fields/defaults, immutable native object values, simple validation execution, direct `self.<field>` methods, copy-with, field access, object-store/result/review evidence, IDE/LSP support, and source-backed `use eng.building` classes exist. | Narrow immutable object surface; no mutation, inheritance, argument methods, polymorphism, or simulation lowering. |
 
 ## Solver-Centered Detail
 
