@@ -106,7 +106,10 @@ and next cleanup action.
   expression, source, positional-argument, and named-argument spans, then
   regenerate each complete record from the rebased typed environment. Reuse is
   rejected when unspanned method, quantity/unit, sample-count, or propagation
-  metadata no longer matches.
+  metadata no longer matches. Native test and expectation tails are rebuilt
+  from parser-owned source records and the existing typed/schema environment;
+  test/assert/golden ownership plus complete expectation bindings, plans, spans,
+  and statuses must match the old report before new positions are accepted.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system

@@ -3127,7 +3127,7 @@ fn analyze_import_decl(import: &ImportDecl) -> ImportInfo {
     }
 }
 
-fn expectation_suite_binding(target: &str, index: usize) -> String {
+pub(crate) fn expectation_suite_binding(target: &str, index: usize) -> String {
     let slug = target
         .chars()
         .map(|character| {
@@ -3148,7 +3148,7 @@ fn expectation_suite_binding(target: &str, index: usize) -> String {
     format!("{slug}.expectations")
 }
 
-fn expectation_info(
+pub(crate) fn expectation_info(
     expectation: &ExpectationDecl,
     target: &str,
     diagnostics: &mut Vec<Diagnostic>,
@@ -3339,26 +3339,37 @@ fn expectation_child_span(parent: SourceSpan, start: usize, end: usize) -> Sourc
 }
 
 pub fn validate_expectation_plans(program: &mut SemanticProgram) -> Vec<Diagnostic> {
-    let target_schemas = program
-        .csv_promotions
+    validate_expectation_suite_records(
+        &mut program.expectation_suites,
+        &program.schemas,
+        &program.csv_promotions,
+        &program.db_reads,
+    )
+}
+
+pub(crate) fn validate_expectation_suite_records(
+    expectation_suites: &mut [ExpectationSuiteInfo],
+    schemas: &[SchemaInfo],
+    csv_promotions: &[CsvPromotion],
+    db_reads: &[DbReadInfo],
+) -> Vec<Diagnostic> {
+    let target_schemas = csv_promotions
         .iter()
         .map(|promotion| (promotion.binding.clone(), promotion.schema_name.clone()))
         .chain(
-            program
-                .db_reads
+            db_reads
                 .iter()
                 .map(|read| (read.binding.clone(), read.schema_name.clone())),
         )
         .collect::<HashMap<_, _>>();
-    let schemas = program
-        .schemas
+    let schemas = schemas
         .iter()
         .cloned()
         .map(|schema| (schema.name.clone(), schema))
         .collect::<HashMap<_, _>>();
     let mut diagnostics = Vec::new();
 
-    for suite in &mut program.expectation_suites {
+    for suite in expectation_suites {
         let schema = target_schemas
             .get(&suite.target)
             .and_then(|schema_name| schemas.get(schema_name));

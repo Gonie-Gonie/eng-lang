@@ -2429,6 +2429,117 @@ impl IncrementalRootSpanRebaser<'_> {
     }
 }
 
+fn rebuild_test_expectation_tail_metadata(
+    semantic: &SemanticProgram,
+    source: &str,
+) -> Option<(Vec<TestInfo>, Vec<ExpectationSuiteInfo>)> {
+    let parsed = parser::parse_source(source);
+    let mut tests = Vec::<TestInfo>::new();
+    let mut current_test_index = None;
+    let mut expectation_suites = Vec::<ExpectationSuiteInfo>::new();
+    let mut current_expectation_suite_index = None;
+    let mut diagnostics = Vec::new();
+
+    for item in parsed.items {
+        match item {
+            AstItem::Test(test) => {
+                if test.context != ParseContext::TopLevel || test.name.trim().is_empty() {
+                    return None;
+                }
+                tests.push(TestInfo {
+                    name: test.name,
+                    assertions: Vec::new(),
+                    goldens: Vec::new(),
+                    span: test.name_span.unwrap_or(test.span),
+                    line: test.line,
+                });
+                current_test_index = Some(tests.len() - 1);
+            }
+            AstItem::Assert(assertion) => {
+                if assertion.context != ParseContext::Test {
+                    continue;
+                }
+                let test = tests.get_mut(current_test_index?)?;
+                if assertion.left.is_empty()
+                    || assertion.operator.is_empty()
+                    || assertion.right.is_empty()
+                {
+                    return None;
+                }
+                test.assertions.push(AssertInfo {
+                    left: assertion.left,
+                    left_span: assertion.left_span,
+                    operator: assertion.operator,
+                    operator_span: assertion.operator_span,
+                    right: assertion.right,
+                    right_span: assertion.right_span,
+                    tolerance: assertion.tolerance,
+                    tolerance_span: assertion.tolerance_span,
+                    span: assertion.span,
+                    line: assertion.line,
+                });
+            }
+            AstItem::Golden(golden) => {
+                if golden.context != ParseContext::Test {
+                    continue;
+                }
+                let test = tests.get_mut(current_test_index?)?;
+                if golden.artifact.trim().is_empty() || golden.expected.trim().is_empty() {
+                    return None;
+                }
+                test.goldens.push(GoldenInfo {
+                    artifact: golden.artifact,
+                    expected: golden.expected,
+                    span: golden.artifact_span.unwrap_or(golden.span),
+                    line: golden.line,
+                });
+            }
+            AstItem::ExpectationSuite(suite) => {
+                let index = expectation_suites.len();
+                expectation_suites.push(ExpectationSuiteInfo {
+                    binding: semantic::expectation_suite_binding(&suite.target, index),
+                    target: suite.target,
+                    target_span: suite.target_span,
+                    expectations: Vec::new(),
+                    status: "compiled".to_owned(),
+                    span: suite.span,
+                    line: suite.line,
+                });
+                current_expectation_suite_index = Some(index);
+            }
+            AstItem::Expectation(expectation) => {
+                let suite_index = expectation
+                    .suite_line
+                    .and_then(|line| {
+                        expectation_suites
+                            .iter()
+                            .position(|suite| suite.line == line)
+                    })
+                    .or(current_expectation_suite_index)?;
+                let target = expectation_suites[suite_index].target.clone();
+                let info = semantic::expectation_info(&expectation, &target, &mut diagnostics);
+                expectation_suites[suite_index].expectations.push(info);
+            }
+            _ => {}
+        }
+    }
+    if !diagnostics.is_empty() {
+        return None;
+    }
+
+    if !semantic::validate_expectation_suite_records(
+        &mut expectation_suites,
+        &semantic.schemas,
+        &semantic.csv_promotions,
+        &semantic.db_reads,
+    )
+    .is_empty()
+    {
+        return None;
+    }
+    Some((tests, expectation_suites))
+}
+
 fn rebase_supported_workflow_tail_spans(
     report: &mut CheckReport,
     rebaser: &IncrementalRootSpanRebaser<'_>,
@@ -2466,8 +2577,6 @@ fn rebase_supported_workflow_tail_spans(
         || !semantic.component_assemblies.is_empty()
         || !semantic.classes.is_empty()
         || !semantic.class_objects.is_empty()
-        || !semantic.tests.is_empty()
-        || !semantic.expectation_suites.is_empty()
     {
         return None;
     }
@@ -2554,6 +2663,19 @@ fn rebase_supported_workflow_tail_spans(
         if uncertainty::uncertainty_info(&binding, typed_bindings).as_ref() != Some(info) {
             return None;
         }
+    }
+    if !semantic.tests.is_empty() || !semantic.expectation_suites.is_empty() {
+        let (previous_tests, previous_expectation_suites) =
+            rebuild_test_expectation_tail_metadata(semantic, rebaser.previous_source)?;
+        if semantic.tests != previous_tests
+            || semantic.expectation_suites != previous_expectation_suites
+        {
+            return None;
+        }
+        let (source_tests, source_expectation_suites) =
+            rebuild_test_expectation_tail_metadata(semantic, rebaser.source)?;
+        semantic.tests = source_tests;
+        semantic.expectation_suites = source_expectation_suites;
     }
     for promotion in &mut semantic.csv_promotions {
         rebase_schema_promotion_spans(
@@ -19262,6 +19384,189 @@ factor = 0.5
             recheck_sampling_block_incrementally(&stale_derived, previous_source, source,)
                 .is_none(),
             "stale unspanned uncertainty fields must reject reuse"
+        );
+    }
+
+    #[test]
+    fn incrementally_rechecks_sampling_blocks_before_unchanged_test_expectation_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "Q_value: HeatRate [kW] = 1 kW\n",
+            "test \"sampling quality\" {\n",
+            "    assert Q_value == 1 kW within 0.1 kW\n",
+            "    golden \"summary.csv\" matches file(\"golden/summary.csv\")\n",
+            "}\n",
+            "expect designs {\n",
+            "    load is monotonic\n",
+            "    load between 1 kW and 2 kW\n",
+            "    load >= 1 kW\n",
+            "}\n",
+            "print \"quality ready\"\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "Q_value: HeatRate [kW] = 1 kW\n",
+            "test \"sampling quality\" {\n",
+            "    assert Q_value == 1 kW within 0.1 kW\n",
+            "    golden \"summary.csv\" matches file(\"golden/summary.csv\")\n",
+            "}\n",
+            "expect designs {\n",
+            "    load is monotonic\n",
+            "    load between 1 kW and 2 kW\n",
+            "    load >= 1 kW\n",
+            "}\n",
+            "print \"quality ready\"\n",
+        );
+        let previous = check_source(
+            "incremental-sampling-test-expectation-tail.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        assert_eq!(previous.semantic_program.tests.len(), 1);
+        assert_eq!(previous.semantic_program.tests[0].assertions.len(), 1);
+        assert_eq!(previous.semantic_program.tests[0].goldens.len(), 1);
+        assert_eq!(previous.semantic_program.expectation_suites.len(), 1);
+        assert_eq!(
+            previous.semantic_program.expectation_suites[0]
+                .expectations
+                .len(),
+            3
+        );
+
+        let reused = recheck_sampling_block_incrementally(&previous, previous_source, source)
+            .expect("unchanged test and expectation tails should support checked rebuilding");
+        let fresh = check_source(
+            "incremental-sampling-test-expectation-tail.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            fresh.diagnostics.is_empty(),
+            "unexpected changed diagnostics: {:#?}",
+            fresh.diagnostics
+        );
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(
+            reused.semantic_program.tests[0].line,
+            previous.semantic_program.tests[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.tests[0].assertions[0].line,
+            previous.semantic_program.tests[0].assertions[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.tests[0].goldens[0].line,
+            previous.semantic_program.tests[0].goldens[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.expectation_suites[0].line,
+            previous.semantic_program.expectation_suites[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.expectation_suites[0].expectations[1]
+                .execution_plan
+                .as_ref()
+                .expect("between expectation plan")
+                .lower_bound()
+                .expect("between lower bound")
+                .span
+                .line,
+            previous.semantic_program.expectation_suites[0].expectations[1]
+                .execution_plan
+                .as_ref()
+                .expect("previous between expectation plan")
+                .lower_bound()
+                .expect("previous between lower bound")
+                .span
+                .line
+                + 1
+        );
+
+        let same_width_source = previous_source.replacen("seed = 42", "seed = 84", 1);
+        let same_width_reused =
+            recheck_sampling_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("same-width sampling edits should preserve test and expectation tails");
+        let same_width_fresh = check_source(
+            "incremental-sampling-test-expectation-tail.eng",
+            &same_width_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_tail = source.replacen("load >= 1 kW", "load > 1 kW", 1);
+        assert!(
+            recheck_sampling_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "a changed expectation tail must use full analysis"
+        );
+        let mut stale_test_span = previous.clone();
+        stale_test_span.semantic_program.tests[0].assertions[0]
+            .left_span
+            .as_mut()
+            .expect("assert left span")
+            .start += 1;
+        assert!(
+            recheck_sampling_block_incrementally(&stale_test_span, previous_source, source,)
+                .is_none(),
+            "stale test spans must reject reuse"
+        );
+        let mut stale_golden = previous.clone();
+        stale_golden.semantic_program.tests[0].goldens[0].expected =
+            "file(\"golden/other.csv\")".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_golden, previous_source, source,).is_none(),
+            "stale unspanned golden paths must reject reuse"
+        );
+        let mut stale_plan = previous.clone();
+        let ExpectationPlan::Between { lower, .. } =
+            stale_plan.semantic_program.expectation_suites[0].expectations[1]
+                .execution_plan
+                .as_mut()
+                .expect("stale between expectation plan")
+        else {
+            panic!("expected between plan");
+        };
+        lower.value += 1.0;
+        assert!(
+            recheck_sampling_block_incrementally(&stale_plan, previous_source, source,).is_none(),
+            "stale derived expectation plans must reject reuse"
         );
     }
 

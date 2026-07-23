@@ -38,7 +38,7 @@ embedding compiler logic in JavaScript.
   and stable-column schema policy edits can also retain a verified unchanged
   native workflow tail, including CSV/config promotions and native HTTP
   request/download, file-operation/process-run boundaries, and fully
-  revalidated uncertainty records
+  revalidated uncertainty plus native test/expectation records
 - quote/escape-aware call and workflow-option diagnostics, so commas, semicolons,
   parentheses, and arithmetic symbols inside strings do not become arguments,
   process `env` entries, or scalar operators
@@ -322,6 +322,10 @@ Native `copy`/`move`/`delete`/`mkdir` operations and `run command` records are
   source, positional-argument, and named-argument span, then regenerate the
   complete `UncertaintyInfo` from the rebased typed environment. Unspanned
   method, quantity/unit, sample-count, and propagation fields must match exactly.
+  Native test and expectation tails are rebuilt from parser-owned records rather
+  than span-shifted blindly. Complete test/assert/golden ownership, golden
+  expected paths, expectation suite bindings, typed plans, spans, and statuses
+  must reproduce from the old source before records at new positions are used.
 Invalid returns,
 side effects, additional root functions, changed imports or tail text, contract
 changes before a workflow tail, stale ownership, unsupported source-ranged tail

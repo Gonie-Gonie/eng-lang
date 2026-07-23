@@ -161,8 +161,12 @@ Editor
   expression, source, positional-argument, and named-argument span is checked.
   The compiler regenerates each complete uncertainty record from the moved
   typed environment, so changed text or stale method, unit, sample-count, and
-  propagation metadata selects full analysis. Sampling line movement uses full
-  analysis when static file imports are present.
+  propagation metadata selects full analysis. Unchanged native `test` and
+  `expect` blocks can also move after a supported edit. The editor reparses only
+  their metadata and requires complete test/assert/golden and expectation
+  ownership/plan/status equality before accepting the moved records; it does not
+  reuse a prior runtime test result. Sampling line movement uses full analysis
+  when static file imports are present.
   Redacted CLI
   values, runtime-dependent or invalid defaults,
   invalid returns, side effects, policies or nested blocks, additional root

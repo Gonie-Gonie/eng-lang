@@ -5407,6 +5407,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "native_ide_reuses_changed_sampling_block_analysis",
         "native_ide_reuses_sampling_blocks_before_file_process_tails",
         "native_ide_reuses_sampling_blocks_before_uncertainty_tails",
+        "native_ide_reuses_sampling_blocks_before_test_expectation_tails",
         "native_ide_incremental_analysis_rejects_stale_or_different_context",
         "native_ide_signature_help_uses_compiler_analysis_and_utf16_positions",
     ] {
@@ -6661,6 +6662,111 @@ mod tests {
             11
         );
         assert_eq!(propagation.propagation[0].source, "Q_coil_dist");
+    }
+
+    #[test]
+    fn native_ide_reuses_sampling_blocks_before_test_expectation_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let state = IdeState::default();
+        let path = Path::new("native_ide_sampling_test_expectation_tail_cache.eng");
+        let documents = Vec::new();
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "Q_value: HeatRate [kW] = 1 kW\n",
+            "test \"sampling quality\" {\n",
+            "    assert Q_value == 1 kW within 0.1 kW\n",
+            "    golden \"summary.csv\" matches file(\"golden/summary.csv\")\n",
+            "}\n",
+            "expect designs {\n",
+            "    load is monotonic\n",
+            "    load between 1 kW and 2 kW\n",
+            "    load >= 1 kW\n",
+            "}\n",
+            "print \"quality ready\"\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "Q_value: HeatRate [kW] = 1 kW\n",
+            "test \"sampling quality\" {\n",
+            "    assert Q_value == 1 kW within 0.1 kW\n",
+            "    golden \"summary.csv\" matches file(\"golden/summary.csv\")\n",
+            "}\n",
+            "expect designs {\n",
+            "    load is monotonic\n",
+            "    load between 1 kW and 2 kW\n",
+            "    load >= 1 kW\n",
+            "}\n",
+            "print \"quality ready\"\n",
+        );
+        assert_eq!(initial_source.len() + 2, source.len());
+
+        let initial = ide_analysis_report(&state, path, initial_source, &documents)
+            .expect("initial sampling test expectation analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached sampling test expectation analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, path, source, &documents)
+            .expect("changed sampling test expectation analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed sampling test expectation analysis")
+                .validated_at,
+            validated_at,
+            "test/expectation-tail reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.sample_generations[0].count, 12);
+        let test = &reused.semantic_program.tests[0];
+        assert_eq!(test.line, 9);
+        assert_eq!(test.assertions[0].line, 10);
+        assert_eq!(test.goldens[0].line, 11);
+        assert_eq!(test.goldens[0].expected, "file(\"golden/summary.csv\")");
+        let suite = &reused.semantic_program.expectation_suites[0];
+        assert_eq!(suite.line, 13);
+        assert_eq!(suite.status, "compiled");
+        assert_eq!(suite.expectations[1].line, 15);
+        assert_eq!(
+            suite.expectations[1]
+                .execution_plan
+                .as_ref()
+                .expect("between expectation plan")
+                .lower_bound()
+                .expect("between lower bound")
+                .span
+                .line,
+            15
+        );
     }
 
     #[test]

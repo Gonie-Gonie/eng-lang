@@ -183,8 +183,12 @@ review material. It is not a broad solver claim.
   source, positional-argument, and named-argument spans are validated and
   rebased. The compiler then regenerates each complete `UncertaintyInfo` from
   the rebased typed environment and requires exact equality for unspanned
-  method, quantity/unit, sample-count, and propagation fields. A third strict
-  path, `recheck_schema_block_incrementally`, reparses one root schema, its
+  method, quantity/unit, sample-count, and propagation fields. Native test and
+  expectation tails use a parser-only metadata rebuild: complete test names,
+  assert operands/operators/tolerances, golden artifact/expected paths, suite
+  ownership/bindings, and typed expectation plans/statuses must reproduce from
+  the old source before records are rebuilt at their new positions. A third
+  strict path, `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and
   complete column contract stay stable, changed constraint and missing-policy
@@ -208,6 +212,7 @@ review material. It is not a broad solver claim.
   text after a function, schema, or sampling block, function contract changes
   before a workflow tail, static file imports during function, schema, or sampling line movement,
   changed uncertainty tails, stale uncertainty spans or derived fields,
+  changed test/expectation tails or stale rebuilt records,
   remaining unsupported source-ranged tail families,
   sampling parameter-contract changes, nested sampling options, changed sample
   members embedded in larger suffix expressions, invalid

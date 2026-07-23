@@ -809,7 +809,14 @@ operations and process runs are also eligible after their operation/source/
   The compiler then regenerates each complete `UncertaintyInfo` from the rebased
   typed environment and requires exact equality, including unspanned method,
   quantity/unit, sample-count, and propagation fields. Changed uncertainty text,
-  stale spans, or stale derived fields therefore retain full analysis. Invalid
+  stale spans, or stale derived fields therefore retain full analysis. Native
+  test and expectation tails are reparsed without a full semantic check. The
+  parser-derived test/assert/golden records and expectation suite ownership are
+  validated against the complete old `TestInfo`/`ExpectationSuiteInfo` values;
+  expectation plans and statuses are revalidated with the existing schema
+  environment. Only exact matches are rebuilt at new positions, so stale golden
+  expected paths, suite bindings, plan values, spans, or statuses retain full
+  analysis. Invalid
 returns, side effects, additional root functions, changed imports, changed tail
 text, contract changes before a workflow tail, stale ownership, and unsupported
 source-ranged tail families retain full analysis. A third changed-block path

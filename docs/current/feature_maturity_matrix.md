@@ -335,12 +335,16 @@ separate.
   expression, source, positional-argument, and named-argument spans. Each
   complete `UncertaintyInfo` is then regenerated from the rebased typed
   environment and must match, including unspanned method, quantity/unit,
-  sample-count, and propagation fields.
+  sample-count, and propagation fields. Unchanged native test and expectation
+  tails are parsed without rerunning full semantic analysis. The old source must
+  reproduce complete `TestInfo` and schema-validated `ExpectationSuiteInfo`
+  records, including golden expected paths, suite ownership/bindings, plan
+  values/spans, and statuses, before the new-position records replace them.
   Invalid returns, side
   effects, additional root functions, changed imports, changed workflow-tail
   text, contract changes before a workflow tail, stale ownership, unsupported
-  source-ranged tail families, stale uncertainty spans or derived fields, and
-  unsupported block shapes reject the relevant path.
+  source-ranged tail families, stale uncertainty spans or derived fields, stale
+  test/expectation records, and unsupported block shapes reject the relevant path.
   A third `recheck_schema_block_incrementally` entry point first uses the
   compatibility `recheck_schema_block_and_scalar_suffix_incrementally` path for
   unchanged supported imports, exactly one root schema block, and only scalar
