@@ -1428,6 +1428,250 @@ pub(crate) fn rebuild_domain_tail_metadata(parsed: &ParsedProgram) -> Option<Vec
     diagnostics.is_empty().then_some(domains)
 }
 
+pub(crate) struct RebuiltConstTailMetadata {
+    pub(crate) consts: Vec<ConstInfo>,
+    pub(crate) expected_types: Vec<ExpectedType>,
+    pub(crate) typed_bindings: Vec<TypedBinding>,
+    pub(crate) hover_hints: Vec<HoverHint>,
+    pub(crate) type_infos: Vec<TypeInfo>,
+    pub(crate) unit_derivations: Vec<UnitDerivation>,
+}
+
+pub(crate) fn rebuild_const_tail_metadata(
+    parsed: &ParsedProgram,
+    program: &SemanticProgram,
+) -> Option<RebuiltConstTailMetadata> {
+    if program.consts.iter().any(|constant| {
+        !constant.span.is_root_source()
+            || !constant.type_span.is_root_source()
+            || !constant.expression_span.is_root_source()
+            || constant
+                .unit_span
+                .is_some_and(|span| !span.is_root_source())
+    }) {
+        return None;
+    }
+
+    let base_typed_bindings = program
+        .typed_bindings
+        .iter()
+        .filter(|binding| {
+            !program.consts.iter().any(|constant| {
+                constant.name == binding.name
+                    && constant.span == binding.span
+                    && constant.line == binding.line
+            })
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut rebuilt = RebuiltConstTailMetadata {
+        consts: Vec::new(),
+        expected_types: Vec::new(),
+        typed_bindings: Vec::new(),
+        hover_hints: Vec::new(),
+        type_infos: Vec::new(),
+        unit_derivations: Vec::new(),
+    };
+    let mut diagnostics = Vec::new();
+
+    for item in &parsed.items {
+        let AstItem::Const(declaration) = item else {
+            continue;
+        };
+        if declaration.context != ParseContext::TopLevel
+            || !declaration.name_span.is_root_source()
+            || !declaration.type_span.is_root_source()
+            || !declaration.expression_span.is_root_source()
+            || declaration
+                .unit_span
+                .is_some_and(|span| !span.is_root_source())
+        {
+            return None;
+        }
+
+        let mut typed_environment = base_typed_bindings
+            .iter()
+            .filter(|binding| {
+                binding.is_top_level
+                    && (!binding.span.is_root_source()
+                        || binding.span.start < declaration.name_span.start)
+            })
+            .cloned()
+            .chain(rebuilt.typed_bindings.iter().cloned())
+            .collect::<Vec<_>>();
+        let typed_environment_count = typed_environment.len();
+        let previous_const_count = rebuilt.consts.len();
+        let previous_expected_count = rebuilt.expected_types.len();
+        let previous_hover_count = rebuilt.hover_hints.len();
+        let previous_type_count = rebuilt.type_infos.len();
+        let previous_derivation_count = rebuilt.unit_derivations.len();
+        analyze_const_decl(
+            declaration,
+            &mut rebuilt.consts,
+            &mut diagnostics,
+            &mut rebuilt.expected_types,
+            &mut rebuilt.hover_hints,
+            &mut typed_environment,
+            &mut rebuilt.type_infos,
+            &mut rebuilt.unit_derivations,
+            &program.functions,
+            &program.args_blocks,
+        );
+        if rebuilt.consts.len() != previous_const_count + 1
+            || rebuilt.expected_types.len() != previous_expected_count + 1
+            || typed_environment.len() != typed_environment_count + 1
+            || rebuilt.hover_hints.len() != previous_hover_count + 1
+            || rebuilt.type_infos.len() != previous_type_count + 1
+            || rebuilt.unit_derivations.len() != previous_derivation_count + 1
+        {
+            return None;
+        }
+        rebuilt.typed_bindings.push(typed_environment.pop()?);
+    }
+
+    diagnostics.is_empty().then_some(rebuilt)
+}
+
+fn const_source_record_is_owned(
+    consts: &[ConstInfo],
+    name: &str,
+    span: SourceSpan,
+    line: usize,
+) -> bool {
+    consts
+        .iter()
+        .any(|constant| constant.name == name && constant.span == span && constant.line == line)
+}
+
+pub(crate) fn const_tail_metadata_matches_derived(
+    program: &SemanticProgram,
+    rebuilt: &RebuiltConstTailMetadata,
+) -> bool {
+    let record_count = rebuilt.consts.len();
+    program.consts == rebuilt.consts
+        && rebuilt.expected_types.len() == record_count
+        && rebuilt.typed_bindings.len() == record_count
+        && rebuilt.hover_hints.len() == record_count
+        && rebuilt.type_infos.len() == record_count
+        && rebuilt.unit_derivations.len() == record_count
+        && program
+            .expected_types
+            .iter()
+            .filter(|record| {
+                record.source == ExpectedTypeSource::ExplicitAnnotation
+                    && const_source_record_is_owned(
+                        &rebuilt.consts,
+                        &record.name,
+                        record.span,
+                        record.line,
+                    )
+            })
+            .count()
+            == record_count
+        && program
+            .typed_bindings
+            .iter()
+            .filter(|record| {
+                const_source_record_is_owned(
+                    &rebuilt.consts,
+                    &record.name,
+                    record.span,
+                    record.line,
+                )
+            })
+            .count()
+            == record_count
+        && program
+            .hover_hints
+            .iter()
+            .filter(|record| {
+                const_source_record_is_owned(
+                    &rebuilt.consts,
+                    &record.name,
+                    record.span,
+                    record.line,
+                )
+            })
+            .count()
+            == record_count
+        && program
+            .type_infos
+            .iter()
+            .filter(|record| {
+                record.source == TypeInfoSource::Const
+                    && const_source_record_is_owned(
+                        &rebuilt.consts,
+                        &record.name,
+                        record.span,
+                        record.line,
+                    )
+            })
+            .count()
+            == record_count
+        && program
+            .unit_derivations
+            .iter()
+            .filter(|record| {
+                rebuilt
+                    .consts
+                    .iter()
+                    .any(|constant| constant.name == record.name && constant.line == record.line)
+            })
+            .count()
+            == record_count
+        && rebuilt
+            .expected_types
+            .iter()
+            .all(|record| unique_semantic_record_index(&program.expected_types, record).is_some())
+        && rebuilt
+            .typed_bindings
+            .iter()
+            .all(|record| unique_semantic_record_index(&program.typed_bindings, record).is_some())
+        && rebuilt
+            .hover_hints
+            .iter()
+            .all(|record| unique_semantic_record_index(&program.hover_hints, record).is_some())
+        && rebuilt
+            .type_infos
+            .iter()
+            .all(|record| unique_semantic_record_index(&program.type_infos, record).is_some())
+        && rebuilt
+            .unit_derivations
+            .iter()
+            .all(|record| unique_semantic_record_index(&program.unit_derivations, record).is_some())
+}
+
+pub(crate) fn replace_const_tail_metadata(
+    program: &mut SemanticProgram,
+    rebuilt: RebuiltConstTailMetadata,
+) -> Option<()> {
+    if !const_tail_metadata_matches_derived(program, &rebuilt) {
+        return None;
+    }
+    for record in rebuilt.expected_types {
+        let index = unique_semantic_record_index(&program.expected_types, &record)?;
+        program.expected_types[index] = record;
+    }
+    for record in rebuilt.typed_bindings {
+        let index = unique_semantic_record_index(&program.typed_bindings, &record)?;
+        program.typed_bindings[index] = record;
+    }
+    for record in rebuilt.hover_hints {
+        let index = unique_semantic_record_index(&program.hover_hints, &record)?;
+        program.hover_hints[index] = record;
+    }
+    for record in rebuilt.type_infos {
+        let index = unique_semantic_record_index(&program.type_infos, &record)?;
+        program.type_infos[index] = record;
+    }
+    for record in rebuilt.unit_derivations {
+        let index = unique_semantic_record_index(&program.unit_derivations, &record)?;
+        program.unit_derivations[index] = record;
+    }
+    program.consts = rebuilt.consts;
+    Some(())
+}
+
 pub(crate) fn rebuild_function_tail_metadata(
     parsed: &ParsedProgram,
     program: &SemanticProgram,

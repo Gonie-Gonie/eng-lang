@@ -218,7 +218,12 @@ review material. It is not a broad solver claim.
   environment is then rebuilt and revalidated at the new positions. The changed
   stable-contract function path may retain later unchanged root functions under
   this rule. Changed or stale function tails and root function records with
-  ambiguous source ownership use full analysis. A third strict path,
+  ambiguous source ownership use full analysis. Later root top-level `const`
+  tails are also reanalyzed instead of shifted: complete `ConstInfo`, expected,
+  typed, hover, type, and unit records must reproduce from the old source before
+  records rebuilt at new positions are accepted. Changed or stale const tails,
+  stale parallel records, and import-owned const metadata use full analysis. A
+  third strict path,
   `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and
@@ -248,6 +253,7 @@ review material. It is not a broad solver claim.
   changed class/object tails or stale class/object records,
   changed domain tails or stale domain records,
   changed or stale pure-function tails,
+  changed or stale const tails or import-owned const records,
   changed or stale state-space type/system/vector/operator tails,
   changed system tails or stale system/vector/operator/parallel records,
   changed component tails or stale template/instance/connection/assembly

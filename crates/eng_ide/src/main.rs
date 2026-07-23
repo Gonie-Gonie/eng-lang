@@ -5415,6 +5415,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "native_ide_reuses_sampling_blocks_before_state_space_system_tails",
         "native_ide_reuses_sampling_blocks_before_component_assembly_tails",
         "native_ide_reuses_changed_blocks_before_function_tails",
+        "native_ide_reuses_changed_blocks_before_const_tails",
         "native_ide_incremental_analysis_rejects_stale_or_different_context",
         "native_ide_signature_help_uses_compiler_analysis_and_utf16_positions",
     ] {
@@ -7457,6 +7458,91 @@ mod tests {
             .iter()
             .flat_map(|function| &function.locals)
             .all(|local| local.status == "typed"));
+    }
+
+    #[test]
+    fn native_ide_reuses_changed_blocks_before_const_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let state = IdeState::default();
+        let path = Path::new("native_ide_sampling_const_tail_cache.eng");
+        let documents = Vec::new();
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "const baseline: HeatRate [W] = 1 kW\n",
+            "const factor: Ratio [1] = 0.5\n",
+            "const scaled: HeatRate [W] = baseline * factor\n",
+            "print \"const tail ready\"\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "const baseline: HeatRate [W] = 1 kW\n",
+            "const factor: Ratio [1] = 0.5\n",
+            "const scaled: HeatRate [W] = baseline * factor\n",
+            "print \"const tail ready\"\n",
+        );
+
+        let initial = ide_analysis_report(&state, path, initial_source, &documents)
+            .expect("initial sampling const-tail analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached sampling const-tail analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, path, source, &documents)
+            .expect("changed sampling const-tail analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed sampling const-tail analysis")
+                .validated_at,
+            validated_at,
+            "const-tail reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.sample_generations[0].count, 12);
+        assert_eq!(
+            reused
+                .semantic_program
+                .consts
+                .iter()
+                .map(|constant| (constant.name.as_str(), constant.line))
+                .collect::<Vec<_>>(),
+            vec![("baseline", 9), ("factor", 10), ("scaled", 11)]
+        );
+        assert_eq!(
+            reused.semantic_program.consts[2].expression,
+            "baseline * factor"
+        );
     }
 
     #[test]

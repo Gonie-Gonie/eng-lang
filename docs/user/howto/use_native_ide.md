@@ -133,7 +133,11 @@ Editor
   moves supported downstream spans and line metadata before replacing the
   function metadata. Later root pure functions are reconstructed from complete
   headers, parameter contracts, ordered locals, inferred local types, returns,
-  spans, and lines, then revalidated together. This includes unchanged native
+  spans, and lines, then revalidated together. Later root top-level `const`
+  declarations are likewise reanalyzed in source order. Their complete const,
+  expected-type, typed-binding, hover, type-info, and unit-derivation records
+  must match the prior report before the editor accepts rebuilt records at new
+  positions. This includes unchanged native
   HTTP requests and downloads: their request binding, URL, and owner line metadata moves only
   after the old and new source slices match, and attached `with` options follow
   the same checked tail. Unchanged `copy`, `move`, `delete`, `mkdir`, and
@@ -182,10 +186,11 @@ Editor
   templates, parameters, inputs, ports, local expressions/equations, constructor
   instances/arguments, connections, and complete assembly graph metadata can
   move under the same exact reconstruction rule. Function tails force the same
-  old-report reconstruction even for same-width sampling edits. Root functions
-  with ambiguous source ownership, import-owned class/object/domain/state-space/
-  component definitions, changed or stale function/component tails, and sampling
-  line movement with static file imports use full analysis.
+  old-report reconstruction even for same-width sampling edits; root const tails
+  force the same check. Root functions with ambiguous source ownership,
+  import-owned const/class/object/domain/state-space/component definitions,
+  changed or stale function/const/component tails, and sampling line movement
+  with static file imports use full analysis.
   Redacted CLI
   values, runtime-dependent or invalid defaults,
   invalid returns, side effects, policies or nested blocks, functions outside

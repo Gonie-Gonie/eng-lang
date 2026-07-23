@@ -28,6 +28,12 @@ The documentation plans in `EngLang_Documentation_Reorganization_and_User_Guide_
 | Editor visual comparison | `dev.bat editor-visual-compare <capture-dir>` | Compares supplied Light/Dark/native captures with accepted baselines using fixed dimensions, RGB thresholds, summary JSON, and generated diff PNGs. |
 | Package smoke | `dev.bat package-smoke` | Validates the portable public package path. Workflow fixtures stay in workflow smoke until promoted. |
 
+The LSP/editor and native IDE gates also exercise changed function, schema, and
+sampling blocks before unchanged root `const` workflow tails. They require a
+fresh-equivalent `ConstInfo` plus expected-type, typed-binding, hover, type-info,
+and unit-derivation records, verify same-width stale-report fallback, and retain
+full analysis for changed or import-owned const tails.
+
 ## Editor Visual Acceptance
 
 `tools/editor-acceptance` keeps a user-data-free VS Code workspace, a bounded

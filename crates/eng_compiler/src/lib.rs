@@ -849,9 +849,10 @@ pub fn recheck_args_block_and_scalar_suffix_incrementally(
 /// the function's public name, parameter contracts, and return contract to remain stable, then
 /// validates and rebases supported downstream compiler spans before replacing the function body.
 /// Later root pure functions are reconstructed from parser-owned headers, parameters, locals, and
-/// returns, then revalidated together before their complete metadata is accepted at new positions.
-/// Unsupported source-ranged workflow families, diagnostics, stale metadata, or any changed tail
-/// text return `None` for a normal full check.
+/// returns. Later root `const` declarations are reanalyzed with their expected-type, typed-binding,
+/// hover, type-info, and unit-derivation records. Imported const metadata, unsupported source-ranged
+/// workflow families, diagnostics, stale metadata, or any changed tail text return `None` for a
+/// normal full check.
 pub fn recheck_function_block_incrementally(
     report: &CheckReport,
     previous_source: &str,
@@ -1104,9 +1105,11 @@ fn recheck_function_block_with_unchanged_workflow_tail_incrementally(
 /// form where every line outside the schema block is unchanged. The workflow-tail form requires
 /// the schema name and complete column contract to remain stable, then replaces changed constraint
 /// and missing-policy execution plans while validating and rebasing supported downstream compiler
-/// spans. Later root pure functions are reconstructed and revalidated from parser-owned source.
-/// Unsupported source-ranged workflow families, diagnostics, stale metadata, changed column
-/// contracts, or any changed tail text return `None` for a normal full check.
+/// spans. Later root pure functions are reconstructed and revalidated from parser-owned source;
+/// later root `const` declarations and all five parallel typing records are reanalyzed as a unit.
+/// Imported const metadata, unsupported source-ranged workflow families, diagnostics, stale
+/// metadata, changed column contracts, or any changed tail text return `None` for a normal full
+/// check.
 pub fn recheck_schema_block_incrementally(
     report: &CheckReport,
     previous_source: &str,
@@ -1386,11 +1389,12 @@ fn recheck_schema_block_with_unchanged_workflow_tail_incrementally(
 /// and bound values may change width. Token-free blank or comment lines may also be inserted or
 /// removed inside the block when the report has no static file imports. Exact root-source spans and
 /// line metadata in the supported unchanged workflow tail are rebased by the resulting deltas. Root
-/// pure functions, state-space type blocks, scalar systems, state-space vectors, linear operators,
-/// component templates, constructor instances, connections, and assembly graphs are rebuilt from
-/// parser-owned source and derived metadata instead of being shifted blindly.
-/// Unsupported source-ranged workflow families, any ownership, parameter-contract, source-span,
-/// diagnostic, or stale-report ambiguity return None for a normal full check.
+/// `const` declarations with their five parallel typing records, pure functions, state-space type
+/// blocks, scalar systems, state-space vectors, linear operators, component templates, constructor
+/// instances, connections, and assembly graphs are rebuilt from parser-owned source and derived
+/// metadata instead of being shifted blindly. Imported const metadata, unsupported source-ranged
+/// workflow families, any ownership, parameter-contract, source-span, diagnostic, or stale-report
+/// ambiguity return `None` for a normal full check.
 pub fn recheck_sampling_block_incrementally(
     report: &CheckReport,
     previous_source: &str,
@@ -1580,9 +1584,15 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
         .functions
         .iter()
         .any(|function| function.line >= previous_tail_line);
+    let has_const_tail = report
+        .semantic_program
+        .consts
+        .iter()
+        .any(|constant| constant.line >= previous_tail_line);
     if previous_tail_offset != source_tail_offset
         || previous_tail_line != source_tail_line
         || has_function_tail
+        || has_const_tail
     {
         let rebaser = IncrementalRootSpanRebaser {
             previous_source,
@@ -2579,6 +2589,9 @@ fn rebase_supported_workflow_tail_spans(
     rebaser: &IncrementalRootSpanRebaser<'_>,
 ) -> Option<()> {
     let semantic = &report.semantic_program;
+    let rebuild_const_tail = semantic.consts.iter().any(|constant| {
+        constant.span.is_root_source() && constant.line >= rebaser.previous_tail_line
+    });
     let rebuild_function_tail = semantic.functions.iter().any(|function| {
         function.span.is_root_source() && function.line >= rebaser.previous_tail_line
     });
@@ -2597,10 +2610,11 @@ fn rebase_supported_workflow_tail_spans(
             .imports
             .iter()
             .any(|item| item.line >= rebaser.previous_tail_line)
-        || semantic
-            .consts
-            .iter()
-            .any(|item| item.line >= rebaser.previous_tail_line)
+        || (!rebuild_const_tail
+            && semantic
+                .consts
+                .iter()
+                .any(|item| item.line >= rebaser.previous_tail_line))
         || (!rebuild_function_tail
             && semantic
                 .functions
@@ -2660,13 +2674,21 @@ fn rebase_supported_workflow_tail_spans(
     {
         return None;
     }
-    let previous_tail_program = (rebuild_function_tail
+    let previous_tail_program = (rebuild_const_tail
+        || rebuild_function_tail
         || rebuild_class_tail
         || rebuild_domain_tail
         || rebuild_state_space_type_tail
         || rebuild_system_tail
         || rebuild_component_tail)
         .then(|| parser::parse_source(rebaser.previous_source));
+    if rebuild_const_tail {
+        let rebuilt =
+            semantic::rebuild_const_tail_metadata(previous_tail_program.as_ref()?, semantic)?;
+        if !semantic::const_tail_metadata_matches_derived(semantic, &rebuilt) {
+            return None;
+        }
+    }
     if rebuild_function_tail {
         let functions =
             semantic::rebuild_function_tail_metadata(previous_tail_program.as_ref()?, semantic)?;
@@ -2729,6 +2751,24 @@ fn rebase_supported_workflow_tail_spans(
         rebaser.rebase_with_line(&mut declaration.expression_span, &mut declaration.line)?;
     }
     let semantic = &mut report.semantic_program;
+    for constant in &mut semantic.consts {
+        rebaser.rebase_matching_with_line(
+            &mut constant.span,
+            &constant.name,
+            &mut constant.line,
+        )?;
+        rebaser.rebase_matching(&mut constant.type_span, &constant.type_name)?;
+        rebaser.rebase_optional_matching(&mut constant.unit_span, constant.unit.as_deref())?;
+        rebaser.rebase_matching(&mut constant.expression_span, &constant.expression)?;
+        if constant.type_span.line != constant.line
+            || constant
+                .unit_span
+                .is_some_and(|span| span.line != constant.line)
+            || constant.expression_span.line != constant.line
+        {
+            return None;
+        }
+    }
     for binding in &mut semantic.typed_bindings {
         rebaser.rebase_matching_with_line(&mut binding.span, &binding.name, &mut binding.line)?;
     }
@@ -2764,7 +2804,8 @@ fn rebase_supported_workflow_tail_spans(
     for derivation in &mut semantic.unit_derivations {
         rebaser.rebase_line(&mut derivation.line)?;
     }
-    if rebuild_function_tail
+    if rebuild_const_tail
+        || rebuild_function_tail
         || rebuild_class_tail
         || rebuild_domain_tail
         || rebuild_state_space_type_tail
@@ -2774,6 +2815,10 @@ fn rebase_supported_workflow_tail_spans(
         let parsed = parser::parse_source(rebaser.source);
         if rebuild_function_tail {
             semantic.functions = semantic::rebuild_function_tail_metadata(&parsed, semantic)?;
+        }
+        if rebuild_const_tail {
+            let rebuilt = semantic::rebuild_const_tail_metadata(&parsed, semantic)?;
+            semantic::replace_const_tail_metadata(semantic, rebuilt)?;
         }
         if rebuild_class_tail {
             let (classes, class_objects) =
@@ -21343,6 +21388,252 @@ factor = 0.5
         );
         assert_fresh_equivalent(&reused_schema, &fresh_schema, schema_source);
         assert_eq!(reused_schema.semantic_program.functions[0].line, 9);
+    }
+
+    #[test]
+    fn incrementally_rechecks_changed_blocks_before_unchanged_const_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "const baseline: HeatRate [W] = 1 kW\n",
+            "const factor: Ratio [1] = 0.5\n",
+            "const scaled: HeatRate [W] = baseline * factor\n",
+            "print \"const tail ready\"\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "const baseline: HeatRate [W] = 1 kW\n",
+            "const factor: Ratio [1] = 0.5\n",
+            "const scaled: HeatRate [W] = baseline * factor\n",
+            "print \"const tail ready\"\n",
+        );
+        let previous = check_source(
+            "incremental-sampling-const-tail.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        assert_eq!(previous.semantic_program.consts.len(), 3);
+        let rebuilt = semantic::rebuild_const_tail_metadata(
+            &parser::parse_source(previous_source),
+            &previous.semantic_program,
+        )
+        .expect("old-source const metadata should rebuild exactly");
+        assert!(semantic::const_tail_metadata_matches_derived(
+            &previous.semantic_program,
+            &rebuilt,
+        ));
+
+        let reused = recheck_sampling_block_incrementally(&previous, previous_source, source)
+            .expect("unchanged root const tails should support checked rebuilding");
+        let fresh = check_source(
+            "incremental-sampling-const-tail.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(
+            reused
+                .semantic_program
+                .consts
+                .iter()
+                .map(|constant| constant.line)
+                .collect::<Vec<_>>(),
+            vec![9, 10, 11]
+        );
+        for name in ["baseline", "factor", "scaled"] {
+            let constant = reused
+                .semantic_program
+                .consts
+                .iter()
+                .find(|constant| constant.name == name)
+                .expect("rebuilt const");
+            assert!(reused.semantic_program.expected_types.iter().any(|record| {
+                record.name == name && record.span == constant.span && record.line == constant.line
+            }));
+            assert!(reused.semantic_program.typed_bindings.iter().any(|record| {
+                record.name == name && record.span == constant.span && record.line == constant.line
+            }));
+            assert!(reused.semantic_program.hover_hints.iter().any(|record| {
+                record.name == name && record.span == constant.span && record.line == constant.line
+            }));
+            assert!(reused.semantic_program.type_infos.iter().any(|record| {
+                record.name == name && record.span == constant.span && record.line == constant.line
+            }));
+            assert!(reused
+                .semantic_program
+                .unit_derivations
+                .iter()
+                .any(|record| record.name == name && record.line == constant.line));
+        }
+
+        let same_width_source = previous_source.replacen("seed = 42", "seed = 84", 1);
+        let same_width_reused =
+            recheck_sampling_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("same-width sampling edits should preserve const tails");
+        let same_width_fresh = check_source(
+            "incremental-sampling-const-tail.eng",
+            &same_width_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_tail = source.replacen("factor: Ratio [1] = 0.5", "factor: Ratio [1] = 0.6", 1);
+        assert!(
+            recheck_sampling_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "changed const tails must use full analysis"
+        );
+        let mut stale_const = previous.clone();
+        stale_const.semantic_program.consts[1].dimension = "Length".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(
+                &stale_const,
+                previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "stale const metadata must reject same-width reuse"
+        );
+        let mut stale_parallel = previous.clone();
+        let factor_line = stale_parallel.semantic_program.consts[1].line;
+        stale_parallel
+            .semantic_program
+            .type_infos
+            .iter_mut()
+            .find(|record| record.name == "factor" && record.line == factor_line)
+            .expect("factor type info")
+            .canonical_unit = "m".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(
+                &stale_parallel,
+                previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "stale const parallel metadata must reject same-width reuse"
+        );
+        let mut import_owned_const = previous.clone();
+        import_owned_const.semantic_program.consts[0].span.source_id =
+            SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(&import_owned_const, previous_source, source,)
+                .is_none(),
+            "root const tails with import-owned spans must retain full analysis"
+        );
+
+        let previous_function_source = concat!(
+            "fn identity(value: HeatRate [W]) -> HeatRate [W] {\n",
+            "    result = value\n",
+            "    return result\n",
+            "}\n",
+            "const baseline: HeatRate [W] = 1 kW\n",
+            "print \"function const tail ready\"\n",
+        );
+        let function_source = concat!(
+            "fn identity(value: HeatRate [W]) -> HeatRate [W] {\n",
+            "    adjusted = value\n",
+            "    result = adjusted\n",
+            "    return result\n",
+            "}\n",
+            "const baseline: HeatRate [W] = 1 kW\n",
+            "print \"function const tail ready\"\n",
+        );
+        let previous_function = check_source(
+            "incremental-function-const-tail.eng",
+            previous_function_source,
+            &CheckOptions::default(),
+        );
+        let reused_function = recheck_function_block_incrementally(
+            &previous_function,
+            previous_function_source,
+            function_source,
+        )
+        .expect("a stable changed function should preserve a later root const");
+        let fresh_function = check_source(
+            "incremental-function-const-tail.eng",
+            function_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused_function, &fresh_function, function_source);
+        assert_eq!(reused_function.semantic_program.consts[0].line, 6);
+
+        let previous_schema_source = concat!(
+            "schema Measurements {\n",
+            "    value: Length [m]\n",
+            "    constraints {\n",
+            "        value >= 0 m\n",
+            "    }\n",
+            "}\n",
+            "const offset: Length [m] = 1 m\n",
+            "print \"schema const tail ready\"\n",
+        );
+        let schema_source = concat!(
+            "schema Measurements {\n",
+            "    value: Length [m]\n",
+            "    constraints {\n",
+            "        value >= 0 m\n",
+            "        value <= 10 m\n",
+            "    }\n",
+            "}\n",
+            "const offset: Length [m] = 1 m\n",
+            "print \"schema const tail ready\"\n",
+        );
+        let previous_schema = check_source(
+            "incremental-schema-const-tail.eng",
+            previous_schema_source,
+            &CheckOptions::default(),
+        );
+        let reused_schema = recheck_schema_block_incrementally(
+            &previous_schema,
+            previous_schema_source,
+            schema_source,
+        )
+        .expect("a stable schema contract should preserve a later root const");
+        let fresh_schema = check_source(
+            "incremental-schema-const-tail.eng",
+            schema_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused_schema, &fresh_schema, schema_source);
+        assert_eq!(reused_schema.semantic_program.consts[0].line, 8);
     }
 
     #[test]

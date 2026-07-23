@@ -411,7 +411,11 @@ separate.
   spans and line metadata. Root pure-function tails are reconstructed from
   complete declarations and revalidated as one signature environment; a
   function tail also forces old-report verification for same-width sampling
-  edits. Root component tails are reconstructed rather than shifted: templates,
+  edits. Root top-level `const` tails are reanalyzed from complete declarations;
+  `ConstInfo` and the expected/typed/hover/type/unit records must reproduce from
+  the old report before complete records at new positions are accepted. A const
+  tail likewise forces same-width sampling edits through old-report verification.
+  Root component tails are reconstructed rather than shifted: templates,
   parameters, inputs, ports, local expressions/equations,
   constructor instances/arguments, connections, and the complete assembly
   domain, boundary, equation, variable, solver, and residual-graph records must
@@ -420,7 +424,8 @@ separate.
   Invalid sampling specifications, warning-producing
   compatibility aliases, nested option objects, changed compound sample-member
   expressions, static file imports during line movement, changed or stale
-  function or component tails, ambiguous root-function or import-owned component ownership,
+  function, const, or component tails, ambiguous root-function ownership, or
+  import-owned const/component ownership,
   unsupported source-ranged tail families, parameter-contract edits, and changed
   workflow statements use full analysis.
   Axis metadata is rebuilt and cache records are rekeyed

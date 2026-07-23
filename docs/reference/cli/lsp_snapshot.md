@@ -802,6 +802,14 @@ statuses, spans, and lines are revalidated together against importable constants
 and the complete function-signature environment. A changed stable-contract
 function can therefore retain later unchanged functions without shifting their
 metadata blindly.
+The common workflow-tail validator also reparses and semantically analyzes every
+later root top-level `const`. It accepts the new positions only when the old
+source reproduces the exact `ConstInfo`, `ExpectedType`, `TypedBinding`,
+`HoverHint`, `TypeInfo`, and `UnitDerivation` records, including name, type, unit,
+expression, span, and line ownership. Later constants resolve against constants
+already rebuilt in source order. Changed const text, stale primary or parallel
+records, and any import-owned const metadata retain full analysis. This rule is
+shared by the integrated function, schema, and sampling changed-block paths.
 Supported unchanged tails include native HTTP requests and downloads: request
 binding/URL spans and download URL/owner lines are validated against both
 sources and rebased with attached `with` and dependency metadata. Query/header
@@ -877,7 +885,7 @@ and token-free blank/comment insertion or removal inside the block validate and
 rebase supported downstream root-source spans and line metadata. Sampling line
 movement requires a root-only source registry. Root pure-function tails are
 rebuilt and revalidated from complete declarations; same-width sampling edits
-also verify the old function metadata before reuse. Root component tails are
+also verify old function and root-const metadata before reuse. Root component tails are
 rebuilt from parser-owned source instead of shifted: templates, parameters,
 inputs,
 ports, local expressions/equations, constructor instances/arguments,
@@ -908,7 +916,7 @@ paths are considered. Args, one pure scalar function, one schema, and one native
 sampling owner plus flat `with` block are the supported multi-line changed-block
 parses. Stable function contracts, stable schema column contracts for policy
 edits, and stable sampling parameter contracts can retain an unchanged supported
-workflow tail, including later verified root pure functions. Schema
+workflow tail, including later verified root pure functions and root constants. Schema
 column-contract changes before promotions, changed
 workflow-tail text, changed compound sample-member expressions, token-bearing
 parameter-shape changes, remaining unsupported span families, static-import line rebasing,

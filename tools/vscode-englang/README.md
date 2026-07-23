@@ -39,9 +39,10 @@ embedding compiler logic in JavaScript.
   native workflow tail, including CSV/config promotions and native HTTP
   request/download, file-operation/process-run boundaries, and fully
   revalidated uncertainty, native test/expectation records, and rebuilt
-  class/class-object, root-domain, standalone state-space type, plus pure
-  root-system, complete state-space vector/operator, and root component
-  template/instance/connection/assembly metadata
+  root `const` plus expected/typed/hover/type/unit records, class/class-object,
+  root-domain, standalone state-space type, plus pure root-system, complete
+  state-space vector/operator, and root component template/instance/connection/
+  assembly metadata
 - quote/escape-aware call and workflow-option diagnostics, so commas, semicolons,
   parentheses, and arithmetic symbols inside strings do not become arguments,
   process `env` entries, or scalar operators
@@ -319,6 +320,11 @@ functions are reconstructed from complete parser-owned headers, parameter
 contracts, ordered locals, inferred local types, returns, spans, and lines,
 then revalidated together. A changed stable-contract function can therefore
 retain later unchanged functions without trusting shifted metadata. Unchanged
+root top-level `const` tails are semantically rebuilt in source order with their
+complete `ConstInfo`, expected-type, typed-binding, hover, type-info, and
+unit-derivation records. Changed const text, stale primary or parallel records,
+and reports containing import-owned const metadata select full analysis.
+Unchanged
 native HTTP request binding/URL spans and download URL/owner lines are included, with
 attached `with` and dependency metadata; unspanned query/header values and
 download targets remain eligible only while every outside line is byte-exact.
@@ -389,7 +395,8 @@ case/model/prediction/write/DB ownership. Variable-width method/count/seed/bound
 edits and token-free blank/comment insertion or removal inside the block
 validate and rebase supported root-source tail spans and line metadata. Root
 pure-function tails are reconstructed and revalidated even for same-width
-sampling edits, so stale function metadata cannot bypass the old-report check.
+sampling edits; root const tails force the same old-report verification, so
+stale function or const metadata cannot bypass the check.
 Sampling line movement requires a root-only source registry. Remaining unsupported
 source-ranged tail families, static file imports during line movement,
 parameter-contract edits, changed workflow statements, diagnostics, or

@@ -91,7 +91,11 @@ and next cleanup action.
   Sampling edits can do the same when their outside lines and sampling
   parameter contract remain stable. Supported downstream root-source spans and
   line metadata are validated and rebased for variable-width edits and
-  token-free blank/comment insertion or removal inside the block. This
+  token-free blank/comment insertion or removal inside the block. Later root
+  top-level `const` declarations are reanalyzed as complete `ConstInfo`,
+  expected, typed, hover, type, and unit records; changed text, stale records,
+  or import-owned const metadata select full analysis. Same-width sampling edits
+  also verify the old const records before reuse. This
   includes Args field/default/unit changes with reproducible non-secret CLI
   overrides; function name/signature/unit/local/line-count changes; and schema
   name/column/type/unit/default/constraint/missing-policy changes; and canonical
