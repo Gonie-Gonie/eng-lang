@@ -210,8 +210,16 @@ review material. It is not a broad solver claim.
   inputs, ports, local expressions and equations, constructor instances and
   arguments, resolved connections, and complete assembly domain/boundary/
   equation/variable/solver/residual-graph metadata must reproduce from the old
-  source before the compiler accepts records rebuilt from the new positions. A third
-  strict path, `recheck_schema_block_incrementally`, reparses one root schema, its
+  source before the compiler accepts records rebuilt from the new positions.
+  Later root pure-function tails are also reconstructed rather than shifted.
+  Function names, parameter types/units, ordered locals and inferred types,
+  return contracts/expressions, spans, lines, and validation statuses must
+  reproduce from the old parser-owned source; the complete function-signature
+  environment is then rebuilt and revalidated at the new positions. The changed
+  stable-contract function path may retain later unchanged root functions under
+  this rule. Changed or stale function tails and root function records with
+  ambiguous source ownership use full analysis. A third strict path,
+  `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and
   complete column contract stay stable, changed constraint and missing-policy
@@ -239,11 +247,12 @@ review material. It is not a broad solver claim.
   changed test/expectation tails or stale rebuilt records,
   changed class/object tails or stale class/object records,
   changed domain tails or stale domain records,
+  changed or stale pure-function tails,
   changed or stale state-space type/system/vector/operator tails,
   changed system tails or stale system/vector/operator/parallel records,
   changed component tails or stale template/instance/connection/assembly
-  records, import-owned class/object, domain, state-space type, system, vector,
-  operator, or component tails,
+  records, root function tails with ambiguous source ownership, and import-owned
+  class/object, domain, state-space type, system, vector, operator, or component tails,
   remaining unsupported source-ranged tail families,
   sampling parameter-contract changes, nested sampling options, changed sample
   members embedded in larger suffix expressions, invalid

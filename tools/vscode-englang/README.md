@@ -314,8 +314,12 @@ function-only documents, and line shifts. When the public function name,
 parameter contracts, and return contract remain stable, it can instead retain
 an unchanged native workflow tail. Function-body/local edits may change width
 or line count; supported downstream root-source spans and line metadata are
-validated against unchanged text and rebased before reuse. Unchanged native
-HTTP request binding/URL spans and download URL/owner lines are included, with
+validated against unchanged text and rebased before reuse. Later root pure
+functions are reconstructed from complete parser-owned headers, parameter
+contracts, ordered locals, inferred local types, returns, spans, and lines,
+then revalidated together. A changed stable-contract function can therefore
+retain later unchanged functions without trusting shifted metadata. Unchanged
+native HTTP request binding/URL spans and download URL/owner lines are included, with
 attached `with` and dependency metadata; unspanned query/header values and
 download targets remain eligible only while every outside line is byte-exact.
 Native `copy`/`move`/`delete`/`mkdir` operations and `run command` records are
@@ -346,8 +350,8 @@ Native `copy`/`move`/`delete`/`mkdir` operations and `run command` records are
   expected/typed/hover/type/unit records. Import-owned state-space definitions
   and systems with component metadata retain full analysis.
 Invalid returns,
-side effects, additional root functions, changed imports or tail text, contract
-changes before a workflow tail, stale ownership, unsupported source-ranged tail
+side effects, functions outside the verified later root-function tail, changed
+imports or tail text, contract changes before a workflow tail, stale ownership, unsupported source-ranged tail
 families, and unsupported shapes select full analysis.
 A third integrated changed-block entry point,
 `recheck_schema_block_incrementally`, accepts unchanged supported imports and
@@ -383,7 +387,9 @@ start line, option keys, and parameter names/order/kinds/units remain
 stable. It replaces only the verified sampling records, retaining later
 case/model/prediction/write/DB ownership. Variable-width method/count/seed/bound
 edits and token-free blank/comment insertion or removal inside the block
-validate and rebase supported root-source tail spans and line metadata.
+validate and rebase supported root-source tail spans and line metadata. Root
+pure-function tails are reconstructed and revalidated even for same-width
+sampling edits, so stale function metadata cannot bypass the old-report check.
 Sampling line movement requires a root-only source registry. Remaining unsupported
 source-ranged tail families, static file imports during line movement,
 parameter-contract edits, changed workflow statements, diagnostics, or

@@ -848,6 +848,8 @@ pub fn recheck_args_block_and_scalar_suffix_incrementally(
 /// form where every line outside the function block is unchanged. The workflow-tail form requires
 /// the function's public name, parameter contracts, and return contract to remain stable, then
 /// validates and rebases supported downstream compiler spans before replacing the function body.
+/// Later root pure functions are reconstructed from parser-owned headers, parameters, locals, and
+/// returns, then revalidated together before their complete metadata is accepted at new positions.
 /// Unsupported source-ranged workflow families, diagnostics, stale metadata, or any changed tail
 /// text return `None` for a normal full check.
 pub fn recheck_function_block_incrementally(
@@ -1048,7 +1050,20 @@ fn recheck_function_block_with_unchanged_workflow_tail_incrementally(
     rebase_supported_workflow_tail_spans(&mut reused, &rebaser)?;
 
     let semantic = &mut reused.semantic_program;
-    semantic.functions = replacement.functions;
+    if semantic.functions.len() != replacement.functions.len() {
+        return None;
+    }
+    let source_function_index = replacement
+        .functions
+        .iter()
+        .position(|function| function.span.is_root_source())?;
+    if semantic.functions.get(source_function_index)?.name
+        != replacement.functions[source_function_index].name
+    {
+        return None;
+    }
+    semantic.functions[source_function_index] =
+        replacement.functions[source_function_index].clone();
     semantic.axis_infos = crate::stats::axis_infos(&semantic.typed_bindings);
     let cache_analysis = cache::analyze_cache_records(semantic, &source_hash);
     if !cache_analysis.diagnostics.is_empty() {
@@ -1089,7 +1104,8 @@ fn recheck_function_block_with_unchanged_workflow_tail_incrementally(
 /// form where every line outside the schema block is unchanged. The workflow-tail form requires
 /// the schema name and complete column contract to remain stable, then replaces changed constraint
 /// and missing-policy execution plans while validating and rebasing supported downstream compiler
-/// spans. Unsupported source-ranged workflow families, diagnostics, stale metadata, changed column
+/// spans. Later root pure functions are reconstructed and revalidated from parser-owned source.
+/// Unsupported source-ranged workflow families, diagnostics, stale metadata, changed column
 /// contracts, or any changed tail text return `None` for a normal full check.
 pub fn recheck_schema_block_incrementally(
     report: &CheckReport,
@@ -1370,8 +1386,8 @@ fn recheck_schema_block_with_unchanged_workflow_tail_incrementally(
 /// and bound values may change width. Token-free blank or comment lines may also be inserted or
 /// removed inside the block when the report has no static file imports. Exact root-source spans and
 /// line metadata in the supported unchanged workflow tail are rebased by the resulting deltas. Root
-/// state-space type blocks, scalar systems, state-space vectors, linear operators, component
-/// templates, constructor instances, connections, and assembly graphs are rebuilt from
+/// pure functions, state-space type blocks, scalar systems, state-space vectors, linear operators,
+/// component templates, constructor instances, connections, and assembly graphs are rebuilt from
 /// parser-owned source and derived metadata instead of being shifted blindly.
 /// Unsupported source-ranged workflow families, any ownership, parameter-contract, source-span,
 /// diagnostic, or stale-report ambiguity return None for a normal full check.
@@ -1559,7 +1575,15 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
     let mut reused = report.clone();
     let previous_tail_line = previous_block.end_index + 1;
     let source_tail_line = source_block.end_index + 1;
-    if previous_tail_offset != source_tail_offset || previous_tail_line != source_tail_line {
+    let has_function_tail = report
+        .semantic_program
+        .functions
+        .iter()
+        .any(|function| function.line >= previous_tail_line);
+    if previous_tail_offset != source_tail_offset
+        || previous_tail_line != source_tail_line
+        || has_function_tail
+    {
         let rebaser = IncrementalRootSpanRebaser {
             previous_source,
             source,
@@ -1784,7 +1808,10 @@ fn incremental_function_block_replacement(
         .skip(1)
         .map(|source| source.source_id)
         .collect::<HashSet<_>>();
-    if root_functions != std::slice::from_ref(previous_function)
+    if root_functions.first() != Some(previous_function)
+        || root_functions[1..]
+            .iter()
+            .any(|function| !function.span.is_root_source())
         || imported_functions
             .iter()
             .any(|function| function.span.is_root_source())
@@ -1794,12 +1821,16 @@ fn incremental_function_block_replacement(
         || imported_functions
             .iter()
             .any(|function| function.name == source_function.name)
+        || root_functions[1..]
+            .iter()
+            .any(|function| function.name == source_function.name)
     {
         return None;
     }
 
     let mut functions = imported_functions.to_vec();
     functions.push(source_function);
+    functions.extend_from_slice(&root_functions[1..]);
     Some(IncrementalFunctionBlockReplacement {
         functions,
         previous_token_count: previous_block.token_count,
@@ -2548,6 +2579,9 @@ fn rebase_supported_workflow_tail_spans(
     rebaser: &IncrementalRootSpanRebaser<'_>,
 ) -> Option<()> {
     let semantic = &report.semantic_program;
+    let rebuild_function_tail = semantic.functions.iter().any(|function| {
+        function.span.is_root_source() && function.line >= rebaser.previous_tail_line
+    });
     let rebuild_class_tail = !semantic.classes.is_empty() || !semantic.class_objects.is_empty();
     let rebuild_domain_tail = !semantic.domains.is_empty();
     let rebuild_state_space_type_tail = !semantic.state_space_type_blocks.is_empty();
@@ -2567,10 +2601,11 @@ fn rebase_supported_workflow_tail_spans(
             .consts
             .iter()
             .any(|item| item.line >= rebaser.previous_tail_line)
-        || semantic
-            .functions
-            .iter()
-            .any(|item| item.line >= rebaser.previous_tail_line)
+        || (!rebuild_function_tail
+            && semantic
+                .functions
+                .iter()
+                .any(|item| item.line >= rebaser.previous_tail_line))
         || semantic
             .schemas
             .iter()
@@ -2625,12 +2660,20 @@ fn rebase_supported_workflow_tail_spans(
     {
         return None;
     }
-    let previous_tail_program = (rebuild_class_tail
+    let previous_tail_program = (rebuild_function_tail
+        || rebuild_class_tail
         || rebuild_domain_tail
         || rebuild_state_space_type_tail
         || rebuild_system_tail
         || rebuild_component_tail)
         .then(|| parser::parse_source(rebaser.previous_source));
+    if rebuild_function_tail {
+        let functions =
+            semantic::rebuild_function_tail_metadata(previous_tail_program.as_ref()?, semantic)?;
+        if functions != semantic.functions {
+            return None;
+        }
+    }
     if rebuild_class_tail {
         let (classes, class_objects) =
             semantic::rebuild_class_tail_metadata(previous_tail_program.as_ref()?, semantic)?;
@@ -2721,13 +2764,17 @@ fn rebase_supported_workflow_tail_spans(
     for derivation in &mut semantic.unit_derivations {
         rebaser.rebase_line(&mut derivation.line)?;
     }
-    if rebuild_class_tail
+    if rebuild_function_tail
+        || rebuild_class_tail
         || rebuild_domain_tail
         || rebuild_state_space_type_tail
         || rebuild_system_tail
         || rebuild_component_tail
     {
         let parsed = parser::parse_source(rebaser.source);
+        if rebuild_function_tail {
+            semantic.functions = semantic::rebuild_function_tail_metadata(&parsed, semantic)?;
+        }
         if rebuild_class_tail {
             let (classes, class_objects) =
                 semantic::rebuild_class_tail_metadata(&parsed, semantic)?;
@@ -21014,6 +21061,288 @@ factor = 0.5
                 .is_none(),
             "import-owned component assemblies must retain full analysis"
         );
+    }
+
+    #[test]
+    fn incrementally_rechecks_changed_blocks_before_unchanged_function_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "fn scale(value: HeatRate [W], factor: Ratio [1]) -> HeatRate [W] {\n",
+            "    scaled = value * factor\n",
+            "    return scaled\n",
+            "}\n",
+            "\n",
+            "fn normalize(value: HeatRate [W]) -> HeatRate [W] {\n",
+            "    normalized = value * 0.5\n",
+            "    return normalized\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "fn scale(value: HeatRate [W], factor: Ratio [1]) -> HeatRate [W] {\n",
+            "    scaled = value * factor\n",
+            "    return scaled\n",
+            "}\n",
+            "\n",
+            "fn normalize(value: HeatRate [W]) -> HeatRate [W] {\n",
+            "    normalized = value * 0.5\n",
+            "    return normalized\n",
+            "}\n",
+        );
+        let previous = check_source(
+            "incremental-sampling-function-tail.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        assert_eq!(previous.semantic_program.functions.len(), 2);
+        assert!(previous
+            .semantic_program
+            .functions
+            .iter()
+            .flat_map(|function| &function.locals)
+            .all(|local| local.status == "typed"));
+        assert_eq!(
+            semantic::rebuild_function_tail_metadata(
+                &parser::parse_source(previous_source),
+                &previous.semantic_program,
+            )
+            .expect("old-source function metadata should rebuild exactly"),
+            previous.semantic_program.functions
+        );
+
+        let reused = recheck_sampling_block_incrementally(&previous, previous_source, source)
+            .expect("unchanged root function tails should support checked rebuilding");
+        let fresh = check_source(
+            "incremental-sampling-function-tail.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(reused.semantic_program.functions[0].line, 9);
+        assert_eq!(reused.semantic_program.functions[0].locals[0].line, 10);
+        assert_eq!(reused.semantic_program.functions[1].line, 14);
+        assert_eq!(reused.semantic_program.functions[1].locals[0].line, 15);
+
+        let same_width_source = previous_source.replacen("seed = 42", "seed = 84", 1);
+        let same_width_reused =
+            recheck_sampling_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("same-width sampling edits should preserve function tails");
+        let same_width_fresh = check_source(
+            "incremental-sampling-function-tail.eng",
+            &same_width_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_tail = source.replacen("value * 0.5", "value * 0.6", 1);
+        assert!(
+            recheck_sampling_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "changed function tails must use full analysis"
+        );
+        let mut stale_function = previous.clone();
+        stale_function.semantic_program.functions[1].locals[0].status = "stale".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(
+                &stale_function,
+                previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "stale function metadata must reject same-width reuse"
+        );
+        let mut import_owned_function = previous.clone();
+        import_owned_function.semantic_program.functions[0]
+            .span
+            .source_id = SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(&import_owned_function, previous_source, source,)
+                .is_none(),
+            "root function tails with import-owned spans must retain full analysis"
+        );
+
+        let import_root = std::env::temp_dir().join(format!(
+            "eng_compiler_incremental_function_tail_import_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&import_root);
+        std::fs::create_dir_all(&import_root)
+            .expect("function-tail import fixture should be created");
+        std::fs::write(
+            import_root.join("helpers.eng"),
+            concat!(
+                "fn imported_identity(value: HeatRate [W]) -> HeatRate [W] {\n",
+                "    return value\n",
+                "}\n",
+            ),
+        )
+        .expect("function-tail import should be written");
+        let imported_previous_source = concat!(
+            "use \"helpers.eng\"\n",
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "fn local_identity(value: HeatRate [W]) -> HeatRate [W] {\n",
+            "    return value\n",
+            "}\n",
+        );
+        let imported_source = imported_previous_source.replacen("seed = 42", "seed = 84", 1);
+        let imported_path = import_root.join("main.eng");
+        let imported_previous = check_source(
+            &imported_path,
+            imported_previous_source,
+            &CheckOptions::default(),
+        );
+        let imported_reused = recheck_sampling_block_incrementally(
+            &imported_previous,
+            imported_previous_source,
+            &imported_source,
+        )
+        .expect("same-width edits should preserve an ordered imported-function prefix");
+        let imported_fresh =
+            check_source(&imported_path, &imported_source, &CheckOptions::default());
+        assert_fresh_equivalent(&imported_reused, &imported_fresh, &imported_source);
+        assert_eq!(
+            imported_reused
+                .semantic_program
+                .functions
+                .iter()
+                .map(|function| function.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["imported_identity", "local_identity"]
+        );
+        std::fs::remove_dir_all(&import_root)
+            .expect("function-tail import fixture should be removed");
+
+        let previous_function_source = concat!(
+            "fn scale(value: HeatRate [W], factor: Ratio [1]) -> HeatRate [W] {\n",
+            "    scaled = value * factor\n",
+            "    return scaled\n",
+            "}\n",
+            "\n",
+            "fn normalize(value: HeatRate [W]) -> HeatRate [W] {\n",
+            "    normalized = value * 0.5\n",
+            "    return normalized\n",
+            "}\n",
+        );
+        let function_source = concat!(
+            "fn scale(value: HeatRate [W], factor: Ratio [1]) -> HeatRate [W] {\n",
+            "    adjusted = value\n",
+            "    scaled = adjusted * factor\n",
+            "    return scaled\n",
+            "}\n",
+            "\n",
+            "fn normalize(value: HeatRate [W]) -> HeatRate [W] {\n",
+            "    normalized = value * 0.5\n",
+            "    return normalized\n",
+            "}\n",
+        );
+        let previous_function = check_source(
+            "incremental-function-function-tail.eng",
+            previous_function_source,
+            &CheckOptions::default(),
+        );
+        let reused_function = recheck_function_block_incrementally(
+            &previous_function,
+            previous_function_source,
+            function_source,
+        )
+        .expect("a stable changed function should preserve a later pure function");
+        let fresh_function = check_source(
+            "incremental-function-function-tail.eng",
+            function_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused_function, &fresh_function, function_source);
+        assert_eq!(reused_function.semantic_program.functions[1].line, 7);
+
+        let previous_schema_source = concat!(
+            "schema Measurements {\n",
+            "    value: Length [m]\n",
+            "    constraints {\n",
+            "        value >= 0 m\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "fn offset(value: Length [m]) -> Length [m] {\n",
+            "    shifted = value + 1 m\n",
+            "    return shifted\n",
+            "}\n",
+        );
+        let schema_source = concat!(
+            "schema Measurements {\n",
+            "    value: Length [m]\n",
+            "    constraints {\n",
+            "        value >= 0 m\n",
+            "        value <= 10 m\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "fn offset(value: Length [m]) -> Length [m] {\n",
+            "    shifted = value + 1 m\n",
+            "    return shifted\n",
+            "}\n",
+        );
+        let previous_schema = check_source(
+            "incremental-schema-function-tail.eng",
+            previous_schema_source,
+            &CheckOptions::default(),
+        );
+        let reused_schema = recheck_schema_block_incrementally(
+            &previous_schema,
+            previous_schema_source,
+            schema_source,
+        )
+        .expect("a stable schema contract should preserve a later pure function");
+        let fresh_schema = check_source(
+            "incremental-schema-function-tail.eng",
+            schema_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused_schema, &fresh_schema, schema_source);
+        assert_eq!(reused_schema.semantic_program.functions[0].line, 9);
     }
 
     #[test]

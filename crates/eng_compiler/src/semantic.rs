@@ -1428,6 +1428,61 @@ pub(crate) fn rebuild_domain_tail_metadata(parsed: &ParsedProgram) -> Option<Vec
     diagnostics.is_empty().then_some(domains)
 }
 
+pub(crate) fn rebuild_function_tail_metadata(
+    parsed: &ParsedProgram,
+    program: &SemanticProgram,
+) -> Option<Vec<FunctionInfo>> {
+    let root_function_offset = program
+        .functions
+        .iter()
+        .position(|function| function.span.is_root_source())
+        .unwrap_or(program.functions.len());
+    if program.functions[..root_function_offset]
+        .iter()
+        .any(|function| function.span.is_root_source())
+        || program.functions[root_function_offset..]
+            .iter()
+            .any(|function| !function.span.is_root_source())
+    {
+        return None;
+    }
+
+    let mut functions = program.functions[..root_function_offset].to_vec();
+    let mut current_function_index = None;
+    let mut diagnostics = Vec::new();
+    for item in &parsed.items {
+        match item {
+            AstItem::Function(function) => {
+                functions.push(analyze_function_decl(function, &mut diagnostics));
+                current_function_index = Some(functions.len() - 1);
+            }
+            AstItem::Return(return_decl) => analyze_function_return(
+                return_decl,
+                functions.get_mut(current_function_index?)?,
+                &mut diagnostics,
+            ),
+            AstItem::FastBinding(binding) if binding.context == ParseContext::Function => {
+                functions
+                    .get_mut(current_function_index?)?
+                    .locals
+                    .push(FunctionLocalInfo {
+                        name: binding.name.clone(),
+                        expression: binding.expression.clone(),
+                        quantity_kind: "unknown".to_owned(),
+                        display_unit: "unknown".to_owned(),
+                        status: "pending".to_owned(),
+                        line: binding.line,
+                        span: binding.span,
+                    });
+            }
+            _ => {}
+        }
+    }
+
+    validate_function_returns(&mut functions, &program.consts, &mut diagnostics);
+    diagnostics.is_empty().then_some(functions)
+}
+
 pub(crate) fn rebuild_class_tail_metadata(
     parsed: &ParsedProgram,
     program: &SemanticProgram,

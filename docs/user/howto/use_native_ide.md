@@ -131,8 +131,10 @@ Editor
   contract remain stable, function-body/local edits can also retain unchanged
   native workflow statements after the function. The compiler validates and
   moves supported downstream spans and line metadata before replacing the
-  function metadata. This includes unchanged native HTTP requests and
-  downloads: their request binding, URL, and owner line metadata moves only
+  function metadata. Later root pure functions are reconstructed from complete
+  headers, parameter contracts, ordered locals, inferred local types, returns,
+  spans, and lines, then revalidated together. This includes unchanged native
+  HTTP requests and downloads: their request binding, URL, and owner line metadata moves only
   after the old and new source slices match, and attached `with` options follow
   the same checked tail. Unchanged `copy`, `move`, `delete`, `mkdir`, and
   `run command` statements are handled similarly after their operation/path or
@@ -179,13 +181,16 @@ Editor
   data, residual/IR and solver plans, and parallel type metadata. Root component
   templates, parameters, inputs, ports, local expressions/equations, constructor
   instances/arguments, connections, and complete assembly graph metadata can
-  move under the same exact reconstruction rule. Import-owned class/object/
-  domain/state-space/component definitions, changed or stale component tails,
-  and sampling line movement with static file imports use full analysis.
+  move under the same exact reconstruction rule. Function tails force the same
+  old-report reconstruction even for same-width sampling edits. Root functions
+  with ambiguous source ownership, import-owned class/object/domain/state-space/
+  component definitions, changed or stale function/component tails, and sampling
+  line movement with static file imports use full analysis.
   Redacted CLI
   values, runtime-dependent or invalid defaults,
-  invalid returns, side effects, policies or nested blocks, additional root
-  functions/schemas, schema column-contract changes before workflow tails,
+  invalid returns, side effects, policies or nested blocks, functions outside
+  the verified later root-function tail, additional schemas, schema
+  column-contract changes before workflow tails,
   changed function/schema/sampling workflow-tail text, function contract changes
   before a workflow tail, remaining unsupported source-ranged tail families, static-import
   function/schema/sampling line shifts,

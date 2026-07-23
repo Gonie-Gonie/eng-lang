@@ -323,7 +323,12 @@ separate.
   name, parameter contracts, and return contract remain stable. Function-body
   and local edits may change width or line count; all supported downstream
   root-source spans and line metadata are checked against unchanged text and
-  rebased before the function metadata is replaced. This includes unchanged
+  rebased before the function metadata is replaced. Later root pure functions
+  are reconstructed from parser-owned headers, parameters, ordered locals, and
+  returns, then revalidated together against importable constants and the
+  complete function-signature environment. This allows a changed stable-contract
+  function before later unchanged root functions without retaining shifted or
+  stale function metadata. This includes unchanged
   native HTTP requests and downloads: request binding/URL spans and download
   URL/owner lines are verified and rebased together with their attached
   `with`/dependency metadata. Unspanned request options and download targets
@@ -361,14 +366,15 @@ separate.
   plans, and each declaration's unique expected/typed/hover/type/unit records
   must reproduce from the old source before complete new-position records replace
   them.
-  Invalid returns, side effects, additional root functions, changed imports,
-  changed workflow-tail
+  Invalid returns, side effects, additional functions outside the verified
+  later root-function tail, changed imports, changed workflow-tail
   text, contract changes before a workflow tail, stale ownership, unsupported
   source-ranged tail families, stale uncertainty spans or derived fields, stale
-  test/expectation records, stale class/object, domain, state-space type, vector,
-  operator, or system records, and unsupported block shapes reject the relevant
-  path. Import-owned class/object, domain, state-space type/system/vector/operator
-  tails and systems with component instances retain full analysis.
+  test/expectation records, stale function, class/object, domain, state-space
+  type, vector, operator, or system records, and unsupported block shapes reject
+  the relevant path. Root functions with ambiguous source ownership,
+  import-owned class/object, domain, state-space type/system/vector/operator
+  tails, and systems with component instances retain full analysis.
   A third `recheck_schema_block_incrementally` entry point first uses the
   compatibility `recheck_schema_block_and_scalar_suffix_incrementally` path for
   unchanged supported imports, exactly one root schema block, and only scalar
@@ -402,8 +408,11 @@ separate.
   the block start line, option keys, and parameter names/order/kinds/units
   remain stable. Variable-width block edits and token-free blank/comment line
   insertion or removal validate and rebase supported downstream root-source
-  spans and line metadata. Root component tails are reconstructed rather than
-  shifted: templates, parameters, inputs, ports, local expressions/equations,
+  spans and line metadata. Root pure-function tails are reconstructed from
+  complete declarations and revalidated as one signature environment; a
+  function tail also forces old-report verification for same-width sampling
+  edits. Root component tails are reconstructed rather than shifted: templates,
+  parameters, inputs, ports, local expressions/equations,
   constructor instances/arguments, connections, and the complete assembly
   domain, boundary, equation, variable, solver, and residual-graph records must
   match the old parser-owned source before records from the new positions are
@@ -411,9 +420,9 @@ separate.
   Invalid sampling specifications, warning-producing
   compatibility aliases, nested option objects, changed compound sample-member
   expressions, static file imports during line movement, changed or stale
-  component tails, import-owned component tails, unsupported source-ranged tail
-  families, parameter-contract edits, and changed workflow statements use full
-  analysis.
+  function or component tails, ambiguous root-function or import-owned component ownership,
+  unsupported source-ranged tail families, parameter-contract edits, and changed
+  workflow statements use full analysis.
   Axis metadata is rebuilt and cache records are rekeyed
   with the new source hash after a successful patch. The richer root-edit
   contract may retain unchanged supported `eng.*` module and static file

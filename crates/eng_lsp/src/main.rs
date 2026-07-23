@@ -13738,6 +13738,115 @@ mod tests {
     }
 
     #[test]
+    fn changed_blocks_before_function_tails_use_incremental_recheck() {
+        let root = std::env::temp_dir().join(format!(
+            "eng_lsp_sampling_function_tail_cache_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("sampling function-tail fixture should be created");
+        let path = root.join("current.eng");
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "fn scale(value: HeatRate [W], factor: Ratio [1]) -> HeatRate [W] {\n",
+            "    scaled = value * factor\n",
+            "    return scaled\n",
+            "}\n",
+            "\n",
+            "fn normalize(value: HeatRate [W]) -> HeatRate [W] {\n",
+            "    normalized = value * 0.5\n",
+            "    return normalized\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "fn scale(value: HeatRate [W], factor: Ratio [1]) -> HeatRate [W] {\n",
+            "    scaled = value * factor\n",
+            "    return scaled\n",
+            "}\n",
+            "\n",
+            "fn normalize(value: HeatRate [W]) -> HeatRate [W] {\n",
+            "    normalized = value * 0.5\n",
+            "    return normalized\n",
+            "}\n",
+        );
+        std::fs::write(&path, initial_source)
+            .expect("sampling function-tail source should be written");
+        let path = path
+            .canonicalize()
+            .expect("sampling function-tail source should exist");
+        let uri = file_uri_from_path(&path);
+        let mut documents = Documents::new();
+        documents.insert(
+            uri.clone(),
+            DocumentState::new(initial_source.to_owned(), Some(1)),
+        );
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, initial_source, &documents),
+            snapshot_for_source(&path, initial_source)
+        );
+        let change = json!({
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 2 },
+                "contentChanges": [{ "text": source }]
+            }
+        });
+        let (changed_uri, changed_state) = document_state_from_notification(&change, &documents)
+            .expect("sampling function-tail edit should be accepted");
+        documents.insert(changed_uri.clone(), changed_state);
+        let affected = diagnostic_documents_after_change(&changed_uri, &documents);
+        invalidate_dependent_document_analyses(&changed_uri, &affected);
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, source, &documents),
+            snapshot_for_source(&path, source)
+        );
+        assert_eq!(
+            documents[&uri].sampling_block_reuse_count(),
+            1,
+            "unchanged root function tails should use sampling-block reuse"
+        );
+        let cache = documents[&uri]
+            .analysis_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let report = &cache
+            .analysis
+            .as_ref()
+            .expect("sampling function-tail analysis should be cached")
+            .report;
+        assert_eq!(report.semantic_program.sample_generations[0].count, 12);
+        assert_eq!(report.semantic_program.functions[0].line, 9);
+        assert_eq!(report.semantic_program.functions[0].locals[0].line, 10);
+        assert_eq!(report.semantic_program.functions[1].line, 14);
+        assert_eq!(report.semantic_program.functions[1].locals[0].line, 15);
+        assert!(report
+            .semantic_program
+            .functions
+            .iter()
+            .flat_map(|function| &function.locals)
+            .all(|local| local.status == "typed"));
+        drop(cache);
+
+        std::fs::remove_dir_all(&root).expect("sampling function-tail fixture should be removed");
+    }
+
+    #[test]
     fn scalar_suffix_edits_after_rich_prefix_use_incremental_compiler_recheck() {
         let root = std::env::temp_dir().join(format!(
             "eng_lsp_rich_prefix_scalar_analysis_cache_{}",

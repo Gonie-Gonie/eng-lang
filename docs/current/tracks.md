@@ -128,7 +128,12 @@ and next cleanup action.
   local expressions/equations, constructor instances/arguments, connections,
   and complete assembly domain/boundary/equation/variable/solver/residual-graph
   metadata follow the same exact old-source comparison and new-source rebuild.
-  Import-owned state-space and component tails retain full analysis.
+  Later root pure functions also follow this contract: headers, parameters,
+  ordered locals and inferred types, return expressions, statuses, spans, and
+  lines are reconstructed and revalidated as one function-signature environment.
+  Changed stable-contract functions may retain later unchanged functions. Root
+  function records with ambiguous source ownership, plus import-owned
+  state-space and component tails, retain full analysis.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system
@@ -136,10 +141,10 @@ and next cleanup action.
   Args/function/schema/native-sampling + supported suffixes to schema
   column-contract edits before promotions, changed sample metadata embedded in
   compound expressions,
-  remaining unsupported source-ranged tail families, token-bearing line-count and
-  parameter-shape changes, static-import line rebasing, and changed downstream
-  workflow blocks while keeping module API contracts and runtime behavior
-  aligned.
+  remaining Args/schema/const/import structural tail families, other unsupported
+  source-ranged tail families, token-bearing line-count and parameter-shape
+  changes, static-import line rebasing, and changed downstream workflow blocks
+  while keeping module API contracts and runtime behavior aligned.
 
 ## T6 Uncertainty
 

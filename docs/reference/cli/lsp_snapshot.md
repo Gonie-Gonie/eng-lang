@@ -795,7 +795,13 @@ call `recheck_function_block_incrementally`, which also admits a strict
 unchanged native workflow tail. That form requires an unchanged public function
 name, parameter contracts, return contract, and every outside source line. It
 replaces the function body and typed local metadata only after checking and
-rebasing all supported downstream root-source spans and line metadata.
+rebasing all supported downstream root-source spans and line metadata. Later
+root pure functions are reconstructed from parser-owned headers, parameters,
+ordered locals, and returns; their inferred local types, return dimensions,
+statuses, spans, and lines are revalidated together against importable constants
+and the complete function-signature environment. A changed stable-contract
+function can therefore retain later unchanged functions without shifting their
+metadata blindly.
 Supported unchanged tails include native HTTP requests and downloads: request
 binding/URL spans and download URL/owner lines are validated against both
 sources and rebased with attached `with` and dependency metadata. Query/header
@@ -835,8 +841,8 @@ operations and process runs are also eligible after their operation/source/
   compatibility; physical equations, residuals, equation IR and solver plans;
   and unique expected/typed/hover/type/unit records. Imported state-space
   definitions and systems with component metadata retain full analysis. Invalid
-  returns, side effects, additional
-  root functions, changed imports, changed tail
+  returns, side effects, functions outside the verified later root-function tail,
+  changed imports, changed tail
 text, contract changes before a workflow tail, stale ownership, and unsupported
 source-ranged tail families retain full analysis. A third changed-block path
 accepts unchanged supported imports, exactly one root schema block, and only
@@ -869,12 +875,16 @@ replaces the sampling records at their verified indices and preserves later
 case-run, model, prediction, write, and database records. Variable-width edits
 and token-free blank/comment insertion or removal inside the block validate and
 rebase supported downstream root-source spans and line metadata. Sampling line
-movement requires a root-only source registry. Root component tails are rebuilt
-from parser-owned source instead of shifted: templates, parameters, inputs,
+movement requires a root-only source registry. Root pure-function tails are
+rebuilt and revalidated from complete declarations; same-width sampling edits
+also verify the old function metadata before reuse. Root component tails are
+rebuilt from parser-owned source instead of shifted: templates, parameters,
+inputs,
 ports, local expressions/equations, constructor instances/arguments,
 connections, and complete assembly domain/boundary/equation/variable/solver/
 residual-graph records must match the old report before new-position records are
-accepted. Changed, stale, or import-owned component tails, unsupported
+accepted. Changed or stale function/component tails, ambiguous root-function or
+import-owned component ownership, unsupported
 source-ranged tail families, static file imports during line movement,
 parameter-contract edits, changed workflow statements, diagnostics, and stale or
 ambiguous records retain full analysis. This richer root-edit contract may retain unchanged supported
@@ -898,7 +908,8 @@ paths are considered. Args, one pure scalar function, one schema, and one native
 sampling owner plus flat `with` block are the supported multi-line changed-block
 parses. Stable function contracts, stable schema column contracts for policy
 edits, and stable sampling parameter contracts can retain an unchanged supported
-workflow tail; schema column-contract changes before promotions, changed
+workflow tail, including later verified root pure functions. Schema
+column-contract changes before promotions, changed
 workflow-tail text, changed compound sample-member expressions, token-bearing
 parameter-shape changes, remaining unsupported span families, static-import line rebasing,
 and downstream workflow block recomputation remain outside this contract.
