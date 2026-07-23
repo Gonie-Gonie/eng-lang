@@ -26,6 +26,13 @@ impl VmExecution {
             .count()
     }
 
+    pub fn class_object_count(&self) -> usize {
+        self.objects
+            .iter()
+            .filter(|object| object.kind == VmObjectKind::ClassObject)
+            .count()
+    }
+
     pub fn array_count(&self) -> usize {
         self.objects
             .iter()
@@ -56,6 +63,7 @@ pub struct VmObject {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum VmObjectKind {
     Scalar,
+    ClassObject,
     Table,
     TimeSeries,
     Array,

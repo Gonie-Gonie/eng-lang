@@ -368,6 +368,15 @@ method, or supplied argument that failed. Trailing comments are outside these
 ranges. The LSP reuses the same metadata for method quantity/unit colors and
 class/object Outline selections.
 
+For a successful run, the runtime consumes the typed class/object records to
+materialize immutable values in declaration order. It preserves defaults and
+copy-with source values, resolves nested object references, evaluates direct
+`self.<field>` methods and simple validation comparisons, and exposes field and
+validation values without treating `object_summary` as executable data. Static
+`class_summary`/`object_summary` remain compiler review projections; executable
+evidence belongs to `result.engres.typed_payload.class_objects` and
+runtime-enriched review rows.
+
 ## Editor Payload
 
 `eng_lsp` maps the same `CheckReport` into editor-facing data:

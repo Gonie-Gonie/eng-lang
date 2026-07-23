@@ -74,4 +74,4 @@ better_wall_u = better_wall.u_value
 building_name = building.name
 building_summary = building.summary()
 
-print "Class object metadata ready"
+print "Class objects: wall={wall_u: .1 W/K}; better={better_wall_u: .1 W/K}; building={building_name}; summary={building_summary}"

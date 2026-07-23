@@ -1820,6 +1820,15 @@ fn runtime_inspectors(root: &Path, output: &CachedRunOutput) -> InspectorView {
     let db_writes = db_writes_inspector(&result, &review, &output_manifest);
     let model_cards = model_cards_inspector(&result, &review);
     let case_manifests = case_manifests_inspector(&result);
+    let runtime_class_objects = typed_payload_array_clone(&result, "class_objects");
+    let class_objects = if runtime_class_objects
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        runtime_class_objects
+    } else {
+        json_array_clone(&report, "object_summary")
+    };
     InspectorView {
         schemas: schema_inspector(&report, &result),
         unit_conversions: json_array_clone(&report, "unit_conversion_table"),
@@ -1838,7 +1847,7 @@ fn runtime_inspectors(root: &Path, output: &CachedRunOutput) -> InspectorView {
         system_ir: json_array_clone(&report, "system_ir"),
         linear_operators: json_array_clone(&report, "linear_operators"),
         kernel_plan: report.get("kernel_plan").cloned().unwrap_or(Value::Null),
-        class_objects: json_array_clone(&report, "object_summary"),
+        class_objects,
         assemblies: json_array_clone(&report, "assembly_summary"),
         component_graph: report
             .get("component_graph")
@@ -3762,6 +3771,45 @@ fn json_array_non_empty(value: &Value, key: &str) -> bool {
         .is_some_and(|items| !items.is_empty())
 }
 
+fn class_object_inspector_has_native_building(value: &Value) -> bool {
+    value.as_array().is_some_and(|items| {
+        items.iter().any(|item| {
+            let fields = item.get("fields").and_then(Value::as_array);
+            let methods = item.get("methods").and_then(Value::as_array);
+            let validations = item.get("validations").and_then(Value::as_array);
+            json_field_string(item, "name").as_deref() == Some("building")
+                && json_field_string(item, "class_name").as_deref() == Some("Building")
+                && json_field_string(item, "status").as_deref() == Some("materialized")
+                && fields.is_some_and(|fields| {
+                    fields.iter().any(|field| {
+                        json_field_string(field, "name").as_deref() == Some("name")
+                            && json_field_string(field, "status").as_deref() == Some("materialized")
+                            && field.get("value").is_some_and(|value| {
+                                json_field_string(value, "kind").as_deref() == Some("text")
+                                    && json_field_string(value, "value").as_deref() == Some("Lab")
+                            })
+                    })
+                })
+                && methods.is_some_and(|methods| {
+                    methods.iter().any(|method| {
+                        json_field_string(method, "name").as_deref() == Some("summary")
+                            && json_field_string(method, "status").as_deref() == Some("executed")
+                            && method.get("value").is_some_and(|value| {
+                                json_field_string(value, "kind").as_deref() == Some("text")
+                                    && json_field_string(value, "value").as_deref() == Some("Lab")
+                            })
+                    })
+                })
+                && validations.is_some_and(|validations| {
+                    !validations.is_empty()
+                        && validations.iter().all(|validation| {
+                            json_field_string(validation, "status").as_deref() == Some("passed")
+                        })
+                })
+        })
+    })
+}
+
 fn review_hashes_include(value: &Value, keys: &[&str]) -> bool {
     value
         .get("section_hashes")
@@ -3949,20 +3997,11 @@ fn public_package_smoke(root: &Path) -> Result<(), String> {
     .map_err(|error| error.to_string())?;
     let class_cached = CachedRunOutput::from_output(class_output);
     let class_inspectors = runtime_inspectors(root, &class_cached);
-    let has_class_object = class_inspectors
-        .class_objects
-        .as_array()
-        .is_some_and(|items| {
-            items.iter().any(|item| {
-                json_field_string(item, "name").as_deref() == Some("building")
-                    && json_field_string(item, "class_name").as_deref() == Some("Building")
-                    && json_field_usize(item, "field_count").unwrap_or(0) > 0
-                    && json_field_usize(item, "validation_count").unwrap_or(0) > 0
-            })
-        });
+    let has_class_object =
+        class_object_inspector_has_native_building(&class_inspectors.class_objects);
     if !has_class_object {
         return Err(format!(
-            "{} did not produce IDE class object inspector metadata",
+            "{} did not produce native IDE class object values",
             class_example.display()
         ));
     }
@@ -4878,20 +4917,11 @@ fn smoke() -> Result<(), String> {
     .map_err(|error| error.to_string())?;
     let class_cached = CachedRunOutput::from_output(class_output);
     let class_inspectors = runtime_inspectors(&root, &class_cached);
-    let has_class_object = class_inspectors
-        .class_objects
-        .as_array()
-        .is_some_and(|items| {
-            items.iter().any(|item| {
-                json_field_string(item, "name").as_deref() == Some("building")
-                    && json_field_string(item, "class_name").as_deref() == Some("Building")
-                    && json_field_usize(item, "field_count").unwrap_or(0) > 0
-                    && json_field_usize(item, "validation_count").unwrap_or(0) > 0
-            })
-        });
+    let has_class_object =
+        class_object_inspector_has_native_building(&class_inspectors.class_objects);
     if !has_class_object {
         return Err(format!(
-            "{} did not produce IDE class object inspector metadata",
+            "{} did not produce native IDE class object values",
             class_example.display()
         ));
     }

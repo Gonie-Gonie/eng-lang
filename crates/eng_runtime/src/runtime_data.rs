@@ -85,6 +85,7 @@ pub struct RuntimeData {
     pub time_series: Vec<RuntimeTimeSeries>,
     pub structured_reads: Vec<RuntimeStructuredRead>,
     pub db_connections: Vec<RuntimeDbConnection>,
+    pub class_objects: Vec<RuntimeClassObject>,
     pub numeric_values: Vec<RuntimeNumericValue>,
     pub temporal_values: Vec<RuntimeTemporalValue>,
     pub statistics: Vec<RuntimeStatistics>,
@@ -1622,6 +1623,77 @@ pub struct RuntimeNumericValue {
     pub uncertainty: Option<RuntimeNumericUncertaintyPayload>,
     pub status: String,
     pub line: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeClassObject {
+    pub name: String,
+    pub class_name: String,
+    pub source_object: Option<String>,
+    pub construction: String,
+    pub fields: Vec<RuntimeClassField>,
+    pub methods: Vec<RuntimeClassMethod>,
+    pub validations: Vec<RuntimeClassValidation>,
+    pub value_hash: String,
+    pub status: String,
+    pub line: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeClassField {
+    pub name: String,
+    pub declared_type: String,
+    pub quantity_kind: String,
+    pub display_unit: String,
+    pub canonical_unit: String,
+    pub source: String,
+    pub expression: String,
+    pub value: Option<RuntimeClassValue>,
+    pub status: String,
+    pub line: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeClassMethod {
+    pub name: String,
+    pub return_type: String,
+    pub return_quantity_kind: String,
+    pub return_display_unit: String,
+    pub return_canonical_unit: String,
+    pub return_field: String,
+    pub value: Option<RuntimeClassValue>,
+    pub status: String,
+    pub line: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeClassValidation {
+    pub expression: String,
+    pub left: String,
+    pub operator: String,
+    pub right: String,
+    pub left_value: Option<RuntimeClassValue>,
+    pub right_value: Option<RuntimeClassValue>,
+    pub status: String,
+    pub line: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RuntimeClassValue {
+    Number {
+        value: f64,
+        canonical_value: f64,
+        quantity_kind: String,
+        display_unit: String,
+        canonical_unit: String,
+    },
+    Text(String),
+    Bool(bool),
+    ObjectRef {
+        binding: String,
+        class_name: String,
+        value_hash: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -3186,7 +3258,14 @@ pub(crate) fn materialize_runtime_data_with_result_dir(
         plot_options: parse_plot_options(source),
         ..RuntimeData::default()
     };
-    let deterministic_scalars = materialize_deterministic_scalars(report);
+    let mut deterministic_scalars = materialize_deterministic_scalars(report);
+    data.class_objects = materialize_class_objects(report, &deterministic_scalars);
+    extend_deterministic_scalars_with_class_accesses(
+        report,
+        &data.class_objects,
+        &mut deterministic_scalars,
+    );
+    extend_deterministic_scalars(report, &mut deterministic_scalars);
     let runtime_integers = materialize_runtime_integer_values(report);
     data.temporal_values = materialize_temporal_values(report, &runtime_integers);
 
@@ -11328,8 +11407,17 @@ fn materialize_deterministic_scalars(
     report: &CheckReport,
 ) -> HashMap<String, RuntimeDeterministicScalar> {
     let mut scalars = materialize_numeric_arg_scalars(report);
+    extend_deterministic_scalars(report, &mut scalars);
+    scalars
+}
+
+fn extend_deterministic_scalars(
+    report: &CheckReport,
+    scalars: &mut HashMap<String, RuntimeDeterministicScalar>,
+) {
     for binding in &report.semantic_program.typed_bindings {
-        if !runtime_numeric_binding(report, binding)
+        if scalars.contains_key(&binding.name)
+            || !runtime_numeric_binding(report, binding)
             || report
                 .semantic_program
                 .uncertainty_infos
@@ -11386,7 +11474,522 @@ fn materialize_deterministic_scalars(
             },
         );
     }
-    scalars
+}
+
+fn materialize_class_objects(
+    report: &CheckReport,
+    deterministic_scalars: &HashMap<String, RuntimeDeterministicScalar>,
+) -> Vec<RuntimeClassObject> {
+    let mut objects: Vec<RuntimeClassObject> = Vec::new();
+    for object_info in &report.semantic_program.class_objects {
+        let Some(class_info) = report
+            .semantic_program
+            .classes
+            .iter()
+            .find(|class_info| class_info.name == object_info.class_name)
+        else {
+            continue;
+        };
+        let mut fields = Vec::new();
+        for field_info in &class_info.fields {
+            let object_field = object_info
+                .fields
+                .iter()
+                .find(|field| field.name == field_info.name);
+            let source_field = object_info
+                .source_object
+                .as_deref()
+                .and_then(|source| objects.iter().find(|object| object.name == source))
+                .and_then(|source| {
+                    source
+                        .fields
+                        .iter()
+                        .find(|field| field.name == field_info.name)
+                });
+            let should_copy =
+                source_field.is_some() && object_field.is_none_or(|field| field.status == "copied");
+            let expression = if should_copy {
+                source_field
+                    .map(|field| field.expression.as_str())
+                    .unwrap_or_default()
+            } else {
+                object_field
+                    .map(|field| field.expression.as_str())
+                    .or(field_info.default_value.as_deref())
+                    .unwrap_or_default()
+            };
+            let source = if should_copy {
+                "copied"
+            } else {
+                match object_field {
+                    Some(_) => "explicit",
+                    None if field_info.default_value.is_some() => "default",
+                    None => "missing",
+                }
+            };
+            let value = source_field
+                .filter(|_| should_copy)
+                .and_then(|field| field.value.clone())
+                .or_else(|| {
+                    runtime_class_field_value(
+                        report,
+                        field_info,
+                        expression,
+                        &objects,
+                        deterministic_scalars,
+                    )
+                });
+            fields.push(RuntimeClassField {
+                name: field_info.name.clone(),
+                declared_type: field_info.type_name.clone(),
+                quantity_kind: field_info.quantity_kind.clone(),
+                display_unit: field_info.display_unit.clone(),
+                canonical_unit: field_info.canonical_unit.clone(),
+                source: source.to_owned(),
+                expression: expression.to_owned(),
+                status: if value.is_some() {
+                    "materialized".to_owned()
+                } else {
+                    "execution_error".to_owned()
+                },
+                value,
+                line: object_field.map_or(field_info.line, |field| field.line),
+            });
+        }
+        let methods = class_info
+            .methods
+            .iter()
+            .map(|method| {
+                let return_field = method
+                    .expression
+                    .trim()
+                    .strip_prefix("self.")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned();
+                let value = fields
+                    .iter()
+                    .find(|field| field.name == return_field)
+                    .and_then(|field| field.value.clone());
+                RuntimeClassMethod {
+                    name: method.name.clone(),
+                    return_type: method.return_type.clone(),
+                    return_quantity_kind: method.return_quantity_kind.clone(),
+                    return_display_unit: method.return_display_unit.clone(),
+                    return_canonical_unit: method.return_canonical_unit.clone(),
+                    return_field,
+                    status: if value.is_some() {
+                        "executed".to_owned()
+                    } else {
+                        "execution_error".to_owned()
+                    },
+                    value,
+                    line: method.line,
+                }
+            })
+            .collect::<Vec<_>>();
+        let validations = class_info
+            .validations
+            .iter()
+            .map(|validation| materialize_class_validation(validation, &fields))
+            .collect::<Vec<_>>();
+        let values_executed = fields.iter().all(|field| field.status == "materialized")
+            && methods.iter().all(|method| method.status == "executed")
+            && validations
+                .iter()
+                .all(|validation| validation.status != "execution_error");
+        let status = if !values_executed {
+            "execution_error"
+        } else if validations
+            .iter()
+            .any(|validation| validation.status == "failed")
+        {
+            "validation_failed"
+        } else {
+            "materialized"
+        };
+        let value_hash = runtime_class_object_hash(
+            &object_info.name,
+            &object_info.class_name,
+            object_info.source_object.as_deref(),
+            &fields,
+            &methods,
+            &validations,
+        );
+        objects.push(RuntimeClassObject {
+            name: object_info.name.clone(),
+            class_name: object_info.class_name.clone(),
+            source_object: object_info.source_object.clone(),
+            construction: object_info.construction.clone(),
+            fields,
+            methods,
+            validations,
+            value_hash,
+            status: status.to_owned(),
+            line: object_info.line,
+        });
+    }
+    objects
+}
+
+fn runtime_class_field_value(
+    report: &CheckReport,
+    field: &eng_compiler::ClassFieldInfo,
+    expression: &str,
+    objects: &[RuntimeClassObject],
+    deterministic_scalars: &HashMap<String, RuntimeDeterministicScalar>,
+) -> Option<RuntimeClassValue> {
+    let expression = expression.trim();
+    if report
+        .semantic_program
+        .classes
+        .iter()
+        .any(|class_info| class_info.name == field.type_name)
+    {
+        let object = objects.iter().find(|object| object.name == expression)?;
+        if object.class_name != field.type_name || object.status != "materialized" {
+            return None;
+        }
+        return Some(RuntimeClassValue::ObjectRef {
+            binding: object.name.clone(),
+            class_name: object.class_name.clone(),
+            value_hash: object.value_hash.clone(),
+        });
+    }
+    if expression.starts_with('"') && expression.ends_with('"') {
+        return Some(RuntimeClassValue::Text(strip_runtime_string_literal(
+            expression,
+        )));
+    }
+    if matches!(expression, "true" | "false") {
+        return Some(RuntimeClassValue::Bool(expression == "true"));
+    }
+    if let Some((value, unit)) = parse_numeric_literal(expression) {
+        return runtime_class_number_from_literal(field, value, unit.as_deref());
+    }
+    if let Some(value) = runtime_class_value_for_access(expression, objects) {
+        return runtime_class_value_for_declared_field(value, field);
+    }
+    if let Some(scalar) = deterministic_scalars.get(expression) {
+        let value = try_convert_display_value(
+            scalar.canonical_value,
+            &scalar.canonical_unit,
+            &field.display_unit,
+        )?;
+        return Some(RuntimeClassValue::Number {
+            value,
+            canonical_value: scalar.canonical_value,
+            quantity_kind: field.quantity_kind.clone(),
+            display_unit: field.display_unit.clone(),
+            canonical_unit: field.canonical_unit.clone(),
+        });
+    }
+    if let Some(value) = crate::evaluate_runtime_path_expression(expression, report) {
+        return Some(RuntimeClassValue::Text(value));
+    }
+    None
+}
+
+fn runtime_class_number_from_literal(
+    field: &eng_compiler::ClassFieldInfo,
+    value: f64,
+    source_unit: Option<&str>,
+) -> Option<RuntimeClassValue> {
+    let source_unit = source_unit
+        .filter(|unit| !unit.trim().is_empty())
+        .or_else(|| (!field.display_unit.is_empty()).then_some(field.display_unit.as_str()))
+        .unwrap_or("1");
+    let display_unit = if field.display_unit.is_empty() {
+        source_unit
+    } else {
+        field.display_unit.as_str()
+    };
+    let canonical_unit = if field.canonical_unit.is_empty() {
+        display_unit
+    } else {
+        field.canonical_unit.as_str()
+    };
+    let convert = if field.type_name == "TemperatureDelta" {
+        convert_unit_delta_value
+    } else {
+        convert_unit_value
+    };
+    let display_value = convert(value, source_unit, display_unit)?;
+    let canonical_value = convert(value, source_unit, canonical_unit)?;
+    Some(RuntimeClassValue::Number {
+        value: display_value,
+        canonical_value,
+        quantity_kind: field.quantity_kind.clone(),
+        display_unit: display_unit.to_owned(),
+        canonical_unit: canonical_unit.to_owned(),
+    })
+}
+
+fn runtime_class_value_for_declared_field(
+    value: &RuntimeClassValue,
+    field: &eng_compiler::ClassFieldInfo,
+) -> Option<RuntimeClassValue> {
+    match value {
+        RuntimeClassValue::Number {
+            canonical_value,
+            canonical_unit,
+            ..
+        } => Some(RuntimeClassValue::Number {
+            value: try_convert_display_value(
+                *canonical_value,
+                canonical_unit,
+                &field.display_unit,
+            )?,
+            canonical_value: *canonical_value,
+            quantity_kind: field.quantity_kind.clone(),
+            display_unit: field.display_unit.clone(),
+            canonical_unit: field.canonical_unit.clone(),
+        }),
+        RuntimeClassValue::Text(value) if field.type_name == "String" => {
+            Some(RuntimeClassValue::Text(value.clone()))
+        }
+        RuntimeClassValue::Bool(value) if field.type_name == "Bool" => {
+            Some(RuntimeClassValue::Bool(*value))
+        }
+        RuntimeClassValue::ObjectRef {
+            binding,
+            class_name,
+            value_hash,
+        } if class_name == &field.type_name => Some(RuntimeClassValue::ObjectRef {
+            binding: binding.clone(),
+            class_name: class_name.clone(),
+            value_hash: value_hash.clone(),
+        }),
+        _ => None,
+    }
+}
+
+fn materialize_class_validation(
+    validation: &eng_compiler::ClassValidationInfo,
+    fields: &[RuntimeClassField],
+) -> RuntimeClassValidation {
+    let left_value = runtime_class_validation_operand(&validation.left, fields);
+    let right_value = runtime_class_validation_operand(&validation.right, fields);
+    let status = match (&left_value, &right_value) {
+        (
+            Some(RuntimeClassValue::Number {
+                canonical_value: left,
+                canonical_unit: left_unit,
+                ..
+            }),
+            Some(RuntimeClassValue::Number {
+                canonical_value: right,
+                canonical_unit: right_unit,
+                ..
+            }),
+        ) if runtime_class_numeric_units_compatible(left_unit, right_unit) => {
+            runtime_class_comparison(*left, *right, &validation.operator)
+        }
+        (Some(RuntimeClassValue::Text(left)), Some(RuntimeClassValue::Text(right))) => {
+            runtime_class_comparison(left, right, &validation.operator)
+        }
+        (Some(RuntimeClassValue::Bool(left)), Some(RuntimeClassValue::Bool(right))) => {
+            runtime_class_comparison(left, right, &validation.operator)
+        }
+        _ => None,
+    };
+    RuntimeClassValidation {
+        expression: validation.expression.clone(),
+        left: validation.left.clone(),
+        operator: validation.operator.clone(),
+        right: validation.right.clone(),
+        left_value,
+        right_value,
+        status: match status {
+            Some(true) => "passed".to_owned(),
+            Some(false) => "failed".to_owned(),
+            None => "execution_error".to_owned(),
+        },
+        line: validation.line,
+    }
+}
+
+fn runtime_class_numeric_units_compatible(left: &str, right: &str) -> bool {
+    if normalize_unit(left) == normalize_unit(right) {
+        return true;
+    }
+    let dimension = |unit: &str| {
+        let normalized = normalize_unit(unit);
+        all_unit_infos()
+            .iter()
+            .find(|info| {
+                normalize_unit(info.symbol) == normalized
+                    || normalize_unit(info.canonical_unit) == normalized
+            })
+            .map(|info| info.dimension)
+    };
+    matches!((dimension(left), dimension(right)), (Some(left), Some(right)) if left == right)
+}
+
+fn runtime_class_validation_operand(
+    expression: &str,
+    fields: &[RuntimeClassField],
+) -> Option<RuntimeClassValue> {
+    let expression = expression.trim();
+    if let Some(field) = fields.iter().find(|field| field.name == expression) {
+        return field.value.clone();
+    }
+    if expression.starts_with('"') && expression.ends_with('"') {
+        return Some(RuntimeClassValue::Text(strip_runtime_string_literal(
+            expression,
+        )));
+    }
+    if matches!(expression, "true" | "false") {
+        return Some(RuntimeClassValue::Bool(expression == "true"));
+    }
+    let (value, unit) = parse_numeric_literal(expression)?;
+    let display_unit = unit.unwrap_or_else(|| "1".to_owned());
+    let canonical_value =
+        runtime_arithmetic_literal_to_canonical(value, Some(&display_unit)).ok()?;
+    let (quantity_kind, canonical_unit) = all_unit_infos()
+        .iter()
+        .find(|info| normalize_unit(info.symbol) == normalize_unit(&display_unit))
+        .map(|info| {
+            (
+                info.quantity_hint.to_owned(),
+                info.canonical_unit.to_owned(),
+            )
+        })
+        .unwrap_or_else(|| ("DimensionlessNumber".to_owned(), "1".to_owned()));
+    Some(RuntimeClassValue::Number {
+        value,
+        canonical_value,
+        quantity_kind,
+        display_unit,
+        canonical_unit,
+    })
+}
+
+fn runtime_class_comparison<T: PartialEq + PartialOrd>(
+    left: T,
+    right: T,
+    operator: &str,
+) -> Option<bool> {
+    match operator {
+        "==" => Some(left == right),
+        "!=" => Some(left != right),
+        ">" => Some(left > right),
+        ">=" => Some(left >= right),
+        "<" => Some(left < right),
+        "<=" => Some(left <= right),
+        _ => None,
+    }
+}
+
+fn runtime_class_object_hash(
+    name: &str,
+    class_name: &str,
+    source_object: Option<&str>,
+    fields: &[RuntimeClassField],
+    methods: &[RuntimeClassMethod],
+    validations: &[RuntimeClassValidation],
+) -> String {
+    let mut payload = format!("{name}|{class_name}|{}", source_object.unwrap_or_default());
+    for field in fields {
+        payload.push_str(&format!(
+            "|field:{}:{}:{}",
+            field.name,
+            field.source,
+            runtime_class_value_fingerprint(field.value.as_ref())
+        ));
+    }
+    for method in methods {
+        payload.push_str(&format!(
+            "|method:{}:{}",
+            method.name,
+            runtime_class_value_fingerprint(method.value.as_ref())
+        ));
+    }
+    for validation in validations {
+        payload.push_str(&format!(
+            "|validation:{}:{}",
+            validation.expression, validation.status
+        ));
+    }
+    stable_hash_text(&payload)
+}
+
+fn runtime_class_value_fingerprint(value: Option<&RuntimeClassValue>) -> String {
+    match value {
+        Some(RuntimeClassValue::Number {
+            canonical_value,
+            canonical_unit,
+            quantity_kind,
+            ..
+        }) => format!("number:{canonical_value}:{canonical_unit}:{quantity_kind}"),
+        Some(RuntimeClassValue::Text(value)) => format!("text:{value}"),
+        Some(RuntimeClassValue::Bool(value)) => format!("bool:{value}"),
+        Some(RuntimeClassValue::ObjectRef {
+            binding,
+            class_name,
+            value_hash,
+        }) => format!("object:{binding}:{class_name}:{value_hash}"),
+        None => "none".to_owned(),
+    }
+}
+
+fn extend_deterministic_scalars_with_class_accesses(
+    report: &CheckReport,
+    objects: &[RuntimeClassObject],
+    scalars: &mut HashMap<String, RuntimeDeterministicScalar>,
+) {
+    for binding in &report.semantic_program.typed_bindings {
+        if scalars.contains_key(&binding.name) || !runtime_numeric_binding(report, binding) {
+            continue;
+        }
+        let Some(expression) = runtime_scalar_binding_expression(report, binding) else {
+            continue;
+        };
+        let Some(RuntimeClassValue::Number {
+            canonical_value,
+            quantity_kind,
+            display_unit,
+            canonical_unit,
+            ..
+        }) = runtime_class_value_for_access(expression, objects)
+        else {
+            continue;
+        };
+        scalars.insert(
+            binding.name.clone(),
+            RuntimeDeterministicScalar {
+                canonical_value: *canonical_value,
+                quantity_kind: quantity_kind.clone(),
+                display_unit: display_unit.clone(),
+                canonical_unit: canonical_unit.clone(),
+            },
+        );
+    }
+}
+
+pub(crate) fn runtime_class_value_for_access<'a>(
+    expression: &str,
+    objects: &'a [RuntimeClassObject],
+) -> Option<&'a RuntimeClassValue> {
+    let (object_name, member) = expression.trim().split_once('.')?;
+    if object_name.contains('.') || member.contains('.') {
+        return None;
+    }
+    let object = objects
+        .iter()
+        .find(|object| object.name == object_name.trim())?;
+    if let Some(method_name) = member.trim().strip_suffix("()") {
+        return object
+            .methods
+            .iter()
+            .find(|method| method.name == method_name.trim() && method.status == "executed")
+            .and_then(|method| method.value.as_ref());
+    }
+    object
+        .fields
+        .iter()
+        .find(|field| field.name == member.trim() && field.status == "materialized")
+        .and_then(|field| field.value.as_ref())
 }
 
 fn materialize_numeric_arg_scalars(
@@ -24583,6 +25186,87 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
 mod tests {
     use super::*;
     use eng_compiler::{check_file, check_source, CheckOptions, CheckReport};
+
+    #[test]
+    fn materializes_native_class_objects_and_copy_with_values() {
+        let source = r#"
+class Material {
+    name: String
+    thickness: Length [m] = 0.2 m
+    validate {
+        name != ""
+        thickness > 0 m
+    }
+    method summary() -> String = self.name
+}
+
+base = Material {
+    name = "base"
+    thickness = 0.35 m
+}
+
+variant = base with {
+    name = "variant"
+}
+
+variant_thickness = variant.thickness
+variant_thickness_alias = variant_thickness
+variant_summary = variant.summary()
+"#;
+        let report = check_source("class-object.eng", source, &CheckOptions::default());
+        assert!(!report.has_errors(), "{:#?}", report.diagnostics);
+
+        let runtime = materialize_runtime_data(&report, source);
+        assert_eq!(runtime.class_objects.len(), 2);
+        let variant = runtime
+            .class_objects
+            .iter()
+            .find(|object| object.name == "variant")
+            .expect("copy-with object");
+        assert_eq!(variant.status, "materialized");
+        assert_eq!(variant.construction, "copy_with");
+        assert_eq!(variant.source_object.as_deref(), Some("base"));
+
+        let thickness = variant
+            .fields
+            .iter()
+            .find(|field| field.name == "thickness")
+            .expect("copied thickness");
+        assert_eq!(thickness.source, "copied");
+        assert!(matches!(
+            thickness.value,
+            Some(RuntimeClassValue::Number { value, .. }) if value == 0.35
+        ));
+        assert!(variant
+            .validations
+            .iter()
+            .all(|validation| validation.status == "passed"));
+        assert_eq!(
+            variant.validations[0].line,
+            report.semantic_program.classes[0].validations[0].line
+        );
+        assert!(matches!(
+            variant.methods
+                .iter()
+                .find(|method| method.name == "summary")
+                .and_then(|method| method.value.as_ref()),
+            Some(RuntimeClassValue::Text(value)) if value == "variant"
+        ));
+        assert!(runtime.numeric_values.iter().any(|numeric| {
+            numeric.binding == "variant_thickness"
+                && numeric.value == Some(0.35)
+                && numeric.display_unit == "m"
+                && numeric.status == "certain_fast_path"
+        }));
+        assert!(runtime.numeric_values.iter().any(|numeric| {
+            numeric.binding == "variant_thickness_alias"
+                && numeric.value == Some(0.35)
+                && numeric.display_unit == "m"
+                && numeric.status == "certain_fast_path"
+        }));
+        assert!(runtime_class_numeric_units_compatible("m", "cm"));
+        assert!(!runtime_class_numeric_units_compatible("m", "s"));
+    }
 
     #[test]
     fn materializes_native_date_values_and_aliases() {

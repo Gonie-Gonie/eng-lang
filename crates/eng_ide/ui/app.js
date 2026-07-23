@@ -6453,7 +6453,7 @@ function renderClassObjects() {
         <td>${escapeHtml(object.source_object || object.sourceObject || "-")}</td>
         <td>${escapeHtml(fieldSummary(fields))}</td>
         <td>${escapeHtml(validationSummary(validations))}</td>
-        <td>${escapeHtml(object.status || "-")}</td>
+        <td>${escapeHtml(statusLabel(object.status || "-"))}</td>
       </tr>
     `;
   }).join("");
@@ -10864,16 +10864,41 @@ function fieldSummary(fields) {
   return fields.map((field) => {
     const unit = field.display_unit || field.displayUnit || "";
     const suffix = unit ? ` [${unit}]` : "";
-    const type = field.quantity_kind || field.quantityKind || "-";
-    return `${field.name || "field"}: ${type}${suffix}`;
+    const type = field.declared_type || field.declaredType || field.quantity_kind || field.quantityKind || "-";
+    const source = field.source ? `, ${statusLabel(field.source)}` : "";
+    const value = classObjectValueSummary(field.value);
+    return value === "-"
+      ? `${field.name || "field"}: ${type}${suffix}`
+      : `${field.name || "field"} = ${value} (${type}${suffix}${source})`;
   }).join("; ");
+}
+
+function classObjectValueSummary(value) {
+  if (!value || typeof value !== "object") return "-";
+  switch (value.kind) {
+    case "number": {
+      const unit = value.display_unit || value.displayUnit || "";
+      return `${metricCell(value.value)}${unit ? ` ${unit}` : ""}`;
+    }
+    case "text":
+      return JSON.stringify(String(value.value ?? ""));
+    case "bool":
+      return String(Boolean(value.value));
+    case "object_ref": {
+      const className = value.class_name || value.className || "Object";
+      return `${className} ${value.binding || "-"}`;
+    }
+    default:
+      return "-";
+  }
 }
 
 function validationSummary(validations) {
   if (!Array.isArray(validations) || !validations.length) return "-";
   const passed = validations.filter((validation) => validation.status === "passed").length;
   const failed = validations.filter((validation) => validation.status === "failed").length;
-  return `${passed} passed / ${failed} failed`;
+  const unresolved = validations.length - passed - failed;
+  return `${passed} passed / ${failed} failed${unresolved ? ` / ${unresolved} unresolved` : ""}`;
 }
 
 function statusLabel(status) {
@@ -10910,6 +10935,8 @@ function statusLabel(status) {
       return "finite difference on execution";
     case "literal_duration_resolved":
       return "duration resolved";
+    case "materialized":
+      return "materialized";
     case "mixed_state_algebraic_preview":
       return "mixed state/algebraic preview";
     case "no_jit_speed_claim":
@@ -10948,6 +10975,8 @@ function statusLabel(status) {
       return "typed from runtime input";
     case "typed_identity_contract":
       return "typed identity contract";
+    case "validation_failed":
+      return "validation failed";
     default:
       return String(status ?? "-");
   }

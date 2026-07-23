@@ -167,13 +167,16 @@ separate.
 - Public package: `Supported`
 - Main status: `Supported`
 - User-facing scope: typed fields/defaults, object literals, nested references,
-  validation blocks, metadata methods, copy-with metadata, diagnostics,
-  report/review serialization, IDE summaries, and LSP metadata.
+  immutable runtime values, simple validation execution, direct
+  `self.<field>` methods, copy-with values, field access, diagnostics,
+  object-store/result/review serialization, IDE value inspection, and LSP
+  metadata.
 - Evidence: `examples/official/19_class_object`, diagnostics, report/IDE
-  artifacts.
-- Not included: runtime object dispatch, mutation, inheritance, method
-  arguments, simulation lowering.
-- Next cleanup action: present classes as reviewable engineering objects.
+  artifacts, and compiler/runtime/IDE tests.
+- Not included: mutation, inheritance, method arguments, broader method bodies,
+  polymorphic dispatch, or simulation lowering.
+- Next cleanup action: reject or lower additional field-expression shapes before
+  expanding the public class API.
 
 ### Scoped Simulation-Output Workflows
 
@@ -385,7 +388,7 @@ separate.
   and derived assembly graphs must reproduce exactly. Only constructor-shaped
   system bindings and top-level/system `connect` declarations cross the static
   import boundary; arbitrary system-local executable bindings do not. Top-level
-  class object literals/copy-with values also cross as immutable metadata, while
+  class object literals/copy-with values also cross as immutable values, while
   arbitrary top-level fast bindings do not. Component instances currently share one
   compilation-wide graph namespace, so duplicate names across systems are
   rejected rather than silently merged.

@@ -244,7 +244,7 @@ review material. It is not a broad solver claim.
   Static imports admit only constructor-shaped system bindings and
   top-level/system `connect` declarations; arbitrary system-local executable
   bindings remain outside the module boundary. Top-level class object literals
-  and copy-with values are importable metadata values; arbitrary top-level fast
+  and copy-with values are importable immutable values; arbitrary top-level fast
   bindings remain outside the module boundary. The scalar
   suffix environment contains only eligible root declarations and importable
   constants, so duplicate or same-spelled system-local values cannot leak into
@@ -336,8 +336,10 @@ review material. It is not a broad solver claim.
   internal module-semantics gap.
 
   Imported and root class objects likewise use one compilation-wide binding
-  namespace. Duplicate names are diagnosed; class objects remain immutable
-  review metadata rather than runtime-dispatched objects.
+  namespace. Duplicate names are diagnosed. Supported object literals,
+  copy-with values, direct field access, direct `self.<field>` methods, and
+  simple validations materialize natively; mutation, inheritance, argument
+  methods, polymorphic dispatch, and simulation lowering remain outside scope.
 
 ## Supported But Narrow Main Behavior
 
@@ -357,9 +359,10 @@ visible:
   `ready` `source_order_residual_plan` whose runner is
   `not_executed`; native runtime results replace those plan fields with the
   actual status, method, and execution reason.
-- Class/domain object authoring for typed fields/defaults, object literals,
-  validation, metadata methods, copy-with metadata, diagnostics, report/review
-  serialization, IDE summaries, and LSP metadata.
+- Class/domain object authoring for typed fields/defaults, immutable native
+  object values, simple validation execution, direct `self.<field>` methods,
+  copy-with, field access, object-store/result/review serialization, IDE value
+  inspection, and LSP metadata.
 
 Detailed solver, state-space, component, JIT, uncertainty, ML, and LSP tracks
 are tracked in [main_internal_status.md](main_internal_status.md) and

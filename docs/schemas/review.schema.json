@@ -665,7 +665,8 @@
         "unit": { "type": "string" },
         "line": { "type": "integer", "minimum": 1 },
         "source_span": { "$ref": "#/$defs/reviewSourceSpan" },
-        "rule_source_span": { "$ref": "#/$defs/reviewSourceSpan" }
+        "rule_source_span": { "$ref": "#/$defs/reviewSourceSpan" },
+        "runtime_result": { "$ref": "#/$defs/reviewRuntimeResult" }
       }
     },
     "reviewSourceSpan": {
@@ -696,6 +697,7 @@
         "resolved_input_count": { "type": "integer", "minimum": 0 },
         "schema_result_count": { "type": "integer", "minimum": 0 },
         "numeric_value_count": { "type": "integer", "minimum": 0 },
+        "class_object_count": { "type": "integer", "minimum": 0 },
         "table_count": { "type": "integer", "minimum": 0 },
         "timeseries_count": { "type": "integer", "minimum": 0 },
         "timeseries_coverage_count": { "type": "integer", "minimum": 0 },
@@ -745,8 +747,55 @@
             "required": ["provenance"]
           },
           "then": { "$ref": "#/$defs/reviewPredictionRuntimeResult" }
+        },
+        {
+          "if": {
+            "properties": { "provenance": { "const": "runtime_class_object" } },
+            "required": ["provenance"]
+          },
+          "then": { "$ref": "#/$defs/reviewClassObjectRuntimeResult" }
+        },
+        {
+          "if": {
+            "properties": { "provenance": { "const": "runtime_class_validation" } },
+            "required": ["provenance"]
+          },
+          "then": { "$ref": "#/$defs/reviewClassValidationRuntimeResult" }
         }
       ]
+    },
+    "reviewClassObjectRuntimeResult": {
+      "type": "object",
+      "required": ["provenance", "class_name", "source_object", "construction", "field_count", "method_count", "validation_count", "fields", "methods", "validations", "value_hash", "status"],
+      "properties": {
+        "provenance": { "const": "runtime_class_object" },
+        "class_name": { "type": "string" },
+        "source_object": { "type": ["string", "null"] },
+        "construction": { "enum": ["literal", "copy_with"] },
+        "field_count": { "type": "integer", "minimum": 0 },
+        "method_count": { "type": "integer", "minimum": 0 },
+        "validation_count": { "type": "integer", "minimum": 0 },
+        "fields": { "type": "array" },
+        "methods": { "type": "array" },
+        "validations": { "type": "array" },
+        "value_hash": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["materialized", "validation_failed", "execution_error"] }
+      }
+    },
+    "reviewClassValidationRuntimeResult": {
+      "type": "object",
+      "required": ["provenance", "class_name", "expression", "left", "operator", "right", "left_value", "right_value", "status"],
+      "properties": {
+        "provenance": { "const": "runtime_class_validation" },
+        "class_name": { "type": "string" },
+        "expression": { "type": "string" },
+        "left": { "type": "string" },
+        "operator": { "enum": ["==", "!=", ">", ">=", "<", "<="] },
+        "right": { "type": "string" },
+        "left_value": { "type": ["object", "null"] },
+        "right_value": { "type": ["object", "null"] },
+        "status": { "enum": ["passed", "failed", "execution_error"] }
+      }
     },
     "reviewModelMetricValues": {
       "type": "object",

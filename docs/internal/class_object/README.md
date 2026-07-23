@@ -2,7 +2,8 @@
 
 This guide documents the current supported class/domain-object authoring scope.
 It is for typed engineering library objects such as buildings, zones, and
-constructions. It is not a runtime object-dispatch system yet.
+constructions. The runtime materializes these objects as immutable values; this
+scope does not include mutation, inheritance, or polymorphic dispatch.
 
 ## Class Declarations
 
@@ -42,11 +43,11 @@ class Zone {
 }
 ```
 
-Class validation blocks are metadata-first object invariant checks. In the
-current supported scope includes simple field comparisons such as `field > 0 unit`,
-`field <= 1`, and `field != ""`. The check path evaluates object literal values
-and class defaults when possible, then records `pass`, `fail`, or `unresolved`
-results in the object summary.
+Class validation blocks are object invariant checks. The current scope includes
+simple field comparisons such as `field > 0 unit`, `field <= 1`, and
+`field != ""`. The compiler rejects a statically known failure. A run evaluates
+the same comparisons against materialized field values and records `passed`,
+`failed`, or `execution_error` runtime evidence.
 
 ## Methods And Copy-With
 
@@ -59,9 +60,9 @@ class Building {
 building_summary = building.summary()
 ```
 
-The current method support covers zero-argument metadata methods that return
-direct `self.<field>` values. Method calls in expressions are type-checked and
-recorded in the variable table. They are not runtime object dispatch.
+The current method support covers zero-argument methods that return a direct
+`self.<field>` value. Method calls are type-checked and evaluated from the
+materialized receiver object.
 
 ```text
 better_wall = wall with {
@@ -69,9 +70,10 @@ better_wall = wall with {
 }
 ```
 
-Copy-with creates a new object summary from an existing object plus explicit
-field overrides. The source object is not mutated. Copied fields and overrides
-remain visible in `object_summary`.
+Copy-with creates a new immutable value from an existing materialized object
+plus explicit field overrides. The source object is not mutated. Fields omitted
+from the copy retain the source value, including values that originally came
+from class defaults.
 
 ## Object Literals
 
@@ -82,10 +84,12 @@ wall = Construction {
 }
 ```
 
-Object literals are recorded as typed metadata bindings with type
-`Object[ClassName]`. They are reviewable artifacts, not mutable runtime
-objects. A field value may be a string, bool, numeric literal with a compatible
-unit, typed binding, function result, or another class object.
+Object literals are immutable runtime values with type `Object[ClassName]`.
+The native path materializes String and Bool literals, compatible numeric
+literals and defaults, deterministic numeric bindings, path values, direct
+class-member values, and references to previously materialized class objects.
+Unsupported value shapes remain visible as `execution_error` runtime evidence;
+they are not silently replaced with fixture data.
 
 Nested objects use declared class types:
 
@@ -119,13 +123,13 @@ building = Building {
 wall_u = wall.u_value
 ```
 
-Field access is type-checked from class/object metadata. The example above is
-typed as `Conductance [W/K]`, appears in the variable table, and is available to
-review/report/IDE metadata consumers.
+Field access is type-checked and reads the materialized object value. The
+example above becomes a native `Conductance [W/K]` scalar that can be formatted,
+printed, serialized, and consumed by later supported scalar expressions.
 
 ## Static Module Objects
 
-Top-level object literals and copy-with values are immutable metadata values and
+Top-level object literals and copy-with values are immutable values and
 cross a static file-import boundary with class declarations:
 
 ```text
@@ -190,8 +194,9 @@ Diagnostic fixtures live under `examples/diagnostics/error_messages/`:
 target\debug\eng.exe check examples\official\19_class_object\main.eng --review
 ```
 
-`eng run --save-artifacts` carries the same metadata into `report_spec.json`
-and `report.html`:
+`eng run --save-artifacts` adds runtime values to `result.engres` and enriches
+`review.json`; static declarations remain available in `report_spec.json` and
+`report.html`:
 
 ```bat
 target\debug\eng.exe run examples\official\19_class_object\main.eng --save-artifacts
@@ -200,16 +205,26 @@ target\debug\eng.exe run examples\official\19_class_object\main.eng --save-artif
 The artifact sections are:
 
 ```text
-class_summary
-object_summary
+review.json.class_summary
+review.json.object_summary
+review.json.review_document.symbols[].runtime_result
+review.json.review_document.validations[].runtime_result
+result.engres.object_store.class_object_count
+result.engres.object_store.objects[].class_object
+result.engres.typed_payload.class_objects
 ```
 
 `class_summary` includes validation rules and method declarations.
 `object_summary` includes copy-with provenance plus per-object validation
-results with left/right values, unit, and status.
+results with left/right values, unit, and static status. The runtime class-object
+payload includes actual fields, method results, validation operands/results,
+nested object references, a deterministic value hash, and materialization
+status.
 
-The native IDE object summary inspector, artifact outline, and LSP snapshot path
-expose the same sections, plus class/object hover and completion metadata. LSP
+The native IDE object inspector prefers the runtime payload and shows actual
+values, units, copy sources, nested references, method results, and validation
+status. The artifact outline and LSP snapshot path expose the static sections,
+plus class/object hover and completion metadata. LSP
 field completion marks required fields and class defaults, both for `object.`
 member completion and for fields inside an object literal or copy-with block.
 
@@ -222,13 +237,14 @@ Current:
 - object literals;
 - static import of top-level object literals and copy-with values;
 - nested object references;
-- field access type metadata;
-- simple class validation blocks with object-level pass/fail artifacts;
+- native immutable object materialization for the documented value forms;
+- field access typing and runtime values;
+- simple class validation blocks with static and runtime results;
 - zero-argument `method` declarations returning direct `self.<field>` values;
-- method call type metadata;
-- immutable copy-with object metadata;
+- native evaluation of those method calls;
+- immutable copy-with values that preserve the complete source value;
 - missing, unknown, and incompatible field diagnostics;
-- review/report artifact sections;
+- object-store, result, review, and report artifact sections;
 - official example and CLI smoke coverage;
 - IDE keyword/snippet completion and artifact-outline visibility;
 - LSP class/object hover and field completion metadata with required/default
@@ -237,6 +253,7 @@ Current:
 Deferred:
 
 - mutation;
-- runtime object dispatch/lowering;
 - inheritance;
-- class-contained `port`/`connect` declarations.
+- method arguments or method bodies beyond direct `self.<field>` returns;
+- polymorphic/dynamic dispatch;
+- class-contained `port`/`connect` declarations and simulation lowering.

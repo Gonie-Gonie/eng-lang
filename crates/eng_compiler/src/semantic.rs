@@ -2438,7 +2438,7 @@ pub fn analyze(program: &ParsedProgram) -> SemanticOutput {
                     fields: Vec::new(),
                     validations: Vec::new(),
                     methods: Vec::new(),
-                    status: "metadata_only".to_owned(),
+                    status: "native_runtime".to_owned(),
                     line: class_decl.span.line,
                 });
                 current_class_index = Some(classes.len() - 1);

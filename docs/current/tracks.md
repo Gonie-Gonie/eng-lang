@@ -168,14 +168,16 @@ and next cleanup action.
 
 ## T10 Class / Domain Object
 
-- Purpose: describe typed engineering objects and validation metadata.
-- Public scope: typed fields/defaults, object literals, nested references,
-  validation blocks, metadata methods, copy-with metadata, diagnostics, report
-  artifacts, IDE summaries, LSP metadata, and static-module reuse of immutable
-  top-level literals/copy-with values with duplicate-name diagnostics.
-- Main internal: runtime object dispatch/lowering remains planned.
-- Next cleanup: keep classes as reviewable objects, not replacements for
-  systems/components.
+- Purpose: describe and execute immutable typed engineering library objects.
+- Public scope: typed fields/defaults, native object literals, nested
+  references, simple validation execution, direct `self.<field>` methods,
+  copy-with values, field access, diagnostics, object-store/result/review
+  artifacts, IDE value inspection, LSP metadata, and static-module reuse with
+  duplicate-name diagnostics.
+- Main internal: mutation, inheritance, argument-bearing or broader method
+  bodies, polymorphic dispatch, and simulation lowering remain planned.
+- Next cleanup: make every newly accepted field-expression shape either
+  executable or a compiler diagnostic.
 
 ## T11 General Programming / Side Effects
 

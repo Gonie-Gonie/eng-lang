@@ -5151,7 +5151,7 @@ fn incremental_class_definition_ownership_matches_report(
     let source_id = class.span.source_id;
     source_ids.contains(&source_id)
         && class.line == class.span.line
-        && class.status == "metadata_only"
+        && class.status == "native_runtime"
         && class.fields.iter().all(|field| {
             field.span.source_id == source_id
                 && field.line == field.span.line
@@ -23136,7 +23136,7 @@ system Envelope {
     }
 
     #[test]
-    fn records_class_object_metadata_and_field_access() {
+    fn records_native_class_object_contracts_and_field_access() {
         let report = check_source(
             "class_object.eng",
             "class Construction {\n    name: String\n    u_value: Conductance [W/K]\n    thickness: Length [m] = 0.2 m\n    validate {\n        u_value > 0 W/K\n        thickness > 0 m\n    }\n    method summary() -> String = self.name\n}\n\nclass Zone {\n    name: String\n    capacity: HeatCapacity [J/K]\n}\n\nwall = Construction {\n    name = \"South\"\n    u_value = 120 W/K\n}\n\nbetter_wall = wall with {\n    u_value = 100 W/K\n}\n\nzone = Zone {\n    name = \"Office\"\n    capacity = 120000 J/K\n}\n\nwall_u = better_wall.u_value\nwall_summary = better_wall.summary()\n",
@@ -23150,6 +23150,11 @@ system Envelope {
         assert_eq!(report.syntax_summary.class_objects, 2);
         assert_eq!(report.syntax_summary.class_object_copies, 1);
         assert_eq!(report.semantic_program.classes.len(), 2);
+        assert!(report
+            .semantic_program
+            .classes
+            .iter()
+            .all(|class_info| class_info.status == "native_runtime"));
         assert_eq!(report.semantic_program.class_objects.len(), 3);
         assert_eq!(report.semantic_program.classes[0].validations.len(), 2);
         assert_eq!(report.semantic_program.classes[0].methods.len(), 1);
@@ -23187,6 +23192,7 @@ system Envelope {
             }));
         let review = review_json(&report);
         assert!(review.contains("\"class_summary\""));
+        assert!(review.contains("\"status\": \"native_runtime\""));
         assert!(review.contains("\"object_summary\""));
         assert!(review.contains("\"validation_count\": 2"));
         assert!(review.contains("\"method_count\": 1"));

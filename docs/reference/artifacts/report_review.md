@@ -103,6 +103,8 @@ component_summary
 connection_summary
 assembly_summary
 component_graph
+class_summary
+object_summary
 ```
 
 Each `schemas[].constraints[]` and
@@ -1023,6 +1025,42 @@ maturity wording. A successfully built pre-execution document has
 use `loaded`, `declared`, and `resolved`. A run decision is `scheduled` until
 execution actually occurs, or `skipped` when the saved lock is reused. These
 values do not mean that a stdlib module has Planned maturity.
+
+## Native Class Object Values
+
+Static class declarations and checked object construction remain available in:
+
+```text
+review.json                          class_summary
+review.json                          object_summary
+report_spec.json                     class_summary
+report_spec.json                     object_summary
+```
+
+After `eng run`, executable evidence is available in:
+
+```text
+result.engres                        object_store.class_object_count
+result.engres                        object_store.objects[].class_object
+result.engres                        typed_payload.class_objects[]
+review.json.review_document          runtime_evidence.class_object_count
+review.json.review_document.symbols  runtime_result.provenance = runtime_class_object
+review.json.review_document.validations runtime_result.provenance = runtime_class_validation
+```
+
+Each runtime object records its class, literal or `copy_with` construction,
+source object, actual fields, field source (`explicit`, `default`, or `copied`),
+zero-argument direct-field method results, validation operands/results,
+deterministic value hash, and status. Numeric values include display and
+canonical values/units. Nested fields use `object_ref` values with the target
+binding, class, and value hash. `copy_with` copies the complete materialized
+source value before applying overrides, so a source field that originally used
+a class default is still copied rather than recomputed.
+
+The native IDE object inspector reads `typed_payload.class_objects[]` first and
+falls back to static `object_summary` only when runtime values are unavailable.
+Mutation, inheritance, argument-bearing or broader method bodies, polymorphic
+dispatch, and simulation lowering are not implied by this artifact surface.
 
 ## Sample Generation Metadata
 

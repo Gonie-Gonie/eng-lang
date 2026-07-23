@@ -43,15 +43,27 @@
     },
     "object_store": {
       "type": "object",
-      "required": ["scalar_count", "table_count", "timeseries_count", "array_count", "objects"]
+      "required": ["scalar_count", "class_object_count", "table_count", "timeseries_count", "array_count", "objects"],
+      "properties": {
+        "scalar_count": { "type": "integer", "minimum": 0 },
+        "class_object_count": { "type": "integer", "minimum": 0 },
+        "table_count": { "type": "integer", "minimum": 0 },
+        "timeseries_count": { "type": "integer", "minimum": 0 },
+        "array_count": { "type": "integer", "minimum": 0 },
+        "objects": { "type": "array" }
+      }
     },
     "typed_payload": {
       "type": "object",
-      "required": ["kind", "status", "result_format", "vm_steps", "numeric_values", "statistics", "integrations", "table_diagnostics", "table_selections", "table_transforms", "config_promotions", "sample_tables", "case_manifests", "db_manifests", "render_manifests", "model_cards", "metrics", "validations", "expectation_suites", "quality_results", "time_axes", "timeseries_coverage", "timeseries_fill", "timeseries_quality", "timeseries_fallbacks", "time_alignments", "uncertainties", "ml", "policy_results", "systems", "component_solutions", "solver_boundaries", "system_ir"],
+      "required": ["kind", "status", "result_format", "vm_steps", "numeric_values", "class_objects", "statistics", "integrations", "table_diagnostics", "table_selections", "table_transforms", "config_promotions", "sample_tables", "case_manifests", "db_manifests", "render_manifests", "model_cards", "metrics", "validations", "expectation_suites", "quality_results", "time_axes", "timeseries_coverage", "timeseries_fill", "timeseries_quality", "timeseries_fallbacks", "time_alignments", "uncertainties", "ml", "policy_results", "systems", "component_solutions", "solver_boundaries", "system_ir"],
       "properties": {
         "numeric_values": {
           "type": "array",
           "items": { "$ref": "#/$defs/resultNumericValue" }
+        },
+        "class_objects": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/runtimeClassObject" }
         },
         "table_diagnostics": {
           "type": "array",
@@ -264,6 +276,145 @@
         },
         "status": { "enum": ["certain_fast_path", "uncertainty_attached"] },
         "line": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "runtimeClassObject": {
+      "type": "object",
+      "required": ["name", "class_name", "source_object", "construction", "field_count", "method_count", "validation_count", "fields", "methods", "validations", "value_hash", "status", "line"],
+      "properties": {
+        "name": { "type": "string" },
+        "class_name": { "type": "string" },
+        "source_object": { "type": ["string", "null"] },
+        "construction": { "enum": ["literal", "copy_with"] },
+        "field_count": { "type": "integer", "minimum": 0 },
+        "method_count": { "type": "integer", "minimum": 0 },
+        "validation_count": { "type": "integer", "minimum": 0 },
+        "fields": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/runtimeClassField" }
+        },
+        "methods": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/runtimeClassMethod" }
+        },
+        "validations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/runtimeClassValidation" }
+        },
+        "value_hash": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["materialized", "validation_failed", "execution_error"] },
+        "line": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "runtimeClassField": {
+      "type": "object",
+      "required": ["name", "declared_type", "quantity_kind", "display_unit", "canonical_unit", "source", "expression", "value", "status", "line"],
+      "properties": {
+        "name": { "type": "string" },
+        "declared_type": { "type": "string" },
+        "quantity_kind": { "type": "string" },
+        "display_unit": { "type": "string" },
+        "canonical_unit": { "type": "string" },
+        "source": { "enum": ["explicit", "default", "copied", "missing"] },
+        "expression": { "type": "string" },
+        "value": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/runtimeClassValue" }
+          ]
+        },
+        "status": { "enum": ["materialized", "execution_error"] },
+        "line": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "runtimeClassMethod": {
+      "type": "object",
+      "required": ["name", "return_type", "return_quantity_kind", "return_display_unit", "return_canonical_unit", "return_field", "value", "status", "line"],
+      "properties": {
+        "name": { "type": "string" },
+        "return_type": { "type": "string" },
+        "return_quantity_kind": { "type": "string" },
+        "return_display_unit": { "type": "string" },
+        "return_canonical_unit": { "type": "string" },
+        "return_field": { "type": "string" },
+        "value": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/runtimeClassValue" }
+          ]
+        },
+        "status": { "enum": ["executed", "execution_error"] },
+        "line": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "runtimeClassValidation": {
+      "type": "object",
+      "required": ["expression", "left", "operator", "right", "left_value", "right_value", "status", "line"],
+      "properties": {
+        "expression": { "type": "string" },
+        "left": { "type": "string" },
+        "operator": { "enum": ["==", "!=", ">", ">=", "<", "<="] },
+        "right": { "type": "string" },
+        "left_value": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/runtimeClassValue" }
+          ]
+        },
+        "right_value": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/runtimeClassValue" }
+          ]
+        },
+        "status": { "enum": ["passed", "failed", "execution_error"] },
+        "line": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "runtimeClassValue": {
+      "oneOf": [
+        { "$ref": "#/$defs/runtimeClassNumberValue" },
+        { "$ref": "#/$defs/runtimeClassTextValue" },
+        { "$ref": "#/$defs/runtimeClassBoolValue" },
+        { "$ref": "#/$defs/runtimeClassObjectRefValue" }
+      ]
+    },
+    "runtimeClassNumberValue": {
+      "type": "object",
+      "required": ["kind", "value", "canonical_value", "quantity_kind", "display_unit", "canonical_unit"],
+      "properties": {
+        "kind": { "const": "number" },
+        "value": { "type": "number" },
+        "canonical_value": { "type": "number" },
+        "quantity_kind": { "type": "string" },
+        "display_unit": { "type": "string" },
+        "canonical_unit": { "type": "string" }
+      }
+    },
+    "runtimeClassTextValue": {
+      "type": "object",
+      "required": ["kind", "value"],
+      "properties": {
+        "kind": { "const": "text" },
+        "value": { "type": "string" }
+      }
+    },
+    "runtimeClassBoolValue": {
+      "type": "object",
+      "required": ["kind", "value"],
+      "properties": {
+        "kind": { "const": "bool" },
+        "value": { "type": "boolean" }
+      }
+    },
+    "runtimeClassObjectRefValue": {
+      "type": "object",
+      "required": ["kind", "binding", "class_name", "value_hash"],
+      "properties": {
+        "kind": { "const": "object_ref" },
+        "binding": { "type": "string" },
+        "class_name": { "type": "string" },
+        "value_hash": { "type": "string", "minLength": 1 }
       }
     },
     "resultNumericUncertainty": {

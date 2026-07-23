@@ -30,11 +30,11 @@ use artifact::{
     OutputArtifact, OutputManifest, SourceRecord,
 };
 use runtime_data::{
-    materialize_runtime_data, runtime_date_expression_value, RuntimeCaseDiagnostic,
-    RuntimeCaseManifest, RuntimeCaseMetric, RuntimeCaseProcessStatus, RuntimeCaseTable,
-    RuntimeComponentResidualEvaluation, RuntimeData, RuntimeMlArtifact,
-    RuntimeNumericUncertaintyPayload, RuntimeNumericValue, RuntimeSampleTable, RuntimeTable,
-    RuntimeTemporalValue, RuntimeValues,
+    materialize_runtime_data, runtime_class_value_for_access, runtime_date_expression_value,
+    RuntimeCaseDiagnostic, RuntimeCaseManifest, RuntimeCaseMetric, RuntimeCaseProcessStatus,
+    RuntimeCaseTable, RuntimeClassObject, RuntimeClassValue, RuntimeComponentResidualEvaluation,
+    RuntimeData, RuntimeMlArtifact, RuntimeNumericUncertaintyPayload, RuntimeNumericValue,
+    RuntimeSampleTable, RuntimeTable, RuntimeTemporalValue, RuntimeValues,
 };
 pub use vm::{execute_bytecode, VmExecution, VmObject, VmObjectKind};
 
@@ -1399,6 +1399,19 @@ fn dependency_hashes(dependencies: &[(String, String)]) -> String {
 
 fn apply_runtime_object_shapes(execution: &mut VmExecution, runtime_data: &RuntimeData) {
     for object in &mut execution.objects {
+        if let Some(class_object) = runtime_data
+            .class_objects
+            .iter()
+            .find(|class_object| class_object.name == object.name)
+        {
+            object.kind = VmObjectKind::ClassObject;
+            object.type_name = format!("Object[{}]", class_object.class_name);
+            object.display_unit = None;
+            object.row_count = None;
+            object.len = Some(class_object.fields.len());
+            object.source_hash = Some(class_object.value_hash.clone());
+            continue;
+        }
         if let Some(table) = runtime_data
             .tables
             .iter()
@@ -1433,7 +1446,7 @@ fn apply_runtime_object_shapes(execution: &mut VmExecution, runtime_data: &Runti
     for step in &mut execution.steps {
         for (name, kind) in &runtime_load_kinds {
             let expected = format!("load {kind} {name}");
-            if ["scalar", "table", "timeseries", "array"]
+            if ["scalar", "class_object", "table", "timeseries", "array"]
                 .iter()
                 .any(|candidate| *step == format!("load {candidate} {name}"))
             {
@@ -9773,6 +9786,9 @@ fn evaluate_runtime_expression(
     if let Some(value) = evaluate_table_metadata_field_expression(expression, runtime_data) {
         return Some(value);
     }
+    if let Some(value) = evaluate_class_object_expression(expression, runtime_data) {
+        return Some(value);
+    }
     if let Some(value) = evaluate_runtime_exists_expression(expression, report) {
         return Some(RuntimeFormatValue::Text(value));
     }
@@ -9985,6 +10001,53 @@ fn evaluate_runtime_expression(
         )));
     }
     None
+}
+
+fn evaluate_class_object_expression(
+    expression: &str,
+    runtime_data: &RuntimeData,
+) -> Option<RuntimeFormatValue> {
+    if let Some(value) = runtime_class_value_for_access(expression, &runtime_data.class_objects) {
+        return runtime_class_format_value(value);
+    }
+    runtime_data
+        .class_objects
+        .iter()
+        .find(|object| object.name == expression.trim())
+        .map(|object| {
+            RuntimeFormatValue::Summary(format!(
+                "{} {}: {} fields, {} methods ({})",
+                object.class_name,
+                object.name,
+                object.fields.len(),
+                object.methods.len(),
+                object.status
+            ))
+        })
+}
+
+fn runtime_class_format_value(value: &RuntimeClassValue) -> Option<RuntimeFormatValue> {
+    match value {
+        RuntimeClassValue::Number {
+            value,
+            quantity_kind,
+            display_unit,
+            ..
+        } => Some(RuntimeFormatValue::Number {
+            value: *value,
+            quantity_kind: quantity_kind.clone(),
+            unit: display_unit.clone(),
+        }),
+        RuntimeClassValue::Text(value) => Some(RuntimeFormatValue::Text(value.clone())),
+        RuntimeClassValue::Bool(value) => Some(RuntimeFormatValue::Text(value.to_string())),
+        RuntimeClassValue::ObjectRef {
+            binding,
+            class_name,
+            ..
+        } => Some(RuntimeFormatValue::Summary(format!(
+            "{class_name} object {binding}"
+        ))),
+    }
 }
 
 fn runtime_arg_format_value(arg: &eng_compiler::ArgValueInfo) -> RuntimeFormatValue {
@@ -11602,6 +11665,14 @@ fn result_json(input: ResultJsonInput<'_>) -> String {
             objects.push_str(",\n        \"temporal\": ");
             push_runtime_temporal_link(&mut objects, temporal, "        ");
         }
+        if let Some(class_object) = runtime_data
+            .class_objects
+            .iter()
+            .find(|class_object| class_object.name == object.name)
+        {
+            objects.push_str(",\n        \"class_object\": ");
+            push_runtime_class_object_json(&mut objects, class_object, "        ");
+        }
         if let Some(table) = runtime_data
             .tables
             .iter()
@@ -11631,6 +11702,15 @@ fn result_json(input: ResultJsonInput<'_>) -> String {
             objects.push(']');
         }
         objects.push_str("\n      }");
+    }
+
+    let mut class_objects = String::new();
+    for (index, object) in runtime_data.class_objects.iter().enumerate() {
+        if index > 0 {
+            class_objects.push_str(",\n");
+        }
+        class_objects.push_str("      ");
+        push_runtime_class_object_json(&mut class_objects, object, "      ");
     }
 
     let mut numeric_values = String::new();
@@ -12565,7 +12645,7 @@ fn result_json(input: ResultJsonInput<'_>) -> String {
     let system_ir = system_ir_json(report, runtime_data);
 
     let mut result_json = format!(
-        "{{\n  \"format\": \"engres-v1\",\n  \"result_format_version\": 1,\n  \"runtime_version\": \"{RUNTIME_VERSION}\",\n  \"compiler_version\": \"{}\",\n  \"bytecode_version\": {},\n  \"source_path\": \"{}\",\n  \"source_hash\": \"{}\",\n  \"bytecode_hash\": \"{}\",\n  \"numeric_profile\": \"preview-f64\",\n  \"execution_profile\": \"{}\",\n  \"workflow\": {{\n    \"kind\": \"{}\",\n    \"arg_name\": \"{}\",\n    \"arg_type\": \"{}\",\n    \"return_type\": \"{}\"\n  }},\n  \"args_schema\": [\n{}\n  ],\n  \"arg_values\": [\n{}\n  ],\n  \"object_store\": {{\n    \"scalar_count\": {},\n    \"table_count\": {},\n    \"timeseries_count\": {},\n    \"array_count\": {},\n    \"objects\": [\n{}\n    ]\n  }},\n  \"typed_payload\": {{\n    \"kind\": \"{}\",\n    \"status\": \"ok\",\n    \"result_format\": \"{}\",\n    \"vm_steps\": [{}],\n    \"numeric_values\": [\n{}\n    ],\n    \"temporal_values\": [\n{}\n    ],\n    \"statistics\": [\n{}\n    ],\n    \"integrations\": [\n{}\n    ],\n    \"table_diagnostics\": [\n{}\n    ],\n    \"structured_reads\": [\n{}\n    ],\n    \"config_promotions\": [\n{}\n    ],\n    \"network_boundaries\": [\n{}\n    ],\n    \"table_selections\": [\n{}\n    ],\n    \"sample_tables\": [\n{}\n    ],\n    \"case_manifests\": [\n{}\n    ],\n    \"db_manifests\": [\n{}\n    ],\n    \"render_manifests\": [\n{}\n    ],\n    \"timeseries_uncertainty_calculations\": [\n{}\n    ],\n    \"metrics\": [\n{}\n    ],\n    \"validations\": [\n{}\n    ],\n    \"time_axes\": [\n{}\n    ],\n    \"timeseries_coverage\": [\n{}\n    ],\n    \"timeseries_fill\": [\n{}\n    ],\n    \"timeseries_fallbacks\": [\n{}\n    ],\n    \"time_alignments\": [\n{}\n    ],\n    \"uncertainties\": [\n{}\n    ],\n    \"ml\": [\n{}\n    ],\n    \"model_cards\": [\n{}\n    ],\n    \"policy_results\": [\n{}\n    ],\n    \"systems\": [\n{}\n    ],\n    \"component_solutions\": [\n{}\n    ],\n    \"solver_boundaries\": [\n{}\n    ],\n    \"system_ir\": [\n{}\n    ]\n  }},\n  \"provenance\": {{\n    \"schema_count\": {},\n    \"csv_promotion_count\": {},\n    \"config_promotion_count\": {},\n    \"network_boundary_count\": {},\n    \"system_count\": {},\n    \"equation_count\": {},\n    \"residual_count\": {},\n    \"component_solution_count\": {},\n    \"environment_dependencies\": [\n{}\n    ],\n    \"profile_diagnostics\": [\n{}\n    ],\n    \"data_hashes\": [\n{}\n    ],\n    \"unit_conversion_history\": [],\n    \"plot_spec_hash\": \"{}\",\n    \"report_spec_hash\": \"{}\",\n    \"schema_hash\": \"preview\"\n  }}\n}}\n",
+        "{{\n  \"format\": \"engres-v1\",\n  \"result_format_version\": 1,\n  \"runtime_version\": \"{RUNTIME_VERSION}\",\n  \"compiler_version\": \"{}\",\n  \"bytecode_version\": {},\n  \"source_path\": \"{}\",\n  \"source_hash\": \"{}\",\n  \"bytecode_hash\": \"{}\",\n  \"numeric_profile\": \"preview-f64\",\n  \"execution_profile\": \"{}\",\n  \"workflow\": {{\n    \"kind\": \"{}\",\n    \"arg_name\": \"{}\",\n    \"arg_type\": \"{}\",\n    \"return_type\": \"{}\"\n  }},\n  \"args_schema\": [\n{}\n  ],\n  \"arg_values\": [\n{}\n  ],\n  \"object_store\": {{\n    \"scalar_count\": {},\n    \"class_object_count\": {},\n    \"table_count\": {},\n    \"timeseries_count\": {},\n    \"array_count\": {},\n    \"objects\": [\n{}\n    ]\n  }},\n  \"typed_payload\": {{\n    \"kind\": \"{}\",\n    \"status\": \"ok\",\n    \"result_format\": \"{}\",\n    \"vm_steps\": [{}],\n    \"numeric_values\": [\n{}\n    ],\n    \"temporal_values\": [\n{}\n    ],\n    \"class_objects\": [\n{}\n    ],\n    \"statistics\": [\n{}\n    ],\n    \"integrations\": [\n{}\n    ],\n    \"table_diagnostics\": [\n{}\n    ],\n    \"structured_reads\": [\n{}\n    ],\n    \"config_promotions\": [\n{}\n    ],\n    \"network_boundaries\": [\n{}\n    ],\n    \"table_selections\": [\n{}\n    ],\n    \"sample_tables\": [\n{}\n    ],\n    \"case_manifests\": [\n{}\n    ],\n    \"db_manifests\": [\n{}\n    ],\n    \"render_manifests\": [\n{}\n    ],\n    \"timeseries_uncertainty_calculations\": [\n{}\n    ],\n    \"metrics\": [\n{}\n    ],\n    \"validations\": [\n{}\n    ],\n    \"time_axes\": [\n{}\n    ],\n    \"timeseries_coverage\": [\n{}\n    ],\n    \"timeseries_fill\": [\n{}\n    ],\n    \"timeseries_fallbacks\": [\n{}\n    ],\n    \"time_alignments\": [\n{}\n    ],\n    \"uncertainties\": [\n{}\n    ],\n    \"ml\": [\n{}\n    ],\n    \"model_cards\": [\n{}\n    ],\n    \"policy_results\": [\n{}\n    ],\n    \"systems\": [\n{}\n    ],\n    \"component_solutions\": [\n{}\n    ],\n    \"solver_boundaries\": [\n{}\n    ],\n    \"system_ir\": [\n{}\n    ]\n  }},\n  \"provenance\": {{\n    \"schema_count\": {},\n    \"csv_promotion_count\": {},\n    \"config_promotion_count\": {},\n    \"network_boundary_count\": {},\n    \"system_count\": {},\n    \"equation_count\": {},\n    \"residual_count\": {},\n    \"component_solution_count\": {},\n    \"environment_dependencies\": [\n{}\n    ],\n    \"profile_diagnostics\": [\n{}\n    ],\n    \"data_hashes\": [\n{}\n    ],\n    \"unit_conversion_history\": [],\n    \"plot_spec_hash\": \"{}\",\n    \"report_spec_hash\": \"{}\",\n    \"schema_hash\": \"preview\"\n  }}\n}}\n",
         eng_compiler::COMPILER_VERSION,
         eng_compiler::BYTECODE_VERSION,
         json_escape(&path.display().to_string()),
@@ -12579,6 +12659,7 @@ fn result_json(input: ResultJsonInput<'_>) -> String {
         args_schema,
         arg_values,
         execution.scalar_count(),
+        execution.class_object_count(),
         execution.table_count(),
         execution.timeseries_count(),
         execution.array_count(),
@@ -12588,6 +12669,7 @@ fn result_json(input: ResultJsonInput<'_>) -> String {
         steps,
         numeric_values,
         temporal_values,
+        class_objects,
         statistics,
         integrations,
         table_diagnostics,
@@ -12675,6 +12757,7 @@ fn result_json(input: ResultJsonInput<'_>) -> String {
 fn vm_object_kind(object: &VmObject) -> &'static str {
     match object.kind {
         VmObjectKind::Scalar => "scalar",
+        VmObjectKind::ClassObject => "class_object",
         VmObjectKind::Table => "table",
         VmObjectKind::TimeSeries => "timeseries",
         VmObjectKind::Array => "array",
@@ -12721,6 +12804,261 @@ fn push_runtime_temporal_link(json: &mut String, temporal: &RuntimeTemporalValue
         "{indent}  \"status\": \"{}\"\n",
         json_escape(&temporal.status)
     ));
+    json.push_str(&format!("{indent}}}"));
+}
+
+fn push_runtime_class_object_json(json: &mut String, object: &RuntimeClassObject, indent: &str) {
+    let child = format!("{indent}  ");
+    let item = format!("{child}  ");
+    json.push_str("{\n");
+    json.push_str(&format!(
+        "{child}\"name\": \"{}\",\n",
+        json_escape(&object.name)
+    ));
+    json.push_str(&format!(
+        "{child}\"class_name\": \"{}\",\n",
+        json_escape(&object.class_name)
+    ));
+    push_optional_json_string(
+        json,
+        "source_object",
+        object.source_object.as_deref(),
+        child.len(),
+    );
+    json.push_str(&format!(
+        "{child}\"construction\": \"{}\",\n",
+        json_escape(&object.construction)
+    ));
+    json.push_str(&format!(
+        "{child}\"field_count\": {},\n",
+        object.fields.len()
+    ));
+    json.push_str(&format!(
+        "{child}\"method_count\": {},\n",
+        object.methods.len()
+    ));
+    json.push_str(&format!(
+        "{child}\"validation_count\": {},\n",
+        object.validations.len()
+    ));
+    json.push_str(&format!("{child}\"fields\": ["));
+    if !object.fields.is_empty() {
+        json.push('\n');
+    }
+    for (index, field) in object.fields.iter().enumerate() {
+        if index > 0 {
+            json.push_str(",\n");
+        }
+        json.push_str(&format!("{item}{{\n"));
+        json.push_str(&format!(
+            "{item}  \"name\": \"{}\",\n",
+            json_escape(&field.name)
+        ));
+        json.push_str(&format!(
+            "{item}  \"declared_type\": \"{}\",\n",
+            json_escape(&field.declared_type)
+        ));
+        json.push_str(&format!(
+            "{item}  \"quantity_kind\": \"{}\",\n",
+            json_escape(&field.quantity_kind)
+        ));
+        json.push_str(&format!(
+            "{item}  \"display_unit\": \"{}\",\n",
+            json_escape(&field.display_unit)
+        ));
+        json.push_str(&format!(
+            "{item}  \"canonical_unit\": \"{}\",\n",
+            json_escape(&field.canonical_unit)
+        ));
+        json.push_str(&format!(
+            "{item}  \"source\": \"{}\",\n",
+            json_escape(&field.source)
+        ));
+        json.push_str(&format!(
+            "{item}  \"expression\": \"{}\",\n",
+            json_escape(&field.expression)
+        ));
+        json.push_str(&format!("{item}  \"value\": "));
+        push_runtime_class_value_json(json, field.value.as_ref(), &format!("{item}  "));
+        json.push_str(",\n");
+        json.push_str(&format!(
+            "{item}  \"status\": \"{}\",\n",
+            json_escape(&field.status)
+        ));
+        json.push_str(&format!("{item}  \"line\": {}\n", field.line));
+        json.push_str(&format!("{item}}}"));
+    }
+    if !object.fields.is_empty() {
+        json.push('\n');
+        json.push_str(&child);
+    }
+    json.push_str("],\n");
+    json.push_str(&format!("{child}\"methods\": ["));
+    if !object.methods.is_empty() {
+        json.push('\n');
+    }
+    for (index, method) in object.methods.iter().enumerate() {
+        if index > 0 {
+            json.push_str(",\n");
+        }
+        json.push_str(&format!("{item}{{\n"));
+        json.push_str(&format!(
+            "{item}  \"name\": \"{}\",\n",
+            json_escape(&method.name)
+        ));
+        json.push_str(&format!(
+            "{item}  \"return_type\": \"{}\",\n",
+            json_escape(&method.return_type)
+        ));
+        json.push_str(&format!(
+            "{item}  \"return_quantity_kind\": \"{}\",\n",
+            json_escape(&method.return_quantity_kind)
+        ));
+        json.push_str(&format!(
+            "{item}  \"return_display_unit\": \"{}\",\n",
+            json_escape(&method.return_display_unit)
+        ));
+        json.push_str(&format!(
+            "{item}  \"return_canonical_unit\": \"{}\",\n",
+            json_escape(&method.return_canonical_unit)
+        ));
+        json.push_str(&format!(
+            "{item}  \"return_field\": \"{}\",\n",
+            json_escape(&method.return_field)
+        ));
+        json.push_str(&format!("{item}  \"value\": "));
+        push_runtime_class_value_json(json, method.value.as_ref(), &format!("{item}  "));
+        json.push_str(",\n");
+        json.push_str(&format!(
+            "{item}  \"status\": \"{}\",\n",
+            json_escape(&method.status)
+        ));
+        json.push_str(&format!("{item}  \"line\": {}\n", method.line));
+        json.push_str(&format!("{item}}}"));
+    }
+    if !object.methods.is_empty() {
+        json.push('\n');
+        json.push_str(&child);
+    }
+    json.push_str("],\n");
+    json.push_str(&format!("{child}\"validations\": ["));
+    if !object.validations.is_empty() {
+        json.push('\n');
+    }
+    for (index, validation) in object.validations.iter().enumerate() {
+        if index > 0 {
+            json.push_str(",\n");
+        }
+        json.push_str(&format!("{item}{{\n"));
+        json.push_str(&format!(
+            "{item}  \"expression\": \"{}\",\n",
+            json_escape(&validation.expression)
+        ));
+        json.push_str(&format!(
+            "{item}  \"left\": \"{}\",\n",
+            json_escape(&validation.left)
+        ));
+        json.push_str(&format!(
+            "{item}  \"operator\": \"{}\",\n",
+            json_escape(&validation.operator)
+        ));
+        json.push_str(&format!(
+            "{item}  \"right\": \"{}\",\n",
+            json_escape(&validation.right)
+        ));
+        json.push_str(&format!("{item}  \"left_value\": "));
+        push_runtime_class_value_json(json, validation.left_value.as_ref(), &format!("{item}  "));
+        json.push_str(",\n");
+        json.push_str(&format!("{item}  \"right_value\": "));
+        push_runtime_class_value_json(json, validation.right_value.as_ref(), &format!("{item}  "));
+        json.push_str(",\n");
+        json.push_str(&format!(
+            "{item}  \"status\": \"{}\",\n",
+            json_escape(&validation.status)
+        ));
+        json.push_str(&format!("{item}  \"line\": {}\n", validation.line));
+        json.push_str(&format!("{item}}}"));
+    }
+    if !object.validations.is_empty() {
+        json.push('\n');
+        json.push_str(&child);
+    }
+    json.push_str("],\n");
+    json.push_str(&format!(
+        "{child}\"value_hash\": \"{}\",\n",
+        json_escape(&object.value_hash)
+    ));
+    json.push_str(&format!(
+        "{child}\"status\": \"{}\",\n",
+        json_escape(&object.status)
+    ));
+    json.push_str(&format!("{child}\"line\": {}\n", object.line));
+    json.push_str(&format!("{indent}}}"));
+}
+
+fn push_runtime_class_value_json(
+    json: &mut String,
+    value: Option<&RuntimeClassValue>,
+    indent: &str,
+) {
+    let child = format!("{indent}  ");
+    let Some(value) = value else {
+        json.push_str("null");
+        return;
+    };
+    json.push_str("{\n");
+    match value {
+        RuntimeClassValue::Number {
+            value,
+            canonical_value,
+            quantity_kind,
+            display_unit,
+            canonical_unit,
+        } => {
+            json.push_str(&format!("{child}\"kind\": \"number\",\n"));
+            json.push_str(&format!("{child}\"value\": {value},\n"));
+            json.push_str(&format!("{child}\"canonical_value\": {canonical_value},\n"));
+            json.push_str(&format!(
+                "{child}\"quantity_kind\": \"{}\",\n",
+                json_escape(quantity_kind)
+            ));
+            json.push_str(&format!(
+                "{child}\"display_unit\": \"{}\",\n",
+                json_escape(display_unit)
+            ));
+            json.push_str(&format!(
+                "{child}\"canonical_unit\": \"{}\"\n",
+                json_escape(canonical_unit)
+            ));
+        }
+        RuntimeClassValue::Text(value) => {
+            json.push_str(&format!("{child}\"kind\": \"text\",\n"));
+            json.push_str(&format!("{child}\"value\": \"{}\"\n", json_escape(value)));
+        }
+        RuntimeClassValue::Bool(value) => {
+            json.push_str(&format!("{child}\"kind\": \"bool\",\n"));
+            json.push_str(&format!("{child}\"value\": {value}\n"));
+        }
+        RuntimeClassValue::ObjectRef {
+            binding,
+            class_name,
+            value_hash,
+        } => {
+            json.push_str(&format!("{child}\"kind\": \"object_ref\",\n"));
+            json.push_str(&format!(
+                "{child}\"binding\": \"{}\",\n",
+                json_escape(binding)
+            ));
+            json.push_str(&format!(
+                "{child}\"class_name\": \"{}\",\n",
+                json_escape(class_name)
+            ));
+            json.push_str(&format!(
+                "{child}\"value_hash\": \"{}\"\n",
+                json_escape(value_hash)
+            ));
+        }
+    }
     json.push_str(&format!("{indent}}}"));
 }
 
@@ -13364,6 +13702,10 @@ fn finalize_runtime_review_document(
             .table_transforms
             .iter()
             .any(|transform| runtime_review_status_is_failure(&transform.status))
+        || runtime_data
+            .class_objects
+            .iter()
+            .any(|object| runtime_review_status_is_failure(&object.status))
         || review_document_has_runtime_failure(document)
     {
         "runtime_issues"
@@ -13382,6 +13724,7 @@ fn finalize_runtime_review_document(
             "schema_result_count": review_runtime_result_count(document, "schemas"),
             "numeric_value_count": runtime_data.numeric_values.len(),
             "temporal_value_count": runtime_data.temporal_values.len(),
+            "class_object_count": runtime_data.class_objects.len(),
             "table_count": runtime_data.tables.len(),
             "timeseries_count": runtime_data.time_series.len(),
             "timeseries_coverage_count": runtime_data.timeseries_coverage.len(),
@@ -13424,6 +13767,7 @@ fn runtime_review_status_is_failure(status: &str) -> bool {
     status == "failed"
         || status == "invalid"
         || status == "error"
+        || status.contains("error")
         || status.contains("failure")
         || status.contains("failed")
 }
@@ -13729,6 +14073,14 @@ fn enrich_runtime_review_materialized_values(
                 .and_then(Value::as_u64)
                 .and_then(|line| usize::try_from(line).ok())
                 .unwrap_or(0);
+            if let Some(object) = runtime_data
+                .class_objects
+                .iter()
+                .find(|object| review_row_matches(row, &object.name, object.line))
+            {
+                set_review_runtime_result(row, runtime_class_object_review_value(object));
+                continue;
+            }
             if let Some(table) = runtime_data
                 .tables
                 .iter()
@@ -13752,6 +14104,84 @@ fn enrich_runtime_review_materialized_values(
                 set_review_runtime_result(row, runtime_timeseries_coverage_review_value(coverage));
             }
         }
+    }
+}
+
+fn runtime_class_object_review_value(object: &RuntimeClassObject) -> Value {
+    json!({
+        "provenance": "runtime_class_object",
+        "class_name": object.class_name,
+        "source_object": object.source_object,
+        "construction": object.construction,
+        "field_count": object.fields.len(),
+        "method_count": object.methods.len(),
+        "validation_count": object.validations.len(),
+        "fields": object.fields.iter().map(|field| json!({
+            "name": field.name,
+            "declared_type": field.declared_type,
+            "quantity_kind": field.quantity_kind,
+            "display_unit": field.display_unit,
+            "canonical_unit": field.canonical_unit,
+            "source": field.source,
+            "expression": field.expression,
+            "value": field.value.as_ref().map(runtime_class_value_review_value),
+            "status": field.status,
+            "line": field.line
+        })).collect::<Vec<_>>(),
+        "methods": object.methods.iter().map(|method| json!({
+            "name": method.name,
+            "return_type": method.return_type,
+            "return_quantity_kind": method.return_quantity_kind,
+            "return_display_unit": method.return_display_unit,
+            "return_canonical_unit": method.return_canonical_unit,
+            "return_field": method.return_field,
+            "value": method.value.as_ref().map(runtime_class_value_review_value),
+            "status": method.status,
+            "line": method.line
+        })).collect::<Vec<_>>(),
+        "validations": object.validations.iter().map(|validation| json!({
+            "expression": validation.expression,
+            "left": validation.left,
+            "operator": validation.operator,
+            "right": validation.right,
+            "left_value": validation.left_value.as_ref().map(runtime_class_value_review_value),
+            "right_value": validation.right_value.as_ref().map(runtime_class_value_review_value),
+            "status": validation.status,
+            "line": validation.line
+        })).collect::<Vec<_>>(),
+        "value_hash": object.value_hash,
+        "status": object.status
+    })
+}
+
+fn runtime_class_value_review_value(value: &RuntimeClassValue) -> Value {
+    match value {
+        RuntimeClassValue::Number {
+            value,
+            canonical_value,
+            quantity_kind,
+            display_unit,
+            canonical_unit,
+        } => json!({
+            "kind": "number",
+            "value": value,
+            "canonical_value": canonical_value,
+            "quantity_kind": quantity_kind,
+            "display_unit": display_unit,
+            "canonical_unit": canonical_unit
+        }),
+        RuntimeClassValue::Text(value) => json!({ "kind": "text", "value": value }),
+        RuntimeClassValue::Bool(value) => json!({ "kind": "bool", "value": value }),
+        RuntimeClassValue::ObjectRef {
+            binding,
+            class_name,
+            value_hash,
+        } => json!({
+            "kind": "object_ref",
+            "binding": binding,
+            "class_name": class_name,
+            "value_hash": value_hash
+        }),
     }
 }
 
@@ -14237,6 +14667,43 @@ fn enrich_runtime_review_validations(
         return;
     };
     for row in rows {
+        if row.get("kind").and_then(Value::as_str) == Some("class_object_validation") {
+            let target = row
+                .get("target")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let expression = row
+                .get("expression")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if let Some((object, validation)) =
+                runtime_data.class_objects.iter().find_map(|object| {
+                    (object.name == target).then(|| {
+                        object
+                            .validations
+                            .iter()
+                            .find(|validation| validation.expression == expression)
+                            .map(|validation| (object, validation))
+                    })?
+                })
+            {
+                set_review_runtime_result(
+                    row,
+                    json!({
+                        "provenance": "runtime_class_validation",
+                        "class_name": object.class_name,
+                        "expression": validation.expression,
+                        "left": validation.left,
+                        "operator": validation.operator,
+                        "right": validation.right,
+                        "left_value": validation.left_value.as_ref().map(runtime_class_value_review_value),
+                        "right_value": validation.right_value.as_ref().map(runtime_class_value_review_value),
+                        "status": validation.status
+                    }),
+                );
+            }
+            continue;
+        }
         let line = row
             .get("line")
             .and_then(Value::as_u64)
@@ -19956,6 +20423,13 @@ mod tests {
                 .as_object()
                 .expect("failed validation review")
         ));
+
+        let execution_error = json!({
+            "symbols": [{ "runtime_result": { "status": "execution_error" } }]
+        });
+        assert!(review_document_has_runtime_failure(
+            execution_error.as_object().expect("execution error review")
+        ));
     }
 
     #[test]
@@ -23670,6 +24144,85 @@ mod tests {
 
         assert_eq!(output.stdout.trim(), "10.0 kW");
         assert!(!virtual_path.exists());
+    }
+
+    #[test]
+    fn run_file_materializes_official_native_class_objects() {
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repo root");
+        let source_path = repo_root.join("examples/official/19_class_object/main.eng");
+        let build_root = repo_root.join("build/runtime-native-class-object-result");
+        let _ = fs::remove_dir_all(&build_root);
+
+        let output = run_file(&source_path, &build_root, &RunOptions::default()).expect("run");
+        assert_eq!(
+            output.stdout.trim(),
+            "Class objects: wall=120.0 W/K; better=100.0 W/K; building=Lab; summary=Lab"
+        );
+
+        let result: Value = serde_json::from_str(&output.result_json).expect("result json");
+        assert_eq!(result["object_store"]["class_object_count"], 5);
+        let building =
+            json_array_item_by_field(&result, "/typed_payload/class_objects", "name", "building")
+                .expect("building class object");
+        assert_eq!(building["status"], "materialized");
+        assert_eq!(building["fields"][0]["value"]["value"], "Lab");
+        assert_eq!(building["methods"][0]["status"], "executed");
+        assert_eq!(building["methods"][0]["value"]["value"], "Lab");
+        assert!(building["validations"]
+            .as_array()
+            .is_some_and(|validations| validations
+                .iter()
+                .all(|validation| validation["status"] == "passed")));
+
+        let better_wall = json_array_item_by_field(
+            &result,
+            "/typed_payload/class_objects",
+            "name",
+            "better_wall",
+        )
+        .expect("copy-with class object");
+        let thickness = json_array_item_by_field(better_wall, "/fields", "name", "thickness")
+            .expect("copied thickness");
+        assert_eq!(thickness["source"], "copied");
+        assert_eq!(thickness["value"]["value"], 0.2);
+        let stored_building =
+            json_array_item_by_field(&result, "/object_store/objects", "name", "building")
+                .expect("stored building");
+        assert_eq!(stored_building["kind"], "class_object");
+        assert_eq!(
+            stored_building["class_object"]["value_hash"],
+            building["value_hash"]
+        );
+
+        let review: Value = serde_json::from_str(&output.review_json).expect("review json");
+        assert_eq!(
+            review
+                .pointer("/review_document/runtime_evidence/class_object_count")
+                .and_then(Value::as_u64),
+            Some(5)
+        );
+        let reviewed_building =
+            json_array_item_by_field(&review, "/review_document/symbols", "name", "building")
+                .expect("reviewed building");
+        assert_eq!(
+            reviewed_building["runtime_result"]["provenance"],
+            "runtime_class_object"
+        );
+        assert_eq!(
+            reviewed_building["runtime_result"]["status"],
+            "materialized"
+        );
+        assert!(review
+            .pointer("/review_document/validations")
+            .and_then(Value::as_array)
+            .is_some_and(|validations| validations.iter().any(|validation| {
+                validation["target"] == "building"
+                    && validation["runtime_result"]["provenance"] == "runtime_class_validation"
+                    && validation["runtime_result"]["status"] == "passed"
+            })));
     }
 
     #[test]
