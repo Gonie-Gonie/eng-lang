@@ -310,16 +310,24 @@ separate.
   field additions/removals, line shifts, and compatible unit changes are
   supported. Redacted CLI values and runtime-dependent or invalid defaults
   reject this Args-specific path.
-  A separate `recheck_function_block_and_scalar_suffix_incrementally` entry
-  point accepts unchanged supported imports, exactly one root brace-delimited
-  pure scalar function, and only scalar declarations after it. It reparses the
-  function with absolute spans and reanalyzes its complete dependent suffix,
+  A separate `recheck_function_block_incrementally` entry point first uses the
+  compatibility `recheck_function_block_and_scalar_suffix_incrementally` path
+  for unchanged supported imports, exactly one root brace-delimited pure scalar
+  function, and only scalar declarations after it. It reparses the function
+  with absolute spans and reanalyzes its complete dependent suffix,
   supporting function renames, scalar parameter/return type and unit changes,
   fast local additions/removals, function-only documents, and line shifts.
   Function/scalar semantics, syntax counts, workflow metadata, axis/cache state,
-  review JSON, and bytecode are updated atomically. Invalid returns, side
-  effects, additional root functions, changed imports, stale ownership, and
-  unsupported block shapes reject this path.
+  review JSON, and bytecode are updated atomically. The integrated entry point
+  also preserves an unchanged native workflow tail when the public function
+  name, parameter contracts, and return contract remain stable. Function-body
+  and local edits may change width or line count; all supported downstream
+  root-source spans and line metadata are checked against unchanged text and
+  rebased before the function metadata is replaced. Invalid returns, side
+  effects, additional root functions, changed imports, changed workflow-tail
+  text, contract changes before a workflow tail, stale ownership, unsupported
+  source-ranged tail families, and unsupported block shapes reject the relevant
+  path.
   A third `recheck_schema_block_and_scalar_suffix_incrementally` entry point
   accepts unchanged supported imports, exactly one root schema block, and only
   scalar declarations after it. It reparses columns and nested `constraints`

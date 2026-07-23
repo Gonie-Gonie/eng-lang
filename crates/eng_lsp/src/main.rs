@@ -10,9 +10,8 @@ use std::time::{Duration, Instant};
 
 use eng_compiler::{
     bundled_module_registry, check_source_with_import_overrides, format_source, parse_source,
-    recheck_args_block_and_scalar_suffix_incrementally,
-    recheck_function_block_and_scalar_suffix_incrementally, recheck_sampling_block_incrementally,
-    recheck_scalar_declaration_suffix_incrementally,
+    recheck_args_block_and_scalar_suffix_incrementally, recheck_function_block_incrementally,
+    recheck_sampling_block_incrementally, recheck_scalar_declaration_suffix_incrementally,
     recheck_schema_block_and_scalar_suffix_incrementally,
     retarget_check_report_for_token_stable_trivia, AstItem, CheckOptions, CheckReport,
     ImportSourceOverrides, ParseContext, UNCERTAINTY_ARGUMENT_ALIASES,
@@ -1191,16 +1190,13 @@ impl DocumentState {
         Some(analysis)
     }
 
-    fn recheck_function_block_and_scalar_suffix(
-        &self,
-        source: &str,
-    ) -> Option<CachedDocumentAnalysis> {
+    fn recheck_function_block(&self, source: &str) -> Option<CachedDocumentAnalysis> {
         let mut cache = self
             .analysis_cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous = cache.analysis.as_ref()?;
-        let report = Arc::new(recheck_function_block_and_scalar_suffix_incrementally(
+        let report = Arc::new(recheck_function_block_incrementally(
             &previous.report,
             &previous.source,
             source,
@@ -7109,7 +7105,7 @@ fn analysis_for_open_documents(
         if let Some(analysis) = state.recheck_args_block_and_scalar_suffix(source) {
             return analysis;
         }
-        if let Some(analysis) = state.recheck_function_block_and_scalar_suffix(source) {
+        if let Some(analysis) = state.recheck_function_block(source) {
             return analysis;
         }
         if let Some(analysis) = state.recheck_schema_block_and_scalar_suffix(source) {
@@ -12032,6 +12028,110 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&root).expect("function block fixture should be removed");
+    }
+
+    #[test]
+    fn changed_function_bodies_before_workflow_tails_use_incremental_recheck() {
+        let root = std::env::temp_dir().join(format!(
+            "eng_lsp_function_workflow_tail_cache_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("function workflow fixture should be created");
+        let path = root.join("current.eng");
+        let initial_source = concat!(
+            "fn scale(value: HeatRate [W], factor: Ratio [1]) -> HeatRate [W] {\n",
+            "    scaled = value * factor\n",
+            "    return scaled\n",
+            "}\n",
+            "base: HeatRate [W] = 1000 W\n",
+            "factor: Ratio [1] = 0.5\n",
+            "result = scale(base, factor)\n",
+            "samples = sample lhs\n",
+            "with {\n",
+            "    count = 2\n",
+            "    seed = 7\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "print \"result = {result: .1 W}\"\n",
+        );
+        std::fs::write(&path, initial_source).expect("function workflow source should be written");
+        let path = path
+            .canonicalize()
+            .expect("function workflow source should exist");
+        let uri = file_uri_from_path(&path);
+        let mut documents = Documents::new();
+        documents.insert(
+            uri.clone(),
+            DocumentState::new(initial_source.to_owned(), Some(1)),
+        );
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, initial_source, &documents),
+            snapshot_for_source(&path, initial_source)
+        );
+        assert_eq!(documents[&uri].function_block_reuse_count(), 0);
+
+        let source = concat!(
+            "fn scale(value: HeatRate [W], factor: Ratio [1]) -> HeatRate [W] {\n",
+            "    adjusted = value\n",
+            "    offset = adjusted\n",
+            "    scaled = offset * factor\n",
+            "    return scaled\n",
+            "}\n",
+            "base: HeatRate [W] = 1000 W\n",
+            "factor: Ratio [1] = 0.5\n",
+            "result = scale(base, factor)\n",
+            "samples = sample lhs\n",
+            "with {\n",
+            "    count = 2\n",
+            "    seed = 7\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "print \"result = {result: .1 W}\"\n",
+        );
+        let change = json!({
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 2 },
+                "contentChanges": [{ "text": source }]
+            }
+        });
+        let (changed_uri, changed_state) = document_state_from_notification(&change, &documents)
+            .expect("function workflow edit should be accepted");
+        documents.insert(changed_uri.clone(), changed_state);
+        let affected = diagnostic_documents_after_change(&changed_uri, &documents);
+        invalidate_dependent_document_analyses(&changed_uri, &affected);
+
+        let snapshot = snapshot_for_open_documents(&path, source, &documents);
+        assert_eq!(snapshot, snapshot_for_source(&path, source));
+        assert_eq!(
+            documents[&uri].function_block_reuse_count(),
+            1,
+            "the stable function contract should preserve the unchanged workflow tail"
+        );
+        assert!(snapshot.inlay_hints.iter().any(|hint| {
+            hint.name == "offset" && hint.label == ": HeatRate [W]" && hint.line == 2
+        }));
+        let cache = documents[&uri]
+            .analysis_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let report = &cache
+            .analysis
+            .as_ref()
+            .expect("changed function workflow analysis should be cached")
+            .report;
+        assert_eq!(report.semantic_program.functions[0].locals.len(), 3);
+        assert_eq!(
+            report.semantic_program.sample_generations[0]
+                .binding_span
+                .line,
+            10
+        );
+        drop(cache);
+
+        std::fs::remove_dir_all(&root).expect("function workflow fixture should be removed");
     }
 
     #[test]

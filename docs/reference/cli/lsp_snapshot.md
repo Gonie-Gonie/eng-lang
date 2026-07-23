@@ -790,9 +790,15 @@ second changed-block path accepts unchanged supported imports, exactly one root
 brace-delimited pure scalar function, and only supported scalar declarations
 after it. It reparses the function at absolute spans and semantically reanalyzes
 the function plus its dependent suffix, supporting name, scalar
-parameter/return type and unit, fast-local, and line-count changes. Invalid
-returns, side effects, additional root functions, changed imports, stale
-ownership, and unsupported shapes retain full analysis. A third changed-block
+parameter/return type and unit, fast-local, and line-count changes. Integrations
+call `recheck_function_block_incrementally`, which also admits a strict
+unchanged native workflow tail. That form requires an unchanged public function
+name, parameter contracts, return contract, and every outside source line. It
+replaces the function body and typed local metadata only after checking and
+rebasing all supported downstream root-source spans and line metadata. Invalid
+returns, side effects, additional root functions, changed imports, changed tail
+text, contract changes before a workflow tail, stale ownership, and unsupported
+source-ranged tail families retain full analysis. A third changed-block
 path accepts unchanged supported imports, exactly one root schema block, and
 only supported scalar declarations after it. It reparses columns plus nested
 `constraints` and `missing` blocks at absolute spans, rebuilds `SchemaInfo` and
@@ -810,19 +816,18 @@ suffix of independent scalar declarations and direct primitive aliases of
 sampling binding remains stable. Invalid sampling specs,
 warning-producing method aliases, nested options, sample members embedded in
 larger expressions, additional workflow statements, and stale sampling
-  metadata retain full analysis. Integrations call
-  `recheck_sampling_block_incrementally`, which also admits a strict
-  unchanged native workflow tail. When every outside line, the sampling block
-  start line, option keys, and parameter names/order/kinds/units stay
-  stable, the compiler replaces the sampling records at their verified indices
-  and preserves later case-run, model, prediction, write, and database records.
-  Variable-width edits and token-free blank/comment insertion or removal inside
-  the block validate and rebase supported downstream root-source spans and line
-  metadata. Sampling line movement requires a root-only source registry.
-  Unsupported source-ranged tail families, static file imports during line
-  movement, parameter-contract edits, changed workflow statements, diagnostics,
-  and stale or ambiguous records retain full analysis.
-  This richer root-edit contract may retain unchanged supported
+metadata retain full analysis. Integrations call
+`recheck_sampling_block_incrementally`, which also admits a strict unchanged
+native workflow tail. When every outside line, the sampling block start line,
+option keys, and parameter names/order/kinds/units stay stable, the compiler
+replaces the sampling records at their verified indices and preserves later
+case-run, model, prediction, write, and database records. Variable-width edits
+and token-free blank/comment insertion or removal inside the block validate and
+rebase supported downstream root-source spans and line metadata. Sampling line
+movement requires a root-only source registry. Unsupported source-ranged tail
+families, static file imports during line movement, parameter-contract edits,
+changed workflow statements, diagnostics, and stale or ambiguous records retain
+full analysis. This richer root-edit contract may retain unchanged supported
 `eng.*` module and static file imports after exact root line, span, kind, and
 status verification. Static imports additionally require the complete recursive
 path-to-source-ID registry to reproduce exactly. Preserved imported semantic
@@ -838,11 +843,13 @@ and class objects use full analysis. Only root import declaration lines are
 reparsed for verification; supported imported definitions and other
 richer-prefix constructs are preserved without reparsing or semantic reanalysis.
 Open or watched import changes invalidate cached dependent reports before these
-paths are considered. Args, one pure scalar function, one schema, and one
-native sampling owner plus flat `with` block are the supported multi-line
-  changed-block parses; schema-dependent promotions, changed compound
-  sample-member expressions, token-bearing line-count and parameter-shape
-  changes, unsupported span families, static-import line rebasing, and
-  downstream workflow block recomputation remain outside this contract.
+paths are considered. Args, one pure scalar function, one schema, and one native
+sampling owner plus flat `with` block are the supported multi-line changed-block
+parses. Stable function contracts and stable sampling parameter contracts can
+retain an unchanged supported workflow tail; schema-dependent promotions,
+changed workflow-tail text, changed compound sample-member expressions,
+token-bearing parameter-shape changes, unsupported span families, static-import
+line rebasing, and downstream workflow block recomputation remain outside this
+contract.
 
 This JSON contract is not a replacement for full LSP editor validation.

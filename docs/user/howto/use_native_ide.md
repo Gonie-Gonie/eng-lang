@@ -127,8 +127,12 @@ Editor
   with exactly one root pure scalar function can likewise reparse a changed
   function name, scalar signature/unit, fast locals, return, and shifted lines,
   then recheck its dependent scalar declarations under the same original
-  deadline. A strict document with one root schema can likewise reparse schema
-  names, columns, types, units, defaults, constraints, missing policies, and
+  deadline. When the function's public name, parameter contracts, and return
+  contract remain stable, function-body/local edits can also retain unchanged
+  native workflow statements after the function. The compiler validates and
+  moves supported downstream spans and line metadata before replacing the
+  function metadata. A strict document with one root schema can likewise reparse
+  schema names, columns, types, units, defaults, constraints, missing policies, and
   shifted lines, rebuild column hover/type metadata, and recheck a following
   scalar suffix. A native `sample lhs|random|grid` owner followed by one flat
   multi-line `with` block can likewise reparse method, count, seed,
@@ -147,8 +151,10 @@ Editor
   Redacted CLI
   values, runtime-dependent or invalid defaults,
   invalid returns, side effects, policies or nested blocks, additional root
-  functions/schemas, schema-dependent promotions, changed workflow tails,
-  unsupported source-ranged tail families, static-import sampling line shifts,
+  functions/schemas, schema-dependent promotions, changed function/sampling
+  workflow-tail text, function contract changes before a workflow tail,
+  unsupported source-ranged tail families, static-import function/sampling line
+  shifts,
   sampling parameter-contract edits, nested sampling options,
   changed sample members embedded in larger expressions, and unsupported
   expression shapes select a normal full analysis.

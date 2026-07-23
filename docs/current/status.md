@@ -163,11 +163,17 @@ review material. It is not a broad solver claim.
   containing only unchanged supported imports, one root Args block, and a
   scalar declaration suffix, edits to Args fields, defaults, and units reparse
   that block and reanalyze the complete dependent suffix. Reproducible
-  non-secret CLI values are replayed. A second strict path reparses exactly one
-  root pure scalar function plus its dependent scalar declaration suffix,
-  including function renames, scalar parameter/return type and unit changes,
-  fast local additions/removals, and line shifts. A third strict path reparses
-  one root schema, its columns, constraints, and missing policies, rebuilds all
+  non-secret CLI values are replayed. A second strict path,
+  `recheck_function_block_incrementally`, reparses exactly one root pure scalar
+  function plus its dependent scalar declaration suffix, including function
+  renames, scalar parameter/return type and unit changes, fast local
+  additions/removals, and line shifts. When the function's public name,
+  parameter contracts, and return contract remain stable, the same entry point
+  can instead preserve an unchanged native workflow tail while replacing the
+  function body and its typed local metadata. It validates and rebases every
+  supported downstream root-source span and line before reuse. A third strict
+  path reparses one root schema, its columns, constraints, and missing policies,
+  rebuilds all
   parallel column metadata, and rechecks a following scalar suffix. A fourth
   strict path reparses one native `sample lhs|random|grid` owner and its attached
   flat `with` block, reruns count/seed/distribution/unit analysis, replaces the
@@ -180,13 +186,14 @@ review material. It is not a broad solver claim.
   bound edits and token-free blank/comment line insertion or removal rebase
   supported downstream root-source spans and line metadata after validating
   that each still selects the same unchanged text. Line movement requires a
-  root-only source registry. All four paths
+  root-only source registry. These paths
   retain the original cache deadline. Redacted CLI values,
   runtime-dependent or invalid defaults, changed paths/import snapshots,
-  schema-dependent promotions, changed workflow tails, static file imports during
-  sampling line movement, unsupported source-ranged tail families, sampling
-  parameter-contract changes, nested sampling options, changed sample members
-  embedded in larger suffix expressions, invalid
+  schema-dependent promotions, changed function/sampling workflow-tail text,
+  function contract changes before a workflow tail, static file imports during
+  function or sampling line movement, unsupported source-ranged tail families,
+  sampling parameter-contract changes, nested sampling options, changed sample
+  members embedded in larger suffix expressions, invalid
   function/schema bodies, and expired entries use full analysis.
 - Packaged editor-tooling binary plus an internal persistent VS Code stdio
   client for document sync, diagnostics, semantic tokens, inferred type/unit

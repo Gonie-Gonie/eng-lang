@@ -34,7 +34,8 @@ embedding compiler logic in JavaScript.
 - separate strict multi-line rechecks for one root Args block, pure scalar
   function, or schema plus a following scalar declaration suffix, including
   field/default/unit, function signature/unit/local/line-count, or schema
-  column/constraint/missing-policy changes
+  column/constraint/missing-policy changes; stable-contract function body edits
+  can also retain a verified unchanged native workflow tail
 - quote/escape-aware call and workflow-option diagnostics, so commas, semicolons,
   parentheses, and arithmetic symbols inside strings do not become arguments,
   process `env` entries, or scalar operators
@@ -298,14 +299,19 @@ absolute spans, rebuilds resolved values, and reanalyzes the complete scalar
 suffix. Verified non-secret CLI overrides are replayed across compatible unit
 changes; redacted CLI values and runtime-dependent or invalid defaults select
 full analysis.
-A second strict changed-block path accepts unchanged supported imports, exactly
-one root brace-delimited pure scalar function, and only scalar declarations
-after it. It reparses the function at absolute spans and reanalyzes the function
-plus its complete dependent suffix. Function renames, scalar parameter/return
-type and unit changes, fast local additions/removals, function-only documents,
-and line shifts are supported. Invalid returns, side effects, additional root
-functions, changed imports, stale ownership, and unsupported shapes select full
-analysis.
+A second integrated changed-block entry point,
+`recheck_function_block_incrementally`, accepts unchanged supported imports and
+exactly one root brace-delimited pure scalar function. Its compatibility path
+reanalyzes a following scalar declaration suffix and supports function renames,
+scalar parameter/return type and unit changes, fast local additions/removals,
+function-only documents, and line shifts. When the public function name,
+parameter contracts, and return contract remain stable, it can instead retain
+an unchanged native workflow tail. Function-body/local edits may change width
+or line count; supported downstream root-source spans and line metadata are
+validated against unchanged text and rebased before reuse. Invalid returns,
+side effects, additional root functions, changed imports or tail text, contract
+changes before a workflow tail, stale ownership, unsupported source-ranged tail
+families, and unsupported shapes select full analysis.
 A third strict changed-block path accepts unchanged supported imports, exactly
 one root schema, and only scalar declarations after it. It reparses columns plus
 nested `constraints` and `missing` blocks at absolute spans, rebuilds

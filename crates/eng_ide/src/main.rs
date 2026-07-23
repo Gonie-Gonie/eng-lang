@@ -12,9 +12,8 @@ use std::time::{Duration, Instant};
 use eng_compiler::{
     all_quantity_completions, all_unit_infos, bundled_module_registry, check_source,
     check_source_with_import_overrides, format_source,
-    recheck_args_block_and_scalar_suffix_incrementally,
-    recheck_function_block_and_scalar_suffix_incrementally, recheck_sampling_block_incrementally,
-    recheck_scalar_declaration_suffix_incrementally,
+    recheck_args_block_and_scalar_suffix_incrementally, recheck_function_block_incrementally,
+    recheck_sampling_block_incrementally, recheck_scalar_declaration_suffix_incrementally,
     recheck_schema_block_and_scalar_suffix_incrementally,
     retarget_check_report_for_token_stable_trivia, review_semantic_diff, CheckOptions, CheckReport,
     ImportSourceOverrides, Severity, BEHAVIOR_CONTRACT_RESOLVED, BEHAVIOR_IDENTITY_CONTRACT,
@@ -675,13 +674,7 @@ fn incrementally_recheck_ide_analysis(
                 source,
             )
         })
-        .or_else(|| {
-            recheck_function_block_and_scalar_suffix_incrementally(
-                &cached.report,
-                &cached.source,
-                source,
-            )
-        })
+        .or_else(|| recheck_function_block_incrementally(&cached.report, &cached.source, source))
         .or_else(|| {
             recheck_schema_block_and_scalar_suffix_incrementally(
                 &cached.report,
@@ -5404,7 +5397,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "fn incrementally_recheck_ide_analysis",
         "retarget_check_report_for_token_stable_trivia",
         "recheck_args_block_and_scalar_suffix_incrementally",
-        "recheck_function_block_and_scalar_suffix_incrementally",
+        "recheck_function_block_incrementally",
         "recheck_schema_block_and_scalar_suffix_incrementally",
         "recheck_sampling_block_incrementally",
         "recheck_scalar_declaration_suffix_incrementally",
@@ -5413,6 +5406,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "Arc::clone(&cached.report)",
         "native_ide_analysis_cache_reuses_exact_and_safe_incremental_inputs",
         "native_ide_reuses_changed_function_block_analysis",
+        "native_ide_reuses_changed_function_body_before_workflow_tail",
         "native_ide_reuses_changed_schema_block_analysis",
         "native_ide_reuses_changed_sampling_block_analysis",
         "native_ide_incremental_analysis_rejects_stale_or_different_context",
@@ -5915,6 +5909,89 @@ mod tests {
                 .validated_at,
             validated_at,
             "the chained bounded recheck must not slide the hard validation deadline"
+        );
+    }
+
+    #[test]
+    fn native_ide_reuses_changed_function_body_before_workflow_tail() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let state = IdeState::default();
+        let path = Path::new("native_ide_function_workflow_tail.eng");
+        let documents = Vec::new();
+        let initial_source = concat!(
+            "fn scale(value: HeatRate [W], factor: Ratio [1]) -> HeatRate [W] {\n",
+            "    scaled = value * factor\n",
+            "    return scaled\n",
+            "}\n",
+            "base: HeatRate [W] = 1000 W\n",
+            "factor: Ratio [1] = 0.5\n",
+            "result = scale(base, factor)\n",
+            "samples = sample lhs\n",
+            "with {\n",
+            "    count = 2\n",
+            "    seed = 7\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+        );
+        let source = concat!(
+            "fn scale(value: HeatRate [W], factor: Ratio [1]) -> HeatRate [W] {\n",
+            "    adjusted = value\n",
+            "    offset = adjusted\n",
+            "    scaled = offset * factor\n",
+            "    return scaled\n",
+            "}\n",
+            "base: HeatRate [W] = 1000 W\n",
+            "factor: Ratio [1] = 0.5\n",
+            "result = scale(base, factor)\n",
+            "samples = sample lhs\n",
+            "with {\n",
+            "    count = 2\n",
+            "    seed = 7\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+        );
+
+        let initial = ide_analysis_report(&state, path, initial_source, &documents)
+            .expect("initial function workflow analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached function workflow analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, path, source, &documents)
+            .expect("changed function workflow analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed function workflow analysis")
+                .validated_at,
+            validated_at,
+            "function workflow reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.functions[0].locals.len(), 3);
+        assert_eq!(
+            reused.semantic_program.sample_generations[0]
+                .binding_span
+                .line,
+            10
         );
     }
 

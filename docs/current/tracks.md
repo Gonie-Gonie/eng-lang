@@ -82,8 +82,10 @@ and next cleanup action.
   reparse one root Args block, one root pure scalar function, one root schema,
   or one native sampling owner plus its flat `with` block, and reanalyze the
   complete following suffix of independent scalars and direct primitive sample
-  metadata aliases in strict documents. Sampling edits can additionally retain
-  an unchanged native workflow tail when its outside lines and sampling
+  metadata aliases in strict documents. Function-body edits can additionally
+  retain an unchanged native workflow tail when every outside line and the
+  public function name, parameter contracts, and return contract remain stable.
+  Sampling edits can do the same when their outside lines and sampling
   parameter contract remain stable. Supported downstream root-source spans and
   line metadata are validated and rebased for variable-width edits and
   token-free blank/comment insertion or removal inside the block. This
