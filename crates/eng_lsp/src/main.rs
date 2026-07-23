@@ -7441,7 +7441,10 @@ fn hover_for_request(request: &Value, documents: &Documents) -> Option<eng_lsp::
             line_zero_based,
             character,
         )
-        .and_then(|symbol| class_field_hover_for_semantic_symbol(&snapshot.hovers, &symbol))
+        .and_then(|symbol| {
+            class_field_hover_for_semantic_symbol(text, &snapshot.hovers, &symbol)
+                .or_else(|| class_member_hover_for_semantic_symbol(text, &snapshot.hovers, &symbol))
+        })
     }) {
         return Some(hover.clone());
     }
@@ -7525,9 +7528,22 @@ fn definition_for_request(request: &Value, documents: &Documents) -> Option<Valu
     );
     if let Some(target) = semantic_symbol
         .as_ref()
-        .and_then(|symbol| class_field_definition_target(uri, symbol))
+        .and_then(|symbol| class_field_definition_target(uri, &text, &snapshot.hovers, symbol))
     {
         return Some(definition_location_json(&target));
+    }
+    if let Some(hover) = semantic_symbol
+        .as_ref()
+        .and_then(|symbol| class_member_hover_for_semantic_symbol(&text, &snapshot.hovers, symbol))
+    {
+        let label = definition_label_for_hover_name(&hover.name);
+        if let Some(target) = (!hover.is_root_source())
+            .then(|| imported_hover_definition_target(&path, documents, hover, &label))
+            .flatten()
+            .or_else(|| definition_target_in_source(uri, &text, &label, hover.line))
+        {
+            return Some(definition_location_json(&target));
+        }
     }
     if let Some(hover) = class_member_hover_for_definition(&snapshot.hovers, &symbol)
         .or_else(|| hover_for_symbol(&snapshot.hovers, &symbol))
@@ -7587,42 +7603,65 @@ struct SemanticSymbolOccurrences {
     occurrences: Vec<eng_lsp::LspSemanticToken>,
 }
 
-fn class_field_declaration_token(
-    symbol: &SemanticSymbolOccurrences,
-) -> Option<&eng_lsp::LspSemanticToken> {
-    if symbol.family != "property" || symbol.scope.is_none() {
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct SemanticMemberIdentity {
+    owner: String,
+    label: String,
+    family: String,
+}
+
+fn class_field_declaration_token<'a>(
+    hovers: &[eng_lsp::LspHover],
+    symbol: &'a SemanticSymbolOccurrences,
+) -> Option<&'a eng_lsp::LspSemanticToken> {
+    if symbol.family != "property" {
         return None;
     }
-    symbol
-        .occurrences
-        .iter()
-        .find(|token| semantic_token_is_declaration(token))
+    symbol.occurrences.iter().find(|token| {
+        semantic_token_is_declaration(token)
+            && hovers.iter().any(|hover| {
+                hover.is_root_source()
+                    && hover.kind == "class_field"
+                    && hover.line == token.line + 1
+                    && definition_label_for_hover_name(&hover.name) == symbol.label
+            })
+    })
 }
 
 fn class_field_definition_target(
     uri: &str,
+    source: &str,
+    hovers: &[eng_lsp::LspHover],
     symbol: &SemanticSymbolOccurrences,
 ) -> Option<DefinitionTarget> {
-    let declaration = class_field_declaration_token(symbol)?;
-    Some(DefinitionTarget {
-        uri: uri.to_owned(),
-        line: declaration.line,
-        start_character: declaration.start,
-        end_character: declaration.start + declaration.length,
-    })
+    let declaration = class_field_declaration_token(hovers, symbol)?;
+    definition_target_in_source(uri, source, &symbol.label, declaration.line + 1)
 }
 
 fn class_field_hover_for_semantic_symbol<'a>(
+    source: &str,
     hovers: &'a [eng_lsp::LspHover],
     symbol: &SemanticSymbolOccurrences,
 ) -> Option<&'a eng_lsp::LspHover> {
-    let declaration = class_field_declaration_token(symbol)?;
-    hovers.iter().find(|hover| {
-        hover.is_root_source()
-            && hover.kind == "class_field"
-            && hover.line == declaration.line + 1
-            && definition_label_for_hover_name(&hover.name) == symbol.label
-    })
+    class_member_hover_for_semantic_symbol(source, hovers, symbol)
+        .filter(|hover| hover.kind == "class_field")
+}
+
+fn class_member_hover_for_semantic_symbol<'a>(
+    source: &str,
+    hovers: &'a [eng_lsp::LspHover],
+    symbol: &SemanticSymbolOccurrences,
+) -> Option<&'a eng_lsp::LspHover> {
+    let identity = semantic_member_identity(
+        source,
+        hovers,
+        &symbol.selected,
+        &symbol.label,
+        &symbol.family,
+    )?;
+    hovers
+        .iter()
+        .find(|hover| class_member_hover_matches_identity(hover, &identity))
 }
 
 fn document_highlights_for_request(request: &Value, documents: &Documents) -> Value {
@@ -8170,18 +8209,30 @@ fn semantic_symbol_occurrences(
     let family = semantic_symbol_family(&selected.token_type, &selected.modifiers)?.to_owned();
     let selected_is_local = has_semantic_modifier(selected, "local");
     let selected_member_receiver = semantic_member_receiver(source, selected);
-    let scope = semantic_symbol_scope(source, hovers, selected, &label);
+    let selected_member_identity =
+        semantic_member_identity(source, hovers, selected, &label, &family);
+    let scope = selected_member_identity
+        .is_none()
+        .then(|| semantic_symbol_scope(source, hovers, selected, &label))
+        .flatten();
     let mut occurrences = tokens
         .iter()
         .filter(|token| {
-            semantic_symbol_family(&token.token_type, &token.modifiers) == Some(family.as_str())
-                && has_semantic_modifier(token, "local") == selected_is_local
-                && (!matches!(family.as_str(), "property" | "method")
-                    || semantic_member_receiver(source, token) == selected_member_receiver)
-                && scope.is_none_or(|scope| {
-                    token.line >= scope.start_line && token.line <= scope.end_line
+            if semantic_symbol_family(&token.token_type, &token.modifiers) != Some(family.as_str())
+                || has_semantic_modifier(token, "local") != selected_is_local
+                || semantic_token_text(source, token).as_deref() != Some(label.as_str())
+                || scope.is_some_and(|scope| {
+                    token.line < scope.start_line || token.line > scope.end_line
                 })
-                && semantic_token_text(source, token).as_deref() == Some(label.as_str())
+            {
+                return false;
+            }
+            if let Some(identity) = selected_member_identity.as_ref() {
+                return semantic_member_identity(source, hovers, token, &label, &family).as_ref()
+                    == Some(identity);
+            }
+            !matches!(family.as_str(), "property" | "method")
+                || semantic_member_receiver(source, token) == selected_member_receiver
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -8955,6 +9006,98 @@ fn semantic_member_receiver(source: &str, token: &eng_lsp::LspSemanticToken) -> 
     (!receiver.is_empty()).then(|| receiver.to_owned())
 }
 
+fn semantic_member_identity(
+    source: &str,
+    hovers: &[eng_lsp::LspHover],
+    token: &eng_lsp::LspSemanticToken,
+    label: &str,
+    family: &str,
+) -> Option<SemanticMemberIdentity> {
+    let member_kind = match family {
+        "property" => "class_field",
+        "method" => "class_method",
+        _ => return None,
+    };
+    if let Some(hover) = hovers.iter().find(|hover| {
+        hover.is_root_source()
+            && hover.kind == member_kind
+            && hover.line == token.line + 1
+            && definition_label_for_hover_name(&hover.name) == label
+    }) {
+        return semantic_member_identity_from_hover(hover, label, family);
+    }
+
+    let receiver = semantic_member_receiver(source, token);
+    let owner = if has_semantic_modifier(token, "validation") || receiver.as_deref() == Some("self")
+    {
+        enclosing_class_hover_and_scope(source, hovers, token.line)
+            .map(|(hover, _scope)| hover.name.clone())?
+    } else if let Some(object_field_receiver) = hovers.iter().find_map(|hover| {
+        (hover.is_root_source()
+            && hover.kind == "object_field"
+            && hover.line == token.line + 1
+            && definition_label_for_hover_name(&hover.name) == label)
+            .then(|| hover.name.rsplit_once('.').map(|(receiver, _)| receiver))
+            .flatten()
+    }) {
+        class_name_for_object_receiver(hovers, object_field_receiver)?
+    } else {
+        class_name_for_object_receiver(hovers, receiver.as_deref()?)?
+    };
+    let identity = SemanticMemberIdentity {
+        owner,
+        label: label.to_owned(),
+        family: family.to_owned(),
+    };
+    hovers
+        .iter()
+        .any(|hover| class_member_hover_matches_identity(hover, &identity))
+        .then_some(identity)
+}
+
+fn semantic_member_identity_from_hover(
+    hover: &eng_lsp::LspHover,
+    label: &str,
+    family: &str,
+) -> Option<SemanticMemberIdentity> {
+    Some(SemanticMemberIdentity {
+        owner: class_member_owner_from_hover(hover)?.to_owned(),
+        label: label.to_owned(),
+        family: family.to_owned(),
+    })
+}
+
+fn class_member_hover_matches_identity(
+    hover: &eng_lsp::LspHover,
+    identity: &SemanticMemberIdentity,
+) -> bool {
+    let expected_kind = match identity.family.as_str() {
+        "property" => "class_field",
+        "method" => "class_method",
+        _ => return false,
+    };
+    hover.kind == expected_kind
+        && class_member_owner_from_hover(hover) == Some(identity.owner.as_str())
+        && definition_label_for_hover_name(&hover.name) == identity.label
+}
+
+fn class_member_owner_from_hover(hover: &eng_lsp::LspHover) -> Option<&str> {
+    let name = hover.name.strip_suffix("()").unwrap_or(&hover.name);
+    name.rsplit_once('.').map(|(owner, _member)| owner)
+}
+
+fn class_name_for_object_receiver(hovers: &[eng_lsp::LspHover], receiver: &str) -> Option<String> {
+    hovers
+        .iter()
+        .find(|hover| {
+            hover.is_root_source() && hover.kind == "class_object" && hover.name == receiver
+        })?
+        .quantity_kind
+        .strip_prefix("Object[")?
+        .strip_suffix(']')
+        .map(str::to_owned)
+}
+
 fn semantic_symbol_scope(
     source: &str,
     hovers: &[eng_lsp::LspHover],
@@ -9035,6 +9178,14 @@ fn class_field_semantic_scope(
         return None;
     }
 
+    enclosing_class_hover_and_scope(source, hovers, selected.line).map(|(_hover, scope)| scope)
+}
+
+fn enclosing_class_hover_and_scope<'a>(
+    source: &str,
+    hovers: &'a [eng_lsp::LspHover],
+    line: usize,
+) -> Option<(&'a eng_lsp::LspHover, DocumentHighlightScope)> {
     let lines = source.lines().collect::<Vec<_>>();
     hovers
         .iter()
@@ -9042,14 +9193,15 @@ fn class_field_semantic_scope(
         .filter_map(|hover| {
             let start_line = hover.line - 1;
             let end_line = matching_block_end_line(&lines, start_line)?;
-            (selected.line >= start_line && selected.line <= end_line).then_some(
+            (line >= start_line && line <= end_line).then_some((
+                hover,
                 DocumentHighlightScope {
                     start_line,
                     end_line,
                 },
-            )
+            ))
         })
-        .min_by_key(|scope| scope.end_line.saturating_sub(scope.start_line))
+        .min_by_key(|(_hover, scope)| scope.end_line.saturating_sub(scope.start_line))
 }
 
 fn document_highlight_kind(source: &str, token: &eng_lsp::LspSemanticToken) -> u8 {
@@ -13319,6 +13471,110 @@ total = double_length(double_length(adjusted)) + shared_length
                 .map(|location| location["range"]["start"]["line"].as_u64().unwrap())
                 .collect::<Vec<_>>(),
             vec![2, 4]
+        );
+    }
+
+    #[test]
+    fn class_member_references_follow_the_declaring_class_across_receivers() {
+        let source = concat!(
+            "class First {\r\n",
+            "    value: Length [m]\r\n",
+            "    validate {\r\n",
+            "        value > 0 m\r\n",
+            "    }\r\n",
+            "    method read() -> Length [m] = self.value\r\n",
+            "}\r\n",
+            "class Second {\r\n",
+            "    value: Duration [s]\r\n",
+            "    validate {\r\n",
+            "        value > 0 s\r\n",
+            "    }\r\n",
+            "    method read() -> Duration [s] = self.value\r\n",
+            "}\r\n",
+            "first = First {\r\n",
+            "    value = 1 m\r\n",
+            "}\r\n",
+            "second = Second {\r\n",
+            "    value = 2 s\r\n",
+            "}\r\n",
+            "other = Second {\r\n",
+            "    value = 3 s\r\n",
+            "}\r\n",
+            "first_value = first.value\r\n",
+            "second_value = second.value\r\n",
+            "other_value = other.value\r\n",
+            "second_read = second.read()\r\n",
+            "other_read = other.read()\r\n",
+        );
+        let property_line = source.lines().nth(25).expect("other field access");
+        let property_byte = property_line.find(".value").expect("field member") + 1;
+        let property_character = utf16_len(&property_line[..property_byte]);
+
+        let property_hover =
+            hover_request(source, 25, property_character).expect("class field hover");
+        assert_eq!(property_hover.name, "Second.value");
+        assert_eq!(property_hover.quantity_kind, "Duration");
+        assert_eq!(property_hover.display_unit, "s");
+        let property_definition =
+            definition_request(source, 25, property_character).expect("class field definition");
+        assert_eq!(property_definition["range"]["start"]["line"], 8);
+
+        let property_references = references_request(source, 25, property_character, true);
+        let property_references = property_references
+            .as_array()
+            .expect("class field references");
+        assert_eq!(
+            property_references
+                .iter()
+                .map(|location| location["range"]["start"]["line"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![8, 10, 12, 18, 21, 24, 25]
+        );
+        let property_uses = references_request(source, 25, property_character, false);
+        let property_uses = property_uses.as_array().expect("class field uses");
+        assert_eq!(
+            property_uses
+                .iter()
+                .map(|location| location["range"]["start"]["line"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![10, 12, 24, 25]
+        );
+        let validation_references = references_request(source, 10, 8, true);
+        assert_eq!(validation_references, json!(property_references));
+        let property_highlights = document_highlight_request(source, 25, property_character);
+        assert_eq!(property_highlights.as_array().map(Vec::len), Some(7));
+
+        let first_references = references_request(source, 23, property_character, true);
+        let first_references = first_references
+            .as_array()
+            .expect("first class member references");
+        assert_eq!(
+            first_references
+                .iter()
+                .map(|location| location["range"]["start"]["line"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![1, 3, 5, 15, 23]
+        );
+
+        let method_line = source.lines().nth(27).expect("other method call");
+        let method_byte = method_line.find(".read").expect("method member") + 1;
+        let method_character = utf16_len(&method_line[..method_byte]);
+        let method_hover = hover_request(source, 27, method_character).expect("class method hover");
+        assert_eq!(method_hover.name, "Second.read()");
+        assert_eq!(method_hover.quantity_kind, "Duration");
+        let method_definition =
+            definition_request(source, 27, method_character).expect("class method definition");
+        assert_eq!(method_definition["range"]["start"]["line"], 12);
+        let method_references = references_request(source, 27, method_character, true);
+        let method_references = method_references
+            .as_array()
+            .expect("class method references");
+        assert_eq!(
+            method_references
+                .iter()
+                .map(|location| location["range"]["start"]["line"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![12, 26, 27]
         );
     }
 

@@ -537,7 +537,10 @@ and literal units emit `type.unit.validation`. TextMate recognizes
 visible before checked-code semantic tokens arrive. Semantic navigation scopes
 bare validation-field operands to their enclosing class, so duplicate field
 names in sibling classes do not mix hover, definition, highlight, or reference
-results.
+results. The same current-document member identity follows compiler-resolved
+class-object types across initializer fields, `self` references, and different
+object receivers; ordinary table/schema properties keep their existing receiver
+identity.
 
 Promotion schema lookup diagnostics select the exact schema token after `as`.
 CSV/JSON source, required-column, Args-source, and config source/validation

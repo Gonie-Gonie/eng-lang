@@ -7244,7 +7244,11 @@ function Assert-VscodeExtensionContract {
         "class_field_semantic_scope",
         "class_field_definition_target",
         "class_field_hover_for_semantic_symbol",
-        "class_validation_field_navigation_stays_in_the_owning_class"
+        "class_validation_field_navigation_stays_in_the_owning_class",
+        "SemanticMemberIdentity",
+        "semantic_member_identity",
+        "class_member_hover_for_semantic_symbol",
+        "class_member_references_follow_the_declaring_class_across_receivers"
     )) {
         if (-not $LspCliSource.Contains($RequiredClassValidationNavigationToken)) {
             throw "eng-lsp class validation navigation missing token $RequiredClassValidationNavigationToken"
