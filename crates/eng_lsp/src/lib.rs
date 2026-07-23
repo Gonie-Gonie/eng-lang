@@ -1206,6 +1206,11 @@ const MODEL_FIELD_COMPLETIONS: &[(&str, &str)] = &[
         "model-card text generated for the trained model",
     ),
     ("training_data_hash", "model training data hash"),
+    (
+        "evaluation_source",
+        "held-out evaluation split or table binding",
+    ),
+    ("evaluation_data_hash", "held-out evaluation row hash"),
     ("model_artifact_hash", "model artifact hash"),
     ("residual_point_count", "model residual point count"),
 ];
@@ -9593,7 +9598,9 @@ fn public_member_hover_fields(
             "case_result_collection_table_field",
         )),
         "Table[Prediction]" => Some((PREDICTION_TABLE_FIELD_COMPLETIONS, "prediction_table_field")),
-        value if value.starts_with("Model[") => Some((MODEL_FIELD_COMPLETIONS, "model_field")),
+        value if value.starts_with("Model[") || value == "ModelMetrics" => {
+            Some((MODEL_FIELD_COMPLETIONS, "model_field"))
+        }
         value if value.starts_with("Table[") || value.starts_with("TableTransform[") => {
             Some((TABLE_FIELD_COMPLETIONS, "table_field"))
         }
@@ -10600,7 +10607,9 @@ pub fn completion_items(report: &CheckReport) -> Vec<LspCompletion> {
                 );
             }
         }
-        if binding.semantic_type.quantity_kind.starts_with("Model[") {
+        if binding.semantic_type.quantity_kind.starts_with("Model[")
+            || binding.semantic_type.quantity_kind == "ModelMetrics"
+        {
             for (field, detail) in MODEL_FIELD_COMPLETIONS {
                 push_completion(
                     &mut items,
@@ -11315,7 +11324,9 @@ pub fn completion_items_at(
                         Some(CASE_RESULT_COLLECTION_TABLE_FIELD_COMPLETIONS)
                     }
                     "Table[Prediction]" => Some(PREDICTION_TABLE_FIELD_COMPLETIONS),
-                    value if value.starts_with("Model[") => Some(MODEL_FIELD_COMPLETIONS),
+                    value if value.starts_with("Model[") || value == "ModelMetrics" => {
+                        Some(MODEL_FIELD_COMPLETIONS)
+                    }
                     _ => None,
                 }
             })
@@ -15044,6 +15055,12 @@ print "done"
                             .iter()
                             .any(|field| field["label"] == "split_strategy")
                         && fields.iter().any(|field| field["label"] == "split_seed")
+                        && fields
+                            .iter()
+                            .any(|field| field["label"] == "evaluation_source")
+                        && fields
+                            .iter()
+                            .any(|field| field["label"] == "evaluation_data_hash")
                 }),
             "syntax catalog should expose model field labels"
         );
@@ -24141,8 +24158,11 @@ result = mean(1)
             "    seed = 7\n",
             "}\n",
             "predictions = predict model using designs\n",
+            "metrics = evaluate(model)\n",
             "model_status = model.status\n",
             "model_error = model.rmse\n",
+            "evaluation_status = metrics.status\n",
+            "evaluation_hash = metrics.evaluation_data_hash\n",
             "prediction_cases = predictions.case_count\n",
             "prediction_output = predictions.output_column\n",
         );
@@ -24152,6 +24172,10 @@ result = mean(1)
             .completions
             .iter()
             .any(|completion| completion.label == "model.rmse"));
+        assert!(snapshot
+            .completions
+            .iter()
+            .any(|completion| completion.label == "metrics.evaluation_data_hash"));
         assert!(snapshot
             .completions
             .iter()
@@ -24174,6 +24198,22 @@ result = mean(1)
         assert!(model_member_completions
             .iter()
             .any(|completion| completion.label == "train_count"));
+        let metrics_line = source
+            .lines()
+            .position(|line| line.contains("evaluation_hash ="))
+            .expect("evaluation hash line");
+        let metrics_member_completions = completion_items_for_source_position(
+            Path::new("model_prediction_members.eng"),
+            source,
+            metrics_line,
+            "evaluation_hash = metrics.".len(),
+        );
+        assert!(metrics_member_completions
+            .iter()
+            .any(|completion| completion.label == "evaluation_data_hash"));
+        assert!(metrics_member_completions
+            .iter()
+            .any(|completion| completion.label == "test_count"));
         let prediction_line = source
             .lines()
             .position(|line| line.contains("prediction_output ="))

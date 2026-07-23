@@ -58,7 +58,7 @@ The compiler also checks the current data-driven modeling track argument contrac
 ```text
 train_test_split(...)  requires target=<TimeSeriesName>, features=[...], and test=<fraction>
 regression(...)        supports algorithm=linear
-mlp(...)               requires hidden=[positive integers] and epochs=<positive integer>
+mlp(...)               requires 1-4 hidden layers of 1-64 neurons and epochs=<positive integer>
 seed=...               must be a non-negative integer when present
 ```
 
@@ -88,11 +88,16 @@ behind the source `TimeSeries`.
   temporal review.
 - `regression(split, algorithm=linear)` trains a deterministic standardized
   linear model and exports original-unit coefficients and intercept.
-- `mlp(split, hidden=[n], epochs=m, seed=s)` trains a small deterministic
-  one-hidden-layer tanh MLP from the same partition. Its own `seed` controls
-  weight initialization; the inherited `split_seed` controls row selection.
-- `evaluate(model, split=split)` carries forward metrics, parity points,
-  residual points, coefficients, and loss history.
+- `mlp(split, hidden=[n, ...], epochs=m, seed=s)` trains every declared hidden
+  layer in a deterministic native tanh network. Its own `seed` controls weight
+  initialization; the inherited `split_seed` controls row selection. The
+  trained network state remains the predictor used by both evaluation and
+  prediction tables; exported MLP `coefficients` are local feature
+  sensitivities for review, not a substitute prediction model.
+- `evaluate(model, split=split)` rebuilds the requested held-out partition,
+  runs the trained predictor over those rows, and computes new metrics, parity
+  points, residual points, `evaluation_source`, and `evaluation_data_hash`.
+  Omitting `split=...` evaluates the model's own held-out partition.
 - `model_card(model)` carries forward the model review summary.
 
 Runtime artifacts include:
@@ -114,14 +119,18 @@ coefficients
 intercept
 loss_history
 training_data_hash
+evaluation_source
+evaluation_data_hash
 model_artifact_hash
 model_card
 ```
 
 Metric values are computed from the promoted CSV path through the actual
 held-out partition. `training_data_hash` includes the selected training row
-indices and values, so changing the split seed changes the hash when it changes
-the partition. This path is deterministic and useful for artifact review,
+indices and values. `evaluation_data_hash` separately includes the selected
+held-out row indices and values, while `evaluation_source` names the split or
+table contract used for evaluation. Changing the split seed therefore changes
+the corresponding hash when it changes the partition. This path is deterministic and useful for artifact review,
 plotting, IDE inspection, and leakage-test workflows. It is not yet a
 production ML framework with cross-validation, hyperparameter search, or model
 persistence.
@@ -179,6 +188,8 @@ typed_payload.ml
   intercept
   loss_history
   training_data_hash
+  evaluation_source
+  evaluation_data_hash
   model_artifact_hash
   model_card
   parity_points

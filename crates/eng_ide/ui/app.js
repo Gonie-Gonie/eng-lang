@@ -6883,14 +6883,15 @@ function renderModelArtifacts(artifacts) {
         <td>${metricCell(artifact.rmse)} / ${metricCell(artifact.mae)} / ${metricCell(artifact.r2)}</td>
         <td>${escapeHtml(Array.isArray(residuals) ? residuals.length : 0)}<div class="muted">parity ${escapeHtml(Array.isArray(parity) ? parity.length : 0)}</div></td>
         <td><code>${escapeHtml(compactText(artifact.training_data_hash || artifact.trainingDataHash || "-", 70))}</code></td>
+        <td>${escapeHtml(artifact.evaluation_source || artifact.evaluationSource || "-")}<div class="muted"><code>${escapeHtml(compactText(artifact.evaluation_data_hash || artifact.evaluationDataHash || "-", 48))}</code></div></td>
         <td>${sourceLineButton(artifact)}</td>
       </tr>
     `;
   }).join("");
   return `
     <table class="artifact-table">
-      <thead><tr><th>Training Run</th><th>Algorithm</th><th>Features</th><th>RMSE/MAE/R2</th><th>Points</th><th>Training Hash</th><th>Source</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="7" class="muted">No training results.</td></tr>`}</tbody>
+      <thead><tr><th>Training Run</th><th>Algorithm</th><th>Features</th><th>RMSE/MAE/R2</th><th>Points</th><th>Training Hash</th><th>Evaluation</th><th>Source</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="8" class="muted">No training results.</td></tr>`}</tbody>
     </table>
   `;
 }

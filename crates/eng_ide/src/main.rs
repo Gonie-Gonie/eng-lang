@@ -7733,6 +7733,8 @@ with {
                     "residual_plot": "residual_points",
                     "residual_point_count": 4,
                     "training_data_hash": "training-hash",
+                    "evaluation_source": "split",
+                    "evaluation_data_hash": "evaluation-hash",
                     "model_artifact_hash": "model-hash",
                     "status": "model_card_ready",
                     "line": 17
@@ -7813,6 +7815,8 @@ with {
                     "intercept": 1.0,
                     "loss_history": [],
                     "training_data_hash": "training-hash",
+                    "evaluation_source": "split",
+                    "evaluation_data_hash": "evaluation-hash",
                     "model_artifact_hash": "model-hash",
                     "model_card": "Linear model card",
                     "parity_points": [{ "x": 1.0, "y": 1.1 }],
@@ -7914,6 +7918,14 @@ with {
             .get("residual_points")
             .and_then(Value::as_array)
             .is_some_and(|points| points.len() == 1));
+        assert_eq!(
+            json_field_string(artifact, "evaluation_source").as_deref(),
+            Some("split")
+        );
+        assert_eq!(
+            json_field_string(artifact, "evaluation_data_hash").as_deref(),
+            Some("evaluation-hash")
+        );
         let review_result = model_cards
             .get("reviewResults")
             .and_then(Value::as_array)

@@ -539,7 +539,8 @@ separate.
   `apply run_case over case_inputs`, CaseResultCollection rows from
   `collect results case_runs`, and preserved typed source/result columns across
   every case stage, case_input artifacts, surrogate model specs/cards trained
-  from the final collection,
+  from the final collection, executable held-out evaluation with separate
+  training/evaluation row hashes, bounded native multilayer MLP inference,
   prediction manifests with output quantity/unit and
   confidence-column metadata, DB write manifests with schema diagnostics,
   table records, transaction status, and typed DB readback as reviewable native

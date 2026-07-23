@@ -62,6 +62,8 @@ pub(crate) struct ModelArtifactRecord {
     pub target_quantity: Option<String>,
     pub target_unit: String,
     pub training_data_hash: Option<String>,
+    pub evaluation_source: Option<String>,
+    pub evaluation_data_hash: Option<String>,
     pub model_artifact_hash: Option<String>,
     pub status: String,
     pub line: usize,

@@ -40,6 +40,7 @@ What it proves:
   `case_result_collection.collected_count`
 - native case_input artifact rendering plus summary values from case_001
 - native table-based `train regression case_result_collection` model training with explicit `with` options
+- executable held-out `evaluate(surrogate_model)` with evaluation source, row count, and data hash bindings
 - native `predict surrogate_model using designs` prediction table materialization
 - native SQLite writes from `case_result_collection` to `simulation_results`
   and from `predictions` to `predictions`
@@ -64,7 +65,7 @@ Expected review surfaces:
 - `review_document.symbols[]` runtime results for `surrogate_model`,
   `model_card_summary`, `model_metrics`, and `predictions`.
   The model result includes six fitted coefficients, RMSE/MAE/R2, train/test
-  counts, and training/model hashes. The prediction result includes its model
+  counts, separate training/evaluation hashes, and evaluation source. The prediction result includes its model
   and input table, native manifest path, output schema, case IDs, row count,
   confidence column, model hash, and prediction hash.
 - `typed_payload.db_manifests[]` plus report bindings for `db.summary`, table count, row count, and status

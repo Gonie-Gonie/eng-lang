@@ -14,9 +14,9 @@ workflow bindings expose initial case manifest pending/failed counts separately 
 native filter/require_one transforms selecting case_001 for summary metrics
 summary metrics derived from the selected case_001 native case-run result row rather than fixed literals
 native `train regression` model with feature, target, split, residual, training-hash, and model-hash metadata
-native `model_card`, `evaluate`, and `predict ... using ...` records
+native `model_card`, executable held-out `evaluate`, and `predict ... using ...` records, with evaluation status/count/source/hash exposed as normal workflow bindings
 PredictionResult schema with predicted_annual_electricity and confidence columns
-normalized ReviewDocument symbol results for the model, model card, metrics, and prediction with computed coefficients/metrics, train/test counts, output schema/case IDs, and training/model/prediction hashes
+normalized ReviewDocument symbol results for the model, model card, metrics, and prediction with computed coefficients/metrics, train/test counts, evaluation source, output schema/case IDs, and training/evaluation/model/prediction hashes
 eight generated case_input files plus render manifests, native result files, and run manifests
 two native SQLite db_write manifests using args.database_target: simulation_results and predictions, both committed
 typed SQLite structured readback for persisted_predictions from the predictions table

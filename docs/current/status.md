@@ -430,6 +430,8 @@ is not mistaken for public module support.
     `regression_table(...)`/`train_regression(...)`, `model_card`,
     `evaluate`, `predict ... using ...`, ModelSpec/FeatureSpec/TargetSpec summaries,
     effective `seeded_shuffle`/`ordered` train/test strategy and split seed,
+    executable requested-split evaluation, bounded native multilayer MLP
+    training/inference, separate training/evaluation row hashes,
     prediction schema/output metadata, confidence-column metadata, and hashes
     over the actual selected training rows and model.
   - Keep domain adapters layered above generic module contracts and avoid

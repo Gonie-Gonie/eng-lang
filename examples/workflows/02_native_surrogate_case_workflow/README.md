@@ -39,6 +39,7 @@ cache_manifest.json records per-case result misses, verified hits, replays, and 
 typed_payload.model_cards/model_specs/prediction_manifests are native records
 the trained model exposes declared_seed = 7, split_strategy = seeded_shuffle, and split_seed = 7 through normal EngLang member bindings, report entries, and runtime review records
 training_data_hash covers the actual shuffled training row indices and values rather than the table prefix
+model_metrics executes the model's held-out rows and exposes evaluated_held_out status, row count, evaluation source, and evaluation-data hash through normal EngLang members
 typed_payload.db_manifests records committed writes to simulation_results and predictions
 db.summary exposes the actual SQLite write summary, while db.tables_written, db.table_count, db.row_count, and db.status keep the details available as EngLang bindings
 typed_payload.structured_reads includes sqlite readback for persisted_predictions
@@ -75,7 +76,9 @@ the current model expression and is separate from the effective partition.
 For an MLP constructor that declared seed controls weight initialization.
 Omitting a split seed retains
 input-row order. The training hash and model hash therefore follow the rows
-actually consumed by the native fit.
+actually consumed by the native fit. `evaluate(surrogate_model)` then executes
+that model against its held-out partition; its evaluation hash covers the
+selected test row indices and values separately from the training hash.
 
 With `resume = true`, each successful native result/manifest pair is also
 stored in a content-addressed local case-result cache. A later run reuses a

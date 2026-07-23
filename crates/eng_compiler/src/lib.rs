@@ -26448,6 +26448,26 @@ with {
     }
 
     #[test]
+    fn rejects_mlp_shapes_beyond_native_execution_limits() {
+        let report = check_source(
+            "bad_mlp_shape.eng",
+            "cp = 4180 J/kg/K\nQ_coil = sensor.m_dot * cp * (sensor.T_return - sensor.T_supply)\nsplit = train_test_split(Q_coil, target=Q_coil, features=[T_supply], test=0.25)\nmlp_model = mlp(split, hidden=[65, 4, 4, 4, 4], epochs=20)\n",
+            &CheckOptions::default(),
+        );
+
+        let diagnostic = report
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "E-ML-ARGS-003")
+            .expect("native MLP shape diagnostic");
+        assert!(diagnostic.message.contains("native MLP shape limit"));
+        assert!(diagnostic
+            .help
+            .as_deref()
+            .is_some_and(|help| help.contains("four hidden layers") && help.contains("64")));
+    }
+
+    #[test]
     fn records_unit_consistent_system_equation_and_residual() {
         let report = check_source(
             "ok.eng",
@@ -29892,6 +29912,7 @@ schema SensorData {
                 "    seed = 7\n",
                 "}\n",
                 "predictions = predict model using designs\n",
+                "metrics = evaluate(model)\n",
                 "model_status = model.status\n",
                 "model_features = model.features\n",
                 "model_declared_seed = model.declared_seed\n",
@@ -29899,6 +29920,10 @@ schema SensorData {
                 "model_split_seed = model.split_seed\n",
                 "model_train_count = model.train_count\n",
                 "model_rmse = model.rmse\n",
+                "evaluation_status = metrics.status\n",
+                "evaluation_rows = metrics.test_count\n",
+                "evaluation_source = metrics.evaluation_source\n",
+                "evaluation_hash = metrics.evaluation_data_hash\n",
                 "prediction_status = predictions.status\n",
                 "prediction_model = predictions.model\n",
                 "prediction_cases = predictions.case_count\n",
@@ -29923,6 +29948,10 @@ schema SensorData {
         assert_eq!(binding_type("model_split_seed"), Some("String"));
         assert_eq!(binding_type("model_train_count"), Some("Count"));
         assert_eq!(binding_type("model_rmse"), Some("DimensionlessNumber"));
+        assert_eq!(binding_type("evaluation_status"), Some("String"));
+        assert_eq!(binding_type("evaluation_rows"), Some("Count"));
+        assert_eq!(binding_type("evaluation_source"), Some("String"));
+        assert_eq!(binding_type("evaluation_hash"), Some("String"));
         assert_eq!(binding_type("prediction_status"), Some("String"));
         assert_eq!(binding_type("prediction_model"), Some("String"));
         assert_eq!(binding_type("prediction_cases"), Some("Count"));

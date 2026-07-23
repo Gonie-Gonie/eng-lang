@@ -8296,6 +8296,8 @@ fn run_plan_json(input: RunPlanInput<'_>) -> String {
                 "kind": &artifact.kind,
                 "model_artifact_hash": &artifact.model_artifact_hash,
                 "training_data_hash": &artifact.training_data_hash,
+                "evaluation_source": &artifact.evaluation_source,
+                "evaluation_data_hash": &artifact.evaluation_data_hash,
                 "model_card_hash": artifact.model_card.as_ref().map(|card| hash_text(card))
             })],
             rerun_decision,
@@ -8989,6 +8991,8 @@ fn model_artifact_records_for_registry(
                 target_quantity: artifact.target_quantity.clone(),
                 target_unit: artifact.display_unit.clone(),
                 training_data_hash: artifact.training_data_hash.clone(),
+                evaluation_source: artifact.evaluation_source.clone(),
+                evaluation_data_hash: artifact.evaluation_data_hash.clone(),
                 model_artifact_hash: artifact.model_artifact_hash.clone(),
                 status: artifact.status.clone(),
                 line: artifact.line,
@@ -9555,6 +9559,18 @@ fn push_artifact_registry_json(
             json,
             "training_data_hash",
             record.training_data_hash.as_deref(),
+            8,
+        );
+        push_optional_json_string_runtime(
+            json,
+            "evaluation_source",
+            record.evaluation_source.as_deref(),
+            8,
+        );
+        push_optional_json_string_runtime(
+            json,
+            "evaluation_data_hash",
+            record.evaluation_data_hash.as_deref(),
             8,
         );
         push_optional_json_string_runtime(
@@ -10271,7 +10287,10 @@ fn evaluate_model_artifact_field_expression(
     let (binding, field) = expression.trim().split_once('.')?;
     let artifact = runtime_data.ml_artifacts.iter().find(|artifact| {
         artifact.binding == binding.trim()
-            && matches!(artifact.kind.as_str(), "RegressionModel" | "MlpModel")
+            && matches!(
+                artifact.kind.as_str(),
+                "RegressionModel" | "MlpModel" | "ModelMetrics"
+            )
     })?;
     match field.trim() {
         "status" => Some(RuntimeFormatValue::Text(artifact.status.clone())),
@@ -10321,6 +10340,12 @@ fn evaluate_model_artifact_field_expression(
         )),
         "training_data_hash" => Some(RuntimeFormatValue::Text(
             artifact.training_data_hash.clone().unwrap_or_default(),
+        )),
+        "evaluation_source" => Some(RuntimeFormatValue::Text(
+            artifact.evaluation_source.clone().unwrap_or_default(),
+        )),
+        "evaluation_data_hash" => Some(RuntimeFormatValue::Text(
+            artifact.evaluation_data_hash.clone().unwrap_or_default(),
         )),
         "model_artifact_hash" => Some(RuntimeFormatValue::Text(
             artifact.model_artifact_hash.clone().unwrap_or_default(),
@@ -12096,6 +12121,18 @@ fn result_json(input: ResultJsonInput<'_>) -> String {
         );
         push_optional_json_string(
             &mut ml,
+            "evaluation_source",
+            artifact.evaluation_source.as_deref(),
+            8,
+        );
+        push_optional_json_string(
+            &mut ml,
+            "evaluation_data_hash",
+            artifact.evaluation_data_hash.as_deref(),
+            8,
+        );
+        push_optional_json_string(
+            &mut ml,
             "model_artifact_hash",
             artifact.model_artifact_hash.as_deref(),
             8,
@@ -13754,6 +13791,8 @@ fn runtime_model_review_value(artifact: &RuntimeMlArtifact) -> Value {
         "coefficients": runtime_model_coefficients_review_value(artifact),
         "intercept": artifact.intercept,
         "training_data_hash": artifact.training_data_hash,
+        "evaluation_source": artifact.evaluation_source,
+        "evaluation_data_hash": artifact.evaluation_data_hash,
         "model_artifact_hash": artifact.model_artifact_hash,
         "leakage_status": artifact.leakage_status,
         "leakage_findings": artifact.leakage_findings,
@@ -13783,6 +13822,8 @@ fn runtime_model_card_review_value(artifact: &RuntimeMlArtifact) -> Value {
         "metrics": runtime_model_metrics_review_value(artifact),
         "model_card": artifact.model_card,
         "training_data_hash": artifact.training_data_hash,
+        "evaluation_source": artifact.evaluation_source,
+        "evaluation_data_hash": artifact.evaluation_data_hash,
         "model_artifact_hash": artifact.model_artifact_hash,
         "residual_point_count": artifact.residual_points.len(),
         "status": artifact.status
@@ -13805,6 +13846,8 @@ fn runtime_model_metrics_result_review_value(artifact: &RuntimeMlArtifact) -> Va
         "test_count": artifact.test_count,
         "metrics": runtime_model_metrics_review_value(artifact),
         "training_data_hash": artifact.training_data_hash,
+        "evaluation_source": artifact.evaluation_source,
+        "evaluation_data_hash": artifact.evaluation_data_hash,
         "model_artifact_hash": artifact.model_artifact_hash,
         "status": artifact.status
     })
@@ -16944,6 +16987,18 @@ fn model_cards_json(
         );
         push_optional_json_string(
             &mut json,
+            "evaluation_source",
+            artifact.evaluation_source.as_deref(),
+            8,
+        );
+        push_optional_json_string(
+            &mut json,
+            "evaluation_data_hash",
+            artifact.evaluation_data_hash.as_deref(),
+            8,
+        );
+        push_optional_json_string(
+            &mut json,
             "model_artifact_hash",
             artifact.model_artifact_hash.as_deref(),
             8,
@@ -17036,6 +17091,18 @@ fn model_cards_json(
             &mut json,
             "training_data_hash",
             json_field_string(&record.value, "training_data_hash").as_deref(),
+            8,
+        );
+        push_optional_json_string(
+            &mut json,
+            "evaluation_source",
+            json_field_string(&record.value, "evaluation_source").as_deref(),
+            8,
+        );
+        push_optional_json_string(
+            &mut json,
+            "evaluation_data_hash",
+            json_field_string(&record.value, "evaluation_data_hash").as_deref(),
             8,
         );
         push_optional_json_string(
@@ -17250,6 +17317,8 @@ fn model_specs_json(
             artifact.train_count,
             artifact.test_count,
             artifact.training_data_hash.as_deref(),
+            artifact.evaluation_source.as_deref(),
+            artifact.evaluation_data_hash.as_deref(),
             artifact.model_artifact_hash.as_deref(),
             &artifact.status,
             artifact.line,
@@ -17285,6 +17354,8 @@ fn model_specs_json(
             external_model_train_count(&record.value),
             external_model_test_count(&record.value),
             json_field_string(&record.value, "training_data_hash").as_deref(),
+            json_field_string(&record.value, "evaluation_source").as_deref(),
+            json_field_string(&record.value, "evaluation_data_hash").as_deref(),
             json_field_string(&record.value, "model_artifact_hash").as_deref(),
             &json_field_string(&record.value, "status")
                 .unwrap_or_else(|| "external_model_card".to_owned()),
@@ -17311,6 +17382,8 @@ fn push_model_spec_json(
     train_count: Option<usize>,
     test_count: Option<usize>,
     training_data_hash: Option<&str>,
+    evaluation_source: Option<&str>,
+    evaluation_data_hash: Option<&str>,
     model_artifact_hash: Option<&str>,
     status: &str,
     line: usize,
@@ -17358,6 +17431,8 @@ fn push_model_spec_json(
     push_optional_json_usize(json, "train_count", train_count, 8);
     push_optional_json_usize(json, "test_count", test_count, 8);
     push_optional_json_string(json, "training_data_hash", training_data_hash, 8);
+    push_optional_json_string(json, "evaluation_source", evaluation_source, 8);
+    push_optional_json_string(json, "evaluation_data_hash", evaluation_data_hash, 8);
     push_optional_json_string(json, "model_artifact_hash", model_artifact_hash, 8);
     json.push_str(&format!(
         "        \"status\": \"{}\",\n",
@@ -20236,7 +20311,17 @@ mod tests {
             .pointer("/metrics/rmse")
             .and_then(Value::as_f64)
             .is_some_and(|rmse| rmse.is_finite() && rmse > 0.0));
-        for hash_key in ["training_data_hash", "model_artifact_hash"] {
+        assert_eq!(
+            model_result
+                .get("evaluation_source")
+                .and_then(Value::as_str),
+            Some("case_result_collection")
+        );
+        for hash_key in [
+            "training_data_hash",
+            "evaluation_data_hash",
+            "model_artifact_hash",
+        ] {
             assert!(model_result
                 .get(hash_key)
                 .and_then(Value::as_str)
@@ -20282,8 +20367,18 @@ mod tests {
         );
         assert_eq!(
             model_metrics_result.get("status").and_then(Value::as_str),
-            Some("evaluated")
+            Some("evaluated_held_out")
         );
+        assert_eq!(
+            model_metrics_result
+                .get("evaluation_source")
+                .and_then(Value::as_str),
+            Some("case_result_collection")
+        );
+        assert!(model_metrics_result
+            .get("evaluation_data_hash")
+            .and_then(Value::as_str)
+            .is_some_and(|hash| hash.len() == 16 && hash.chars().all(|ch| ch.is_ascii_hexdigit())));
         assert!(model_metrics_result
             .pointer("/metrics/r2")
             .and_then(Value::as_f64)

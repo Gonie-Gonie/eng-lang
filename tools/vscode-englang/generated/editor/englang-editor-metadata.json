@@ -4776,6 +4776,14 @@
                                                     "label":  "training_data_hash"
                                                 },
                                                 {
+                                                    "detail":  "held-out evaluation split or table binding",
+                                                    "label":  "evaluation_source"
+                                                },
+                                                {
+                                                    "detail":  "held-out evaluation row hash",
+                                                    "label":  "evaluation_data_hash"
+                                                },
+                                                {
                                                     "detail":  "model artifact hash",
                                                     "label":  "model_artifact_hash"
                                                 },

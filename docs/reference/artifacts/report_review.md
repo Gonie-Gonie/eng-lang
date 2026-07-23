@@ -864,6 +864,8 @@ split_strategy
 split_seed
 leakage_status
 training_data_hash
+evaluation_source
+evaluation_data_hash
 model_artifact_hash
 model_card
 ```
@@ -881,9 +883,14 @@ partition; without a seed it preserves input order. `split_strategy` reports
 `seeded_shuffle` or `ordered`, and `split_seed` reports the effective partition
 seed. These fields are distinct from the declared `seed` on `mlp(...)`, which
 controls model initialization and is exposed as `declared_seed`. Runtime
-metrics, `training_data_hash`, and the
-model artifact hash all use the actual selected training rows. The runtime
-writes the model card and prediction metadata without a Python process.
+training uses every declared MLP hidden layer, and prediction tables retain
+the trained network state instead of substituting exported linear summary
+coefficients. `evaluate(...)` executes the requested held-out partition and
+records its binding in `evaluation_source` plus its selected row indices and
+values in `evaluation_data_hash`; `training_data_hash` remains the separate
+training-row record. The model artifact hash includes both partitions and
+the executable predictor state. The runtime writes the model card and
+prediction metadata without a Python process.
 Broader algorithms and external framework adapters remain roadmap items.
 
 ## TimeSeries Coverage Metadata

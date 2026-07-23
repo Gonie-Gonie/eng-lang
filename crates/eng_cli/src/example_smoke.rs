@@ -6751,10 +6751,14 @@ pub(crate) fn command_test(_args: Vec<String>) -> ExitCode {
                 || !result.contains("\"model_card\"")
                 || !result.contains("\"target_quantity\"")
                 || !result.contains("\"training_data_hash\"")
+                || !result.contains("\"evaluation_source\"")
+                || !result.contains("\"evaluation_data_hash\"")
                 || !result.contains("\"model_artifact_hash\"")
                 || !result.contains("\"leakage_status\"")
                 || !result.contains("\"coefficients\"")
                 || !result.contains("\"loss_history\"")
+                || !result.contains("\"binding\": \"mlp_predictions\"")
+                || !result.contains("\"status\": \"evaluated_held_out\"")
                 || !review.contains("\"ml_info\"")
                 || !report_spec.contains("\"ml\"")
                 || !report_spec.contains("\"target_quantity\"")
@@ -6763,6 +6767,7 @@ pub(crate) fn command_test(_args: Vec<String>) -> ExitCode {
                 || !output_manifest.contains("\"artifact_registry\"")
                 || !output_manifest.contains("\"model_artifacts\"")
                 || !output_manifest.contains("\"training_data_hash\"")
+                || !output_manifest.contains("\"evaluation_data_hash\"")
             {
                 eprintln!(
                     "expected data-driven example to produce ML metrics, model-card summary, target contract, leakage lint, and parity plot"

@@ -428,6 +428,8 @@ pub struct ReportMlInfo {
     pub intercept: Option<f64>,
     pub loss_history: Vec<f64>,
     pub training_data_hash: Option<String>,
+    pub evaluation_source: Option<String>,
+    pub evaluation_data_hash: Option<String>,
     pub model_artifact_hash: Option<String>,
     pub model_card: Option<String>,
     pub expression: String,
@@ -1443,6 +1445,8 @@ pub fn report_spec_from_report(
             intercept: None,
             loss_history: Vec::new(),
             training_data_hash: None,
+            evaluation_source: None,
+            evaluation_data_hash: None,
             model_artifact_hash: None,
             model_card: None,
             expression: info.expression.clone(),
@@ -3648,6 +3652,18 @@ pub fn report_spec_json(spec: &ReportSpec) -> String {
             &mut json,
             "training_data_hash",
             ml.training_data_hash.as_deref(),
+            6,
+        );
+        push_optional_json_string(
+            &mut json,
+            "evaluation_source",
+            ml.evaluation_source.as_deref(),
+            6,
+        );
+        push_optional_json_string(
+            &mut json,
+            "evaluation_data_hash",
+            ml.evaluation_data_hash.as_deref(),
             6,
         );
         push_optional_json_string(
@@ -7311,6 +7327,8 @@ fn review_runtime_evidence(item: &Value) -> String {
         ("artifact_path", "path="),
         ("hash", "hash="),
         ("training_data_hash", "training_hash="),
+        ("evaluation_source", "evaluation_source="),
+        ("evaluation_data_hash", "evaluation_hash="),
         ("model_artifact_hash", "model_hash="),
         ("prediction_hash", "prediction_hash="),
         ("confidence_column", "confidence="),

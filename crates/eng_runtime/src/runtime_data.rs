@@ -778,6 +778,8 @@ impl RuntimeData {
                 intercept: artifact.intercept,
                 loss_history: artifact.loss_history.clone(),
                 training_data_hash: artifact.training_data_hash.clone(),
+                evaluation_source: artifact.evaluation_source.clone(),
+                evaluation_data_hash: artifact.evaluation_data_hash.clone(),
                 model_artifact_hash: artifact.model_artifact_hash.clone(),
                 model_card: artifact.model_card.clone(),
                 expression: artifact.expression.clone(),
@@ -1807,12 +1809,15 @@ pub struct RuntimeMlArtifact {
     pub loss_history: Vec<f64>,
     pub model_card: Option<String>,
     pub training_data_hash: Option<String>,
+    pub evaluation_source: Option<String>,
+    pub evaluation_data_hash: Option<String>,
     pub model_artifact_hash: Option<String>,
     pub expression: String,
     pub display_unit: String,
     pub parity_points: Vec<RuntimePoint>,
     pub residual_points: Vec<RuntimePoint>,
     pub line: usize,
+    predictor: Option<RuntimeMlPredictor>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1847,6 +1852,7 @@ struct MlTrainingResult {
     rmse: f64,
     mae: f64,
     r2: f64,
+    predictor: RuntimeMlPredictor,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1854,6 +1860,30 @@ struct MlPartition {
     train_rows: Vec<MlRow>,
     test_rows: Vec<MlRow>,
     train_indices: Vec<usize>,
+    test_indices: Vec<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum RuntimeMlPredictor {
+    Linear,
+    Mlp(RuntimeMlpPredictor),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct RuntimeMlpPredictor {
+    feature_means: Vec<f64>,
+    feature_scales: Vec<f64>,
+    hidden_layers: Vec<RuntimeMlpLayer>,
+    output_weights: Vec<f64>,
+    output_bias: f64,
+    target_mean: f64,
+    target_scale: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct RuntimeMlpLayer {
+    weights: Vec<Vec<f64>>,
+    biases: Vec<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -11465,7 +11495,7 @@ fn materialize_ml_artifact(
     match info.kind.as_str() {
         "TrainTestSplit" => materialize_split_artifact(info, series, tables),
         "RegressionModel" | "MlpModel" => materialize_model_artifact(info, prior, series, tables),
-        "ModelMetrics" => materialize_metrics_artifact(info, prior),
+        "ModelMetrics" => materialize_metrics_artifact(info, prior, series, tables),
         "LeakageLint" => materialize_leakage_artifact(info, prior),
         "ModelCard" => materialize_model_card_artifact(info, prior),
         "PredictionResult" => materialize_prediction_artifact(info, prior, tables),
@@ -11521,6 +11551,8 @@ fn materialize_split_artifact(
     artifact.train_count = Some(partition.train_rows.len());
     artifact.test_count = Some(partition.test_rows.len());
     artifact.training_data_hash = Some(ml_training_data_hash(&dataset, &partition));
+    artifact.evaluation_source = Some(info.binding.clone());
+    artifact.evaluation_data_hash = Some(ml_evaluation_data_hash(&dataset, &partition));
     artifact.target_quantity = Some(dataset.target_quantity.clone());
     artifact.display_unit = dataset.display_unit.clone();
     artifact
@@ -11606,6 +11638,12 @@ fn materialize_model_artifact(
     artifact.target_quantity = Some(dataset.target_quantity.clone());
     artifact.display_unit = dataset.display_unit.clone();
     artifact.training_data_hash = Some(ml_training_data_hash(&dataset, &partition));
+    artifact.evaluation_source = Some(
+        split
+            .map(|split| split.binding.clone())
+            .unwrap_or_else(|| source_name.to_owned()),
+    );
+    artifact.evaluation_data_hash = Some(ml_evaluation_data_hash(&dataset, &partition));
     artifact.status = training.status;
     artifact.train_count = Some(partition.train_rows.len());
     artifact.test_count = Some(training.actual.len());
@@ -11615,6 +11653,7 @@ fn materialize_model_artifact(
     artifact.coefficients = training.coefficients;
     artifact.intercept = Some(training.intercept);
     artifact.loss_history = training.loss_history;
+    artifact.predictor = Some(training.predictor);
     artifact.parity_points = training
         .actual
         .iter()
@@ -11642,40 +11681,163 @@ fn materialize_model_artifact(
 fn materialize_metrics_artifact(
     info: &eng_compiler::MlInfo,
     prior: &[RuntimeMlArtifact],
+    series: &[RuntimeTimeSeries],
+    tables: &[RuntimeTable],
 ) -> RuntimeMlArtifact {
-    let source = info
+    let model = info
         .source
         .as_deref()
         .and_then(|source| prior.iter().find(|artifact| artifact.binding == source));
-    let mut artifact = base_ml_artifact(info, "evaluated");
-    if let Some(source) = source {
-        artifact.target = source.target.clone();
-        artifact.target_quantity = source.target_quantity.clone();
-        artifact.features = source.features.clone();
-        artifact.algorithm = source.algorithm.clone();
-        artifact.test_fraction = source.test_fraction.clone();
-        artifact.seed = source.seed.clone();
-        artifact.split_strategy = source.split_strategy.clone();
-        artifact.split_seed = source.split_seed.clone();
-        artifact.hidden_layers = source.hidden_layers.clone();
-        artifact.epochs = source.epochs;
-        artifact.train_count = source.train_count;
-        artifact.test_count = source.test_count;
-        artifact.rmse = source.rmse;
-        artifact.mae = source.mae;
-        artifact.r2 = source.r2;
-        artifact.leakage_status = source.leakage_status.clone();
-        artifact.leakage_findings = source.leakage_findings.clone();
-        artifact.coefficients = source.coefficients.clone();
-        artifact.intercept = source.intercept;
-        artifact.loss_history = source.loss_history.clone();
-        artifact.model_card = source.model_card.clone();
-        artifact.training_data_hash = source.training_data_hash.clone();
-        artifact.model_artifact_hash = source.model_artifact_hash.clone();
-        artifact.display_unit = source.display_unit.clone();
-        artifact.parity_points = source.parity_points.clone();
-        artifact.residual_points = source.residual_points.clone();
+    let mut artifact = base_ml_artifact(info, "missing_model");
+    let Some(model) = model else {
+        return artifact;
+    };
+
+    artifact.target = model.target.clone();
+    artifact.target_quantity = model.target_quantity.clone();
+    artifact.features = model.features.clone();
+    artifact.algorithm = model.algorithm.clone();
+    artifact.test_fraction = model.test_fraction.clone();
+    artifact.seed = model.seed.clone();
+    artifact.split_strategy = model.split_strategy.clone();
+    artifact.split_seed = model.split_seed.clone();
+    artifact.hidden_layers = model.hidden_layers.clone();
+    artifact.epochs = model.epochs;
+    artifact.train_count = model.train_count;
+    artifact.test_count = model.test_count;
+    artifact.leakage_status = model.leakage_status.clone();
+    artifact.leakage_findings = model.leakage_findings.clone();
+    artifact.coefficients = model.coefficients.clone();
+    artifact.intercept = model.intercept;
+    artifact.loss_history = model.loss_history.clone();
+    artifact.model_card = model.model_card.clone();
+    artifact.training_data_hash = model.training_data_hash.clone();
+    artifact.model_artifact_hash = model.model_artifact_hash.clone();
+    artifact.display_unit = model.display_unit.clone();
+
+    let requested_split = info
+        .arguments
+        .iter()
+        .find(|argument| argument.name.eq_ignore_ascii_case("split"))
+        .map(|argument| argument.value.trim());
+    let split = requested_split
+        .and_then(|binding| {
+            prior.iter().find(|candidate| {
+                candidate.binding == binding && candidate.kind == "TrainTestSplit"
+            })
+        })
+        .or_else(|| {
+            model.source.as_deref().and_then(|binding| {
+                prior.iter().find(|candidate| {
+                    candidate.binding == binding && candidate.kind == "TrainTestSplit"
+                })
+            })
+        });
+    if requested_split.is_some() && split.is_none() {
+        artifact.status = "missing_evaluation_split".to_owned();
+        return artifact;
     }
+    let partition_contract = split.unwrap_or(model);
+    let source_name = split
+        .and_then(|split| split.source.as_deref())
+        .or(model.source.as_deref());
+    let Some(source_name) = source_name else {
+        artifact.status = "missing_evaluation_data".to_owned();
+        return artifact;
+    };
+    let target = partition_contract.target.as_ref().or(model.target.as_ref());
+    let features = if partition_contract.features.is_empty() {
+        &model.features
+    } else {
+        &partition_contract.features
+    };
+    if target != model.target.as_ref() || features != &model.features {
+        artifact.status = "incompatible_evaluation_split".to_owned();
+        return artifact;
+    }
+    let dataset = match ml_dataset(
+        source_name,
+        target.map(String::as_str),
+        features,
+        series,
+        tables,
+    ) {
+        Ok(dataset) => dataset,
+        Err(mut findings) => {
+            artifact.status = "evaluation_data_unavailable".to_owned();
+            artifact.leakage_findings.append(&mut findings);
+            artifact.leakage_status =
+                Some(leakage_status_from_findings(&artifact.leakage_findings));
+            return artifact;
+        }
+    };
+    if model.target_quantity.as_deref() != Some(dataset.target_quantity.as_str()) {
+        artifact.status = "incompatible_evaluation_target".to_owned();
+        return artifact;
+    }
+    let requested_test_count = partition_contract.test_count.unwrap_or_else(|| {
+        let test_fraction =
+            parse_fraction(partition_contract.test_fraction.as_deref()).unwrap_or(0.25);
+        (dataset.rows.len() as f64 * test_fraction).round() as usize
+    });
+    let test_count = requested_test_count.clamp(1, dataset.rows.len() - 1);
+    let train_count = dataset.rows.len() - test_count;
+    let split_seed = parse_ml_seed(
+        partition_contract
+            .split_seed
+            .as_deref()
+            .or(partition_contract.seed.as_deref()),
+    );
+    let partition = partition_ml_rows(&dataset, train_count, test_count, split_seed);
+    let Some(predicted) = partition
+        .test_rows
+        .iter()
+        .map(|row| predict_ml_features(model, &row.features))
+        .collect::<Option<Vec<_>>>()
+    else {
+        artifact.status = "model_predictor_unavailable".to_owned();
+        return artifact;
+    };
+    let actual = partition
+        .test_rows
+        .iter()
+        .map(|row| row.target)
+        .collect::<Vec<_>>();
+    let (rmse, mae, r2) = regression_metrics(&actual, &predicted);
+
+    artifact.status = "evaluated_held_out".to_owned();
+    artifact.target_quantity = Some(dataset.target_quantity.clone());
+    artifact.display_unit = dataset.display_unit.clone();
+    artifact.test_fraction = partition_contract.test_fraction.clone();
+    artifact.split_strategy = Some(ml_split_strategy(split_seed).to_owned());
+    artifact.split_seed = split_seed.map(|seed| seed.to_string());
+    artifact.test_count = Some(actual.len());
+    artifact.rmse = Some(rmse);
+    artifact.mae = Some(mae);
+    artifact.r2 = Some(r2);
+    artifact.evaluation_source = Some(
+        split
+            .map(|split| split.binding.clone())
+            .unwrap_or_else(|| source_name.to_owned()),
+    );
+    artifact.evaluation_data_hash = Some(ml_evaluation_data_hash(&dataset, &partition));
+    artifact.parity_points = actual
+        .iter()
+        .zip(&predicted)
+        .map(|(actual, predicted)| RuntimePoint {
+            x: *actual,
+            y: *predicted,
+        })
+        .collect();
+    artifact.residual_points = actual
+        .iter()
+        .zip(&predicted)
+        .enumerate()
+        .map(|(index, (actual, predicted))| RuntimePoint {
+            x: index as f64,
+            y: actual - predicted,
+        })
+        .collect();
     artifact
 }
 
@@ -11718,8 +11880,11 @@ fn materialize_prediction_artifact(
         artifact.loss_history = model.loss_history.clone();
         artifact.model_card = model.model_card.clone();
         artifact.training_data_hash = model.training_data_hash.clone();
+        artifact.evaluation_source = model.evaluation_source.clone();
+        artifact.evaluation_data_hash = model.evaluation_data_hash.clone();
         artifact.model_artifact_hash = model.model_artifact_hash.clone();
         artifact.display_unit = model.display_unit.clone();
+        artifact.predictor = model.predictor.clone();
         artifact.status =
             prediction_artifact_status(model, input_table, info.prediction_input.as_deref());
     }
@@ -11803,6 +11968,8 @@ fn materialize_model_card_artifact(
         artifact.intercept = source.intercept;
         artifact.loss_history = source.loss_history.clone();
         artifact.training_data_hash = source.training_data_hash.clone();
+        artifact.evaluation_source = source.evaluation_source.clone();
+        artifact.evaluation_data_hash = source.evaluation_data_hash.clone();
         artifact.model_artifact_hash = source.model_artifact_hash.clone();
         artifact.display_unit = source.display_unit.clone();
         artifact.parity_points = source.parity_points.clone();
@@ -11840,12 +12007,15 @@ fn base_ml_artifact(info: &eng_compiler::MlInfo, status: &str) -> RuntimeMlArtif
         loss_history: Vec::new(),
         model_card: None,
         training_data_hash: None,
+        evaluation_source: None,
+        evaluation_data_hash: None,
         model_artifact_hash: None,
         expression: info.expression.clone(),
         display_unit: "1".to_owned(),
         parity_points: Vec::new(),
         residual_points: Vec::new(),
         line: info.line,
+        predictor: None,
     }
 }
 
@@ -11935,22 +12105,39 @@ fn materialize_prediction_table(
 }
 
 fn prediction_values(artifact: &RuntimeMlArtifact, input_table: &RuntimeTable) -> Vec<Option<f64>> {
-    let coefficients = artifact
-        .coefficients
-        .iter()
-        .map(|coefficient| (coefficient.feature.as_str(), coefficient.value))
-        .collect::<HashMap<_, _>>();
     (0..input_table.row_count)
         .map(|row_index| {
-            let mut value = artifact.intercept?;
+            let mut features = Vec::with_capacity(artifact.features.len());
             for feature in &artifact.features {
-                let coefficient = coefficients.get(feature.as_str()).copied()?;
                 let column = input_table.column(feature)?;
-                value += coefficient * numeric_column_value(column, row_index)?;
+                features.push(numeric_column_value(column, row_index)?);
             }
-            Some(value)
+            predict_ml_features(artifact, &features)
         })
         .collect()
+}
+
+fn predict_ml_features(artifact: &RuntimeMlArtifact, features: &[f64]) -> Option<f64> {
+    if features.len() != artifact.features.len() {
+        return None;
+    }
+    match artifact.predictor.as_ref()? {
+        RuntimeMlPredictor::Linear => {
+            let coefficients = artifact
+                .features
+                .iter()
+                .map(|feature| {
+                    artifact
+                        .coefficients
+                        .iter()
+                        .find(|coefficient| coefficient.feature == *feature)
+                        .map(|coefficient| coefficient.value)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(artifact.intercept? + dot(&coefficients, features))
+        }
+        RuntimeMlPredictor::Mlp(predictor) => mlp_predict(predictor, features),
+    }
 }
 
 fn prediction_case_ids(input_table: &RuntimeTable) -> Vec<String> {
@@ -22542,10 +22729,12 @@ fn partition_ml_rows(
         .iter()
         .map(|index| dataset.rows[*index].clone())
         .collect();
+    let test_indices = indices[train_end..test_end].to_vec();
     MlPartition {
         train_rows,
         test_rows,
         train_indices,
+        test_indices,
     }
 }
 
@@ -22559,6 +22748,24 @@ fn ml_training_data_hash(dataset: &MlDataset, partition: &MlPartition) -> String
         partition.train_indices
     );
     for row in &partition.train_rows {
+        payload.push_str(&format!(
+            "features={:?};target={}\n",
+            row.features, row.target
+        ));
+    }
+    stable_hash_text(&payload)
+}
+
+fn ml_evaluation_data_hash(dataset: &MlDataset, partition: &MlPartition) -> String {
+    let mut payload = format!(
+        "target={}\nquantity={}\nunit={}\nfeatures={}\ntest_indices={:?}\n",
+        dataset.target_name,
+        dataset.target_quantity,
+        dataset.display_unit,
+        dataset.feature_names.join(","),
+        partition.test_indices
+    );
+    for row in &partition.test_rows {
         payload.push_str(&format!(
             "features={:?};target={}\n",
             row.features, row.target
@@ -22597,7 +22804,40 @@ fn ml_model_artifact_hash(artifact: &RuntimeMlArtifact) -> String {
         "training_data_hash={}\n",
         artifact.training_data_hash.as_deref().unwrap_or("")
     ));
+    payload.push_str(&format!(
+        "evaluation_source={};evaluation_data_hash={}\n",
+        artifact.evaluation_source.as_deref().unwrap_or(""),
+        artifact.evaluation_data_hash.as_deref().unwrap_or("")
+    ));
+    push_ml_predictor_hash_payload(&mut payload, artifact.predictor.as_ref());
     stable_hash_text(&payload)
+}
+
+fn push_ml_predictor_hash_payload(payload: &mut String, predictor: Option<&RuntimeMlPredictor>) {
+    match predictor {
+        Some(RuntimeMlPredictor::Linear) => payload.push_str("predictor=linear\n"),
+        Some(RuntimeMlPredictor::Mlp(predictor)) => {
+            payload.push_str("predictor=mlp\n");
+            payload.push_str(&format!(
+                "feature_means={:?};feature_scales={:?}\n",
+                predictor.feature_means, predictor.feature_scales
+            ));
+            for (index, layer) in predictor.hidden_layers.iter().enumerate() {
+                payload.push_str(&format!(
+                    "layer={index};weights={:?};biases={:?}\n",
+                    layer.weights, layer.biases
+                ));
+            }
+            payload.push_str(&format!(
+                "output_weights={:?};output_bias={};target_mean={};target_scale={}\n",
+                predictor.output_weights,
+                predictor.output_bias,
+                predictor.target_mean,
+                predictor.target_scale
+            ));
+        }
+        None => payload.push_str("predictor=unavailable\n"),
+    }
 }
 
 fn train_linear_model(
@@ -22678,6 +22918,7 @@ fn train_linear_model(
         rmse,
         mae,
         r2,
+        predictor: RuntimeMlPredictor::Linear,
     }
 }
 
@@ -22688,12 +22929,11 @@ fn train_mlp_model(
     test_rows: &[MlRow],
 ) -> MlTrainingResult {
     let feature_count = dataset.feature_names.len();
-    let hidden_count = info
-        .hidden_layers
-        .first()
-        .copied()
-        .unwrap_or(4)
-        .clamp(1, 16);
+    let hidden_sizes = if info.hidden_layers.is_empty() {
+        vec![4]
+    } else {
+        info.hidden_layers.clone()
+    };
     let standardization = standardization(train_rows, feature_count);
     let (target_mean, target_scale) = target_mean_scale(train_rows);
     let seed = info
@@ -22701,16 +22941,29 @@ fn train_mlp_model(
         .as_deref()
         .and_then(|seed| seed.parse::<u64>().ok())
         .unwrap_or(1);
-    let mut hidden_weights = (0..hidden_count)
-        .map(|hidden| {
-            (0..feature_count)
-                .map(|feature| deterministic_weight(seed, hidden, feature))
-                .collect::<Vec<_>>()
+    let mut previous_width = feature_count;
+    let mut hidden_layers = hidden_sizes
+        .iter()
+        .enumerate()
+        .map(|(layer_index, width)| {
+            let layer_seed =
+                seed.wrapping_add((layer_index as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let layer = RuntimeMlpLayer {
+                weights: (0..*width)
+                    .map(|neuron| {
+                        (0..previous_width)
+                            .map(|input| deterministic_weight(layer_seed, neuron, input))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect(),
+                biases: vec![0.0; *width],
+            };
+            previous_width = *width;
+            layer
         })
         .collect::<Vec<_>>();
-    let mut hidden_bias = vec![0.0; hidden_count];
-    let mut output_weights = (0..hidden_count)
-        .map(|hidden| deterministic_weight(seed.wrapping_add(17), hidden, 0))
+    let mut output_weights = (0..previous_width)
+        .map(|hidden| deterministic_weight(seed.wrapping_add(0xd1b5_4a32_d192_ed03), hidden, 0))
         .collect::<Vec<_>>();
     let mut output_bias = 0.0;
     let epochs = info.epochs.unwrap_or(240).max(1);
@@ -22721,66 +22974,88 @@ fn train_mlp_model(
     for epoch in 0..epochs {
         for row in train_rows {
             let features = standardized_features(row, &standardization);
-            let hidden = mlp_hidden(&features, &hidden_weights, &hidden_bias);
-            let predicted = output_bias + dot(&output_weights, &hidden);
+            let activations = mlp_hidden_activations(&features, &hidden_layers);
+            let output_activations = activations.last().unwrap_or(&features);
+            let predicted = output_bias + dot(&output_weights, output_activations);
             let expected = (row.target - target_mean) / target_scale;
             let error = predicted - expected;
             let previous_output_weights = output_weights.clone();
+            let previous_layers = hidden_layers.clone();
             output_bias -= learning_rate * error;
-            for hidden_index in 0..hidden_count {
-                output_weights[hidden_index] -= learning_rate * error * hidden[hidden_index];
+            for (weight, activation) in output_weights.iter_mut().zip(output_activations) {
+                *weight -= learning_rate * error * activation;
             }
-            for hidden_index in 0..hidden_count {
-                let hidden_delta = error
-                    * previous_output_weights[hidden_index]
-                    * (1.0 - hidden[hidden_index] * hidden[hidden_index]);
-                hidden_bias[hidden_index] -= learning_rate * hidden_delta;
-                for feature_index in 0..feature_count {
-                    hidden_weights[hidden_index][feature_index] -=
-                        learning_rate * hidden_delta * features[feature_index];
+            let mut deltas = output_activations
+                .iter()
+                .zip(previous_output_weights)
+                .map(|(activation, output_weight)| {
+                    error * output_weight * (1.0 - activation * activation)
+                })
+                .collect::<Vec<_>>();
+            for layer_index in (0..hidden_layers.len()).rev() {
+                let layer_inputs = if layer_index == 0 {
+                    &features
+                } else {
+                    &activations[layer_index - 1]
+                };
+                let previous_deltas = (layer_index > 0).then(|| {
+                    layer_inputs
+                        .iter()
+                        .enumerate()
+                        .map(|(input_index, activation)| {
+                            let downstream = deltas
+                                .iter()
+                                .enumerate()
+                                .map(|(neuron, delta)| {
+                                    delta
+                                        * previous_layers[layer_index].weights[neuron][input_index]
+                                })
+                                .sum::<f64>();
+                            downstream * (1.0 - activation * activation)
+                        })
+                        .collect::<Vec<_>>()
+                });
+                for (neuron, delta) in deltas.iter().copied().enumerate() {
+                    hidden_layers[layer_index].biases[neuron] -= learning_rate * delta;
+                    for (input_index, input) in layer_inputs.iter().copied().enumerate() {
+                        hidden_layers[layer_index].weights[neuron][input_index] -=
+                            learning_rate * delta * input;
+                    }
+                }
+                if let Some(previous_deltas) = previous_deltas {
+                    deltas = previous_deltas;
                 }
             }
         }
         if epoch == 0 || (epoch + 1) % checkpoint == 0 || epoch + 1 == epochs {
-            loss_history.push(mlp_rmse(
+            loss_history.push(mlp_training_rmse(
                 train_rows,
                 &standardization,
-                &hidden_weights,
-                &hidden_bias,
+                &hidden_layers,
                 &output_weights,
                 output_bias,
+                target_mean,
+                target_scale,
             ));
         }
     }
 
+    let predictor = RuntimeMlpPredictor {
+        feature_means: standardization.means.clone(),
+        feature_scales: standardization.scales.clone(),
+        hidden_layers,
+        output_weights,
+        output_bias,
+        target_mean,
+        target_scale,
+    };
     let predicted = test_rows
         .iter()
-        .map(|row| {
-            let features = standardized_features(row, &standardization);
-            let normalized = output_bias
-                + dot(
-                    &output_weights,
-                    &mlp_hidden(&features, &hidden_weights, &hidden_bias),
-                );
-            target_mean + normalized * target_scale
-        })
+        .filter_map(|row| mlp_predict(&predictor, &row.features))
         .collect::<Vec<_>>();
     let actual = test_rows.iter().map(|row| row.target).collect::<Vec<_>>();
     let (rmse, mae, r2) = regression_metrics(&actual, &predicted);
-    let coefficients = (0..feature_count)
-        .map(|feature_index| RuntimeMlCoefficient {
-            feature: dataset.feature_names[feature_index].clone(),
-            value: output_weights
-                .iter()
-                .enumerate()
-                .map(|(hidden_index, output_weight)| {
-                    hidden_weights[hidden_index][feature_index] * output_weight * target_scale
-                        / standardization.scales[feature_index]
-                })
-                .sum::<f64>(),
-        })
-        .collect::<Vec<_>>();
-    let intercept = target_mean + output_bias * target_scale;
+    let (coefficients, intercept) = mlp_local_linear_summary(&predictor, dataset);
 
     MlTrainingResult {
         status: "trained_mlp".to_owned(),
@@ -22792,6 +23067,7 @@ fn train_mlp_model(
         rmse,
         mae,
         r2,
+        predictor: RuntimeMlPredictor::Mlp(predictor),
     }
 }
 
@@ -22871,44 +23147,100 @@ fn linear_rmse(
     regression_metrics(&actual, &predicted).0
 }
 
-fn mlp_hidden(features: &[f64], weights: &[Vec<f64>], bias: &[f64]) -> Vec<f64> {
-    weights
-        .iter()
-        .enumerate()
-        .map(|(index, row)| (bias[index] + dot(row, features)).tanh())
-        .collect()
+fn mlp_hidden_activations(features: &[f64], hidden_layers: &[RuntimeMlpLayer]) -> Vec<Vec<f64>> {
+    let mut current = features.to_vec();
+    let mut activations = Vec::with_capacity(hidden_layers.len());
+    for layer in hidden_layers {
+        current = layer
+            .weights
+            .iter()
+            .zip(&layer.biases)
+            .map(|(weights, bias)| (bias + dot(weights, &current)).tanh())
+            .collect();
+        activations.push(current.clone());
+    }
+    activations
 }
 
-fn mlp_rmse(
+fn mlp_predict(predictor: &RuntimeMlpPredictor, features: &[f64]) -> Option<f64> {
+    if features.len() != predictor.feature_means.len()
+        || predictor.feature_means.len() != predictor.feature_scales.len()
+    {
+        return None;
+    }
+    let standardized = features
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            (value - predictor.feature_means[index]) / predictor.feature_scales[index]
+        })
+        .collect::<Vec<_>>();
+    let activations = mlp_hidden_activations(&standardized, &predictor.hidden_layers);
+    let output = activations.last().unwrap_or(&standardized);
+    (output.len() == predictor.output_weights.len()).then(|| {
+        predictor.target_mean
+            + (predictor.output_bias + dot(&predictor.output_weights, output))
+                * predictor.target_scale
+    })
+}
+
+fn mlp_training_rmse(
     rows: &[MlRow],
     standardization: &Standardization,
-    hidden_weights: &[Vec<f64>],
-    hidden_bias: &[f64],
+    hidden_layers: &[RuntimeMlpLayer],
     output_weights: &[f64],
     output_bias: f64,
+    target_mean: f64,
+    target_scale: f64,
 ) -> f64 {
     if rows.is_empty() {
         return 0.0;
     }
     let actual = rows
         .iter()
-        .map(|row| {
-            let (mean, scale) = target_mean_scale(rows);
-            (row.target - mean) / scale
-        })
+        .map(|row| (row.target - target_mean) / target_scale)
         .collect::<Vec<_>>();
     let predicted = rows
         .iter()
         .map(|row| {
             let features = standardized_features(row, standardization);
-            output_bias
-                + dot(
-                    output_weights,
-                    &mlp_hidden(&features, hidden_weights, hidden_bias),
-                )
+            let activations = mlp_hidden_activations(&features, hidden_layers);
+            output_bias + dot(output_weights, activations.last().unwrap_or(&features))
         })
         .collect::<Vec<_>>();
     regression_metrics(&actual, &predicted).0
+}
+
+fn mlp_local_linear_summary(
+    predictor: &RuntimeMlpPredictor,
+    dataset: &MlDataset,
+) -> (Vec<RuntimeMlCoefficient>, f64) {
+    let baseline = predictor.feature_means.clone();
+    let baseline_prediction = mlp_predict(predictor, &baseline).unwrap_or(predictor.target_mean);
+    let coefficients = baseline
+        .iter()
+        .enumerate()
+        .map(|(feature_index, value)| {
+            let step = predictor.feature_scales[feature_index].abs().max(1.0) * 1e-6;
+            let mut lower = baseline.clone();
+            let mut upper = baseline.clone();
+            lower[feature_index] = value - step;
+            upper[feature_index] = value + step;
+            let lower_value = mlp_predict(predictor, &lower).unwrap_or(baseline_prediction);
+            let upper_value = mlp_predict(predictor, &upper).unwrap_or(baseline_prediction);
+            RuntimeMlCoefficient {
+                feature: dataset.feature_names[feature_index].clone(),
+                value: (upper_value - lower_value) / (2.0 * step),
+            }
+        })
+        .collect::<Vec<_>>();
+    let intercept = baseline_prediction
+        - coefficients
+            .iter()
+            .zip(&baseline)
+            .map(|(coefficient, value)| coefficient.value * value)
+            .sum::<f64>();
+    (coefficients, intercept)
 }
 
 fn deterministic_weight(seed: u64, row: usize, column: usize) -> f64 {
@@ -22954,6 +23286,11 @@ fn model_card_text(
     artifact: &RuntimeMlArtifact,
     dataset: &MlDataset,
 ) -> String {
+    let coefficient_label = if info.kind == "MlpModel" {
+        "local_feature_sensitivities"
+    } else {
+        "coefficients"
+    };
     let coefficient_summary = artifact
         .coefficients
         .iter()
@@ -22974,7 +23311,7 @@ fn model_card_text(
         _ => "loss unavailable".to_owned(),
     };
     format!(
-        "{} {}: target={}, target_quantity={}, target_unit={}, features=[{}], rows={}, train={}, test={}, split_strategy={}, split_seed={}, declared_seed={}, rmse={} {}, mae={} {}, r2={}, {}, coefficients=[{}], training_data_hash={}, model_artifact_hash={}",
+        "{} {}: target={}, target_quantity={}, target_unit={}, features=[{}], rows={}, train={}, test={}, split_strategy={}, split_seed={}, declared_seed={}, rmse={} {}, mae={} {}, r2={}, {}, {}=[{}], training_data_hash={}, evaluation_source={}, evaluation_data_hash={}, model_artifact_hash={}",
         info.binding,
         info.algorithm.as_deref().unwrap_or(info.kind.as_str()),
         dataset.target_name,
@@ -22993,8 +23330,14 @@ fn model_card_text(
         dataset.display_unit,
         format_number(artifact.r2.unwrap_or(0.0)),
         loss_summary,
+        coefficient_label,
         coefficient_summary,
         artifact.training_data_hash.as_deref().unwrap_or("not_available"),
+        artifact.evaluation_source.as_deref().unwrap_or("not_available"),
+        artifact
+            .evaluation_data_hash
+            .as_deref()
+            .unwrap_or("not_available"),
         artifact.model_artifact_hash.as_deref().unwrap_or("not_available")
     )
 }
@@ -27553,6 +27896,16 @@ with {
             .iter()
             .find(|artifact| artifact.kind == "TrainTestSplit")
             .unwrap();
+        let regression_eval = runtime
+            .ml_artifacts
+            .iter()
+            .find(|artifact| artifact.binding == "reg_eval")
+            .unwrap();
+        let mlp_eval = runtime
+            .ml_artifacts
+            .iter()
+            .find(|artifact| artifact.binding == "mlp_eval")
+            .unwrap();
         assert_eq!(regression.status, "trained_linear");
         assert_eq!(mlp.status, "trained_mlp");
         assert_eq!(split.split_strategy.as_deref(), Some("seeded_shuffle"));
@@ -27564,6 +27917,14 @@ with {
         assert_eq!(mlp.split_strategy, split.split_strategy);
         assert_eq!(mlp.split_seed, split.split_seed);
         assert_eq!(mlp.seed.as_deref(), Some("7"));
+        assert_eq!(regression_eval.status, "evaluated_held_out");
+        assert_eq!(mlp_eval.status, "evaluated_held_out");
+        assert_eq!(regression_eval.evaluation_source.as_deref(), Some("split"));
+        assert_eq!(
+            regression_eval.evaluation_data_hash,
+            split.evaluation_data_hash
+        );
+        assert_eq!(mlp_eval.evaluation_data_hash, split.evaluation_data_hash);
         assert_eq!(regression.coefficients.len(), 3);
         assert_eq!(mlp.coefficients.len(), 3);
         assert!(regression.intercept.is_some());
@@ -27617,6 +27978,147 @@ with {
     }
 
     #[test]
+    fn evaluates_requested_split_and_uses_exact_multilayer_mlp_predictions() {
+        let source_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("examples/internal/05_data_driven_modeling/main.eng");
+        let source = std::fs::read_to_string(&source_path)
+            .unwrap()
+            .replace(
+                "split = train_test_split(Q_coil, target=Q_coil, features=[T_supply, T_return, m_dot], test=0.5, seed=7)",
+                "training_split = train_test_split(Q_coil, target=Q_coil, features=[T_supply, T_return, m_dot], test=0.5, seed=7)\nevaluation_split = train_test_split(Q_coil, target=Q_coil, features=[T_supply, T_return, m_dot], test=0.5, seed=8)",
+            )
+            .replace("regression(split,", "regression(training_split,")
+            .replace("mlp(split,", "mlp(training_split,")
+            .replace(
+                "evaluate(reg_model, split=split)",
+                "evaluate(reg_model, split=evaluation_split)",
+            )
+            .replace(
+                "evaluate(mlp_model, split=split)",
+                "evaluate(mlp_model, split=evaluation_split)",
+            )
+            .replace("leakage_lint(split)", "leakage_lint(training_split)");
+        let report = check_source(&source_path, &source, &CheckOptions::default());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let runtime = materialize_runtime_data(&report, &source);
+
+        let training_split = runtime
+            .ml_artifacts
+            .iter()
+            .find(|artifact| artifact.binding == "training_split")
+            .unwrap();
+        let evaluation_split = runtime
+            .ml_artifacts
+            .iter()
+            .find(|artifact| artifact.binding == "evaluation_split")
+            .unwrap();
+        let regression = runtime
+            .ml_artifacts
+            .iter()
+            .find(|artifact| artifact.binding == "reg_model")
+            .unwrap();
+        let regression_eval = runtime
+            .ml_artifacts
+            .iter()
+            .find(|artifact| artifact.binding == "reg_eval")
+            .unwrap();
+        let mlp = runtime
+            .ml_artifacts
+            .iter()
+            .find(|artifact| artifact.binding == "mlp_model")
+            .unwrap();
+
+        assert_ne!(
+            training_split.evaluation_data_hash,
+            evaluation_split.evaluation_data_hash
+        );
+        assert_eq!(regression.split_seed.as_deref(), Some("7"));
+        assert_eq!(regression_eval.status, "evaluated_held_out");
+        assert_eq!(regression_eval.split_seed.as_deref(), Some("8"));
+        assert_eq!(
+            regression_eval.evaluation_source.as_deref(),
+            Some("evaluation_split")
+        );
+        assert_eq!(
+            regression_eval.evaluation_data_hash,
+            evaluation_split.evaluation_data_hash
+        );
+        assert_ne!(
+            regression_eval.evaluation_data_hash,
+            regression.evaluation_data_hash
+        );
+
+        let dataset = ml_dataset(
+            "Q_coil",
+            Some("Q_coil"),
+            &[
+                "T_supply".to_owned(),
+                "T_return".to_owned(),
+                "m_dot".to_owned(),
+            ],
+            &runtime.time_series,
+            &runtime.tables,
+        )
+        .unwrap();
+        let evaluation_partition = partition_ml_rows(&dataset, 4, 4, Some(8));
+        assert_eq!(regression_eval.parity_points.len(), 4);
+        for (point, row) in regression_eval
+            .parity_points
+            .iter()
+            .zip(&evaluation_partition.test_rows)
+        {
+            let expected = predict_ml_features(regression, &row.features).unwrap();
+            assert!((point.x - row.target).abs() < 1e-9);
+            assert!((point.y - expected).abs() < 1e-9);
+        }
+
+        let RuntimeMlPredictor::Mlp(predictor) = mlp.predictor.as_ref().unwrap() else {
+            panic!("expected a native MLP predictor");
+        };
+        assert_eq!(predictor.hidden_layers.len(), 2);
+        assert_eq!(predictor.hidden_layers[0].biases.len(), 4);
+        assert_eq!(predictor.hidden_layers[1].biases.len(), 5);
+        let input_table = runtime
+            .tables
+            .iter()
+            .find(|table| table.binding == "sensor")
+            .unwrap();
+        let prediction_table = runtime
+            .tables
+            .iter()
+            .find(|table| table.binding == "mlp_predictions")
+            .unwrap();
+        let prediction_column = prediction_table
+            .columns
+            .iter()
+            .find(|column| column.name == "predicted_q_coil")
+            .unwrap();
+        let mut differs_from_linear_summary = false;
+        for row_index in 0..input_table.row_count {
+            let features = mlp
+                .features
+                .iter()
+                .map(|feature| {
+                    numeric_column_value(input_table.column(feature).unwrap(), row_index).unwrap()
+                })
+                .collect::<Vec<_>>();
+            let expected = mlp_predict(predictor, &features).unwrap();
+            let observed = numeric_column_value(prediction_column, row_index).unwrap();
+            assert!((observed - expected).abs() < 1e-9);
+            let linear_summary = mlp.intercept.unwrap()
+                + mlp
+                    .coefficients
+                    .iter()
+                    .zip(&features)
+                    .map(|(coefficient, feature)| coefficient.value * feature)
+                    .sum::<f64>();
+            differs_from_linear_summary |= (observed - linear_summary).abs() > 1e-6;
+        }
+        assert!(differs_from_linear_summary);
+    }
+
+    #[test]
     fn seeded_ml_partition_is_reproducible_and_changes_training_rows() {
         let dataset = MlDataset {
             feature_names: vec!["x".to_owned()],
@@ -27641,6 +28143,7 @@ with {
         assert_eq!(ordered.train_indices, (0..9).collect::<Vec<_>>());
         assert_eq!(first.train_rows.len(), 9);
         assert_eq!(first.test_rows.len(), 3);
+        assert_eq!(ordered.test_indices, (9..12).collect::<Vec<_>>());
         assert_ne!(
             ml_training_data_hash(&dataset, &first),
             ml_training_data_hash(&dataset, &changed)

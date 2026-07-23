@@ -8350,11 +8350,12 @@ fn model_artifact_field_semantic_type(
     typed_bindings: &[TypedBinding],
 ) -> Option<SemanticType> {
     let (binding_name, field) = expression.trim().split_once('.')?;
-    let has_model = typed_bindings.iter().any(|binding| {
+    let has_model_artifact = typed_bindings.iter().any(|binding| {
         binding.name == binding_name.trim()
-            && binding.semantic_type.quantity_kind.starts_with("Model[")
+            && (binding.semantic_type.quantity_kind.starts_with("Model[")
+                || binding.semantic_type.quantity_kind == "ModelMetrics")
     });
-    if !has_model {
+    if !has_model_artifact {
         return None;
     }
     match field.trim() {
@@ -8375,6 +8376,8 @@ fn model_artifact_field_semantic_type(
         | "split_seed"
         | "model_card"
         | "training_data_hash"
+        | "evaluation_source"
+        | "evaluation_data_hash"
         | "model_artifact_hash" => semantic_type("String", ""),
         _ => None,
     }

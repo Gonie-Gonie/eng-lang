@@ -2,7 +2,7 @@
 # status: internal
 # purpose: compiler/runtime-recognized data-driven modeling forms, model-card contracts, and review artifacts.
 #
-# v1.2 implements these forms as compiler/runtime-recognized fast bindings:
+# v1.3 implements these forms as compiler/runtime-recognized fast bindings:
 #
 #   split = train_test_split(Q, target=Q, features=[...], test=0.5, seed=7)
 #   model = regression(split, algorithm=linear)
@@ -11,10 +11,12 @@
 #   card = model_card(model)
 #   lint = leakage_lint(split)
 #
-# The compiler validates source order/type and the required v1.2 arguments:
+# The compiler validates source order/type and the required v1.3 arguments:
 # target, features, test fraction, supported algorithm, hidden layers, epochs,
-# and integer seeds. Runtime artifacts include target quantity/unit, metrics,
-# residual point counts, training data hashes, and model artifact hashes.
+# integer seeds, and a bounded 1-4 layer/1-64 neuron native MLP shape. Runtime
+# evaluation executes the requested held-out split, prediction reuses the
+# trained predictor, and artifacts include target quantity/unit, metrics,
+# residual point counts, training/evaluation data hashes, and model hashes.
 #
 # This file is intentionally declarative documentation for the portable stdlib.
 # Import/package execution is a later milestone.

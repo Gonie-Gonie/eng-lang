@@ -13,7 +13,8 @@ Language features shown:
 - typed CSV schema with DateTime index and constraints
 - TimeSeries HeatRate derivation from promoted columns
 - train_test_split(...) with target, feature list, test fraction, and seed
-- regression(...), mlp(...), evaluate(...), model_card(...), leakage_lint(...)
+- regression(...), multilayer mlp(...), executable evaluate(...), model_card(...), leakage_lint(...)
+- exact native MLP prediction-table inference from the trained network state
 - parity and residual plot commands with with { title = ... }
 ```
 
@@ -38,7 +39,7 @@ Limitations:
 
 ```text
 - deterministic small-sample modeling artifact path, not a production ML stack
-- linear regression and small MLP metadata/training path only
+- linear regression and bounded 1-4 layer native MLP training/inference only
 - feature engineering, model persistence, and broad estimator selection are deferred
 ```
 

@@ -125,7 +125,9 @@ and next cleanup action.
   `predict ... using ...` artifacts; the broader `eng.ml`
   track remains internal.
 - Main internal: executable seeded or ordered train/test partitions,
-  deterministic metrics, model specs/cards, effective split strategy/seed,
+  deterministic metrics recomputed over requested held-out partitions,
+  bounded native multilayer MLP training/inference, model specs/cards,
+  effective split strategy/seed, separate training/evaluation row hashes,
   target quantity/unit, prediction manifests with confidence-column metadata,
   selected-training-row/model/prediction hashes, parity plots, residual plots, diagnostics,
   and normalized model/model-card/metric/prediction ReviewDocument runtime

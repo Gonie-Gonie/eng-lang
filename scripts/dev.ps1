@@ -1154,6 +1154,8 @@ function Invoke-WorkflowsTest {
             Assert-ArtifactNumber @($RuntimeModel.runtime_result.coefficients).Count 6 "Workflow 02 runtime model coefficient count"
             Assert-Artifact ([double]$RuntimeModel.runtime_result.metrics.rmse -gt 0) "Workflow 02 runtime model must expose computed RMSE"
             Assert-Artifact ([string]$RuntimeModel.runtime_result.training_data_hash -match "^[0-9a-f]{16,64}$") "Workflow 02 runtime model must expose a deterministic training hash"
+            Assert-ArtifactValue $RuntimeModel.runtime_result.evaluation_source "case_result_collection" "Workflow 02 runtime model evaluation source"
+            Assert-Artifact ([string]$RuntimeModel.runtime_result.evaluation_data_hash -match "^[0-9a-f]{16,64}$") "Workflow 02 runtime model must expose a deterministic evaluation hash"
             Assert-Artifact ([string]$RuntimeModel.runtime_result.model_artifact_hash -match "^[0-9a-f]{16,64}$") "Workflow 02 runtime model must expose a deterministic model hash"
 
             $RuntimeModelCard = @($RuntimeModelRows | Where-Object {
@@ -1164,13 +1166,17 @@ function Invoke-WorkflowsTest {
             Assert-ArtifactValue $RuntimeModelCard.runtime_result.status "documented" "Workflow 02 runtime model-card status"
             Assert-Artifact ([string]$RuntimeModelCard.runtime_result.model_card -like "*target=annual_electricity*") "Workflow 02 runtime model card must expose the native model summary"
             Assert-Artifact ([string]$RuntimeModelCard.runtime_result.model_card -like "*split_strategy=seeded_shuffle, split_seed=7, declared_seed=7*") "Workflow 02 runtime model card must expose declared and effective split seeds"
+            Assert-Artifact ([string]$RuntimeModelCard.runtime_result.model_card -like "*evaluation_source=case_result_collection, evaluation_data_hash=*") "Workflow 02 runtime model card must expose held-out evaluation evidence"
 
             $RuntimeModelMetrics = @($RuntimeModelRows | Where-Object {
                 [string]$_.name -eq "model_metrics" -and
                 [string]$_.runtime_result.provenance -eq "runtime_model_metrics"
             }) | Select-Object -First 1
             Assert-Artifact ($null -ne $RuntimeModelMetrics) "Workflow 02 ReviewDocument missing native model-metrics runtime result"
-            Assert-ArtifactValue $RuntimeModelMetrics.runtime_result.status "evaluated" "Workflow 02 runtime model-metrics status"
+            Assert-ArtifactValue $RuntimeModelMetrics.runtime_result.status "evaluated_held_out" "Workflow 02 runtime model-metrics status"
+            Assert-ArtifactValue $RuntimeModelMetrics.runtime_result.test_count 2 "Workflow 02 runtime model-metrics test count"
+            Assert-ArtifactValue $RuntimeModelMetrics.runtime_result.evaluation_source "case_result_collection" "Workflow 02 runtime model-metrics evaluation source"
+            Assert-ArtifactValue $RuntimeModelMetrics.runtime_result.evaluation_data_hash ([string]$RuntimeModel.runtime_result.evaluation_data_hash) "Workflow 02 runtime model-metrics evaluation hash"
 
             $RuntimePrediction = @($RuntimeModelRows | Where-Object {
                 [string]$_.name -eq "predictions" -and

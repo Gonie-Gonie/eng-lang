@@ -394,6 +394,8 @@
         "target_quantity",
         "target_unit",
         "training_data_hash",
+        "evaluation_source",
+        "evaluation_data_hash",
         "model_artifact_hash",
         "status",
         "line"
@@ -430,6 +432,18 @@
           "type": "string"
         },
         "training_data_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evaluation_source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evaluation_data_hash": {
           "type": [
             "string",
             "null"

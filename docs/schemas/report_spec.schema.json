@@ -222,6 +222,9 @@
         "algorithm",
         "test_fraction",
         "seed",
+        "declared_seed",
+        "split_strategy",
+        "split_seed",
         "hidden_layers",
         "epochs",
         "status",
@@ -236,6 +239,8 @@
         "intercept",
         "loss_history",
         "training_data_hash",
+        "evaluation_source",
+        "evaluation_data_hash",
         "model_artifact_hash",
         "model_card",
         "expression",
@@ -255,6 +260,9 @@
         "algorithm": { "type": ["string", "null"] },
         "test_fraction": { "type": ["string", "null"] },
         "seed": { "type": ["string", "null"] },
+        "declared_seed": { "type": ["string", "null"] },
+        "split_strategy": { "type": ["string", "null"] },
+        "split_seed": { "type": ["string", "null"] },
         "hidden_layers": {
           "type": "array",
           "items": { "type": "integer", "minimum": 1 }
@@ -281,6 +289,8 @@
           "items": { "type": "number" }
         },
         "training_data_hash": { "type": ["string", "null"] },
+        "evaluation_source": { "type": ["string", "null"] },
+        "evaluation_data_hash": { "type": ["string", "null"] },
         "model_artifact_hash": { "type": ["string", "null"] },
         "model_card": { "type": ["string", "null"] },
         "expression": { "type": "string" },

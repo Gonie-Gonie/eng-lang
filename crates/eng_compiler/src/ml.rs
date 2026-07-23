@@ -3,6 +3,9 @@ use crate::semantic::{TypedBinding, WhereBlockInfo, WithBlockInfo, WithOptionInf
 use crate::source::SourceSpan;
 use crate::Diagnostic;
 
+const MAX_MLP_HIDDEN_LAYERS: usize = 4;
+const MAX_MLP_HIDDEN_WIDTH: usize = 64;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MlArgumentInfo {
     pub name: String,
@@ -749,7 +752,23 @@ fn validate_mlp_arguments(info: &MlInfo, diagnostics: &mut Vec<Diagnostic>) {
     let seed_span = argument(&info.arguments, &["seed"]).map(|argument| argument.value_span);
 
     match info.hidden_value.as_deref() {
-        Some(value) if valid_positive_usize_list(value) => {}
+        Some(value)
+            if valid_positive_usize_list(value)
+                && info.hidden_layers.len() <= MAX_MLP_HIDDEN_LAYERS
+                && info
+                    .hidden_layers
+                    .iter()
+                    .all(|width| *width <= MAX_MLP_HIDDEN_WIDTH) => {}
+        Some(value) if valid_positive_usize_list(value) => diagnostics.push(anchor_ml_diagnostic(
+            Diagnostic::error(
+                "E-ML-ARGS-003",
+                hidden_line,
+                &format!("`hidden={value}` exceeds the native MLP shape limit."),
+                Some("Use at most four hidden layers with no more than 64 neurons per layer."),
+            ),
+            hidden_span,
+            info.expression_span,
+        )),
         Some(value) => diagnostics.push(anchor_ml_diagnostic(
             Diagnostic::error(
                 "E-ML-ARGS-002",
