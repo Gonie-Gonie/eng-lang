@@ -9,6 +9,9 @@ rules.
 - `Bool`, `Int`, `Float`, `Number`, and `String` are scalar values.
 - `Date` is a Gregorian calendar scalar created by
   `date(year, month, day)`. Its runtime representation is `YYYY-MM-DD`.
+- `DateTime` uses a zoned second-precision ISO value such as
+  `2024-02-29T00:30:00Z` or `2024-02-29T09:30:00+09:00` at table and Args
+  boundaries.
 - `Quantity [unit]` annotations attach engineering quantity and source unit to a
   binding, schema column, state, input, parameter, or output.
 - `Optional[T]` is used for nullable config/schema fields where the surrounding

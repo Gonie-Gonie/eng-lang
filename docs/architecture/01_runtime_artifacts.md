@@ -512,6 +512,10 @@ conditions. Predicate operands are typed against the source schema before
 execution. Runtime comparisons normalize compatible numeric units, resolve
 Args and native Date values, treat missing cells as false for ordinary
 comparisons, and exclude invalid Date/DateTime cells.
+Compiler checking validates quoted temporal operands and resolved dynamic or
+bound `date(...)` values before this runtime path. Runtime imports the same
+exact Gregorian and zoned second-precision parser, so compiler and execution
+cannot interpret the same timestamp under different format rules.
 
 `review.json` is produced by `eng check --review` and by saved `eng run`
 artifacts. The `plot_manifest` section declares the runtime plot manifest

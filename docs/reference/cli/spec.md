@@ -80,6 +80,7 @@ E-CONFIG-TYPE-MISMATCH config field type does not match the schema
 E-CONFIG-NULL-NOT-OPTIONAL config field is null but schema field is not Optional[T] or T?
 E-TABLE-UNKNOWN-COLUMN table filter predicate references a column outside the promoted schema
 E-TABLE-PREDICATE-TYPE table filter predicate compares a schema column with an incompatible value
+E-TABLE-PREDICATE-VALUE table filter predicate contains an invalid Date or zoned DateTime value
 E-TABLE-PREDICATE-UNSUPPORTED table filter condition is outside the executable predicate grammar
 E-TABLE-JOIN-KEY-MISMATCH join key does not compare columns from the joined tables
 E-TABLE-SCHEMA-MISMATCH table join key columns have incompatible schema types
@@ -609,6 +610,8 @@ Bool/Boolean         true/false, yes/no, on/off, 1/0 -> true/false
 Int/Integer          whole-number signed integer
 Count/usize/u32/u64  non-negative whole-number count
 Float/Number         finite numeric value
+Date                 exact valid Gregorian YYYY-MM-DD
+DateTime             zoned YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DDTHH:MM:SS+HH:MM
 Duration             s, min, h -> normalized seconds such as `600 s`
 Registry quantity    compatible unit literal -> declared/default display unit
 ```
@@ -620,7 +623,8 @@ without an explicit annotation require a unit-bearing CLI value and normalize
 to the quantity's canonical unit. Dimensionless quantities and Duration retain
 their unambiguous bare-value behavior. Incompatible units produce
 `E-ARGS-TYPE-001`; incompatible declaration annotations produce
-`E-ARGS-UNIT-001`.
+`E-ARGS-UNIT-001`. Date and DateTime defaults and overrides use the same
+calendar and zoned-timestamp validators as table execution.
 
 ```bat
 eng.exe run examples\official\01_csv_plot\main.eng --save-artifacts --input data/sensor.csv

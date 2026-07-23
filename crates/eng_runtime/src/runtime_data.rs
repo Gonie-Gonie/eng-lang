@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use eng_compiler::{
     all_quantity_completions, all_unit_infos, format_gregorian_date, normalize_unit,
-    parse_numeric_literal, parse_percentile_fraction, rmse_operands, timeseries_statistic_operands,
-    CheckReport, SchemaColumn, SchemaInfo, BEHAVIOR_GRAPH_EXECUTED, BEHAVIOR_GRAPH_NOT_EXECUTED,
+    parse_gregorian_date, parse_numeric_literal, parse_percentile_fraction,
+    parse_zoned_datetime_seconds, rmse_operands, timeseries_statistic_operands, CheckReport,
+    SchemaColumn, SchemaInfo, BEHAVIOR_GRAPH_EXECUTED, BEHAVIOR_GRAPH_NOT_EXECUTED,
     BEHAVIOR_IDENTITY_RUNTIME, BEHAVIOR_RELATIONSHIP_EXECUTED,
     BEHAVIOR_RUNTIME_DIAGNOSTICS_AVAILABLE, BEHAVIOR_SOLUTION_NOT_EXECUTED,
     BEHAVIOR_STATUS_DECLARED, BEHAVIOR_STATUS_EXECUTED, BEHAVIOR_STATUS_NOT_DECLARED,
@@ -23529,13 +23530,7 @@ fn runtime_temporal_cell_is_valid(type_name: &str, value: &str) -> bool {
 
 fn runtime_date_value(value: &str) -> Option<&str> {
     let value = value.trim();
-    let mut parts = value.split('-');
-    let year = parts.next()?.parse::<i64>().ok()?;
-    let month = parts.next()?.parse::<i64>().ok()?;
-    let day = parts.next()?.parse::<i64>().ok()?;
-    (parts.next().is_none()
-        && format_gregorian_date(year, month, day).is_ok_and(|formatted| formatted == value))
-    .then_some(value)
+    parse_gregorian_date(value).map(|_| value)
 }
 
 fn time_series_quantity(quantity_kind: &str) -> Option<(String, String)> {
@@ -23577,36 +23572,7 @@ fn parse_csv_line(line: &str) -> Vec<String> {
 }
 
 fn parse_utc_timestamp_seconds(value: &str) -> Option<i64> {
-    let (date, time_with_zone) = value.trim().split_once('T')?;
-    let mut date_parts = date.split('-');
-    let year = date_parts.next()?.parse::<i32>().ok()?;
-    let month = date_parts.next()?.parse::<u32>().ok()?;
-    let day = date_parts.next()?.parse::<u32>().ok()?;
-    if date_parts.next().is_some()
-        || format_gregorian_date(i64::from(year), i64::from(month), i64::from(day))
-            .ok()
-            .as_deref()
-            != Some(date)
-    {
-        return None;
-    }
-    let (time, offset_seconds) = split_time_and_utc_offset(time_with_zone)?;
-    let mut time_parts = time.split(':');
-    let hour = time_parts.next()?.parse::<u32>().ok()?;
-    let minute = time_parts.next()?.parse::<u32>().ok()?;
-    let second = time_parts.next()?.parse::<u32>().ok()?;
-    if time_parts.next().is_some()
-        || !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || hour > 23
-        || minute > 59
-        || second > 59
-    {
-        return None;
-    }
-    let local_seconds =
-        days_from_civil(year, month, day) * 86_400 + i64::from(hour * 3600 + minute * 60 + second);
-    Some(local_seconds - offset_seconds)
+    parse_zoned_datetime_seconds(value)
 }
 
 fn first_timestamp_utc_offset_seconds(column: &RuntimeColumn) -> Option<i64> {
@@ -28352,6 +28318,14 @@ with {
 
         assert_eq!(next - start, 3600);
         assert_eq!(start, utc);
+        for invalid in [
+            "2024-02-30T00:00:00Z",
+            "2024-01-01T24:00:00Z",
+            "2024-01-01T0:00:00Z",
+            "2024-01-01T00:00:00",
+        ] {
+            assert_eq!(parse_utc_timestamp_seconds(invalid), None, "{invalid}");
+        }
     }
 
     #[test]

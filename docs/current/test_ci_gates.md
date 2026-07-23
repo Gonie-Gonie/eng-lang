@@ -150,9 +150,12 @@ syntax:
   preserve Bool/Date/DateTime CSV cells without numeric coercion. Typed
   comparison regressions cover unresolved values, incompatible types/units,
   Bool equality, numeric equality, quantity-unit conversion, missing-cell
-  exclusion, bound Date values, and invalid temporal-cell exclusion.
+  exclusion, bound Date values, invalid temporal-cell exclusion, invalid
+  quoted and resolved temporal operands, exact RHS spans, and strict zoned
+  timestamp forms shared by compiler and runtime.
 - Focused `native_date` compiler/runtime/LSP tests cover Gregorian leap
-  rules, fast/explicit/`const`/alias typing, Args override validation,
+  rules, fast/explicit/`const`/alias typing, Date/DateTime Args normalization,
+  Args override validation,
   ISO print and artifact values, object-store links, shadowing, and exact UTF-16
   diagnostic ranges.
 - `runtime/config_optional_fields.eng` covers typed JSON config promotion with

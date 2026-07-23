@@ -229,6 +229,8 @@ args {
     enabled: Bool = true
     count: Count = 3
     gain: Float = 1.0
+    start_date: Date = "2024-02-29"
+    observed_at: DateTime = "2024-02-29T09:30:00+09:00"
     window: Duration = 10 min
     power: HeatRate [kW] = 5 kW
     ambient: AbsoluteTemperature [degC] = 20 degC
@@ -246,6 +248,8 @@ Supported argument types include:
 | `Bool` | `true` | `--enabled true` |
 | `Int` / `Integer` / `Count` | `3` | `--count 12` |
 | `Float` / `Number` | `1.0` | `--gain 1.25` |
+| `Date` | `"2024-02-29"` | `--start_date 2024-03-01` |
+| `DateTime` | `"2024-02-29T09:30:00+09:00"` | `--observed_at 2024-02-29T00:30:00Z` |
 | `Duration` | `10 min` | `--window 30 s` |
 | Registry quantity | `5 kW` | `--power "750 W"` |
 
@@ -256,6 +260,10 @@ native scalar expressions, format fields, and uncertainty constructors. A bare
 physical quantity CLI value is accepted only when the field declares an
 explicit `[unit]`. `Secret[T]` values are recorded as `<redacted>` with
 `redacted: true`; the inner `T` controls argument normalization.
+`Date` requires an exact valid Gregorian `YYYY-MM-DD` value. `DateTime`
+requires zoned second-precision `YYYY-MM-DDTHH:MM:SSZ` or
+`YYYY-MM-DDTHH:MM:SS+HH:MM`; invalid defaults and CLI overrides report
+`E-ARGS-TYPE-001` instead of reaching execution as unmatched text.
 
 ## Path Helpers And Exists
 
@@ -518,6 +526,13 @@ finite literals or quantity-compatible Args, and temporal columns accept ISO
 values, temporal Args, or a direct/bound `date(year, month, day)` value. An
 unresolved binding or unsupported value expression is rejected instead of
 being compared as source text.
+
+Quoted temporal values are validated during checking with the same
+compiler-owned Gregorian and zoned timestamp parser used by runtime. Invalid
+calendar dates, times, or missing/malformed zones report
+`E-TABLE-PREDICATE-VALUE` on the exact right-hand operand. A direct or bound
+`date(...)` whose Int binding or resolved Args value produces an invalid date
+uses the same diagnostic instead of silently selecting zero rows.
 
 Numeric predicates compare canonical values, so compatible units such as
 `1 kW` and `1000 W` are equal. A missing cell never satisfies an ordinary

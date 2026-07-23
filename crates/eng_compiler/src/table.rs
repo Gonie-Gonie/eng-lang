@@ -1,8 +1,13 @@
+use std::ops::Range;
+
 use crate::ast::{AstItem, FastBinding};
 use crate::parser::ParsedProgram;
 use crate::quantities::parse_numeric_literal;
 use crate::semantic::{unit_compatible_with_quantity, SemanticProgram};
-use crate::{Diagnostic, SchemaColumn, SourceSpan};
+use crate::{
+    format_gregorian_date, parse_gregorian_date, parse_zoned_datetime_seconds, Diagnostic,
+    GregorianDateError, SchemaColumn, SourceSpan,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TablePredicatePlan {
@@ -424,6 +429,11 @@ fn predicates_for_owner(
                 source_table,
                 expression: &predicate.expression,
                 expression_span: predicate.span,
+                value_spans: predicate_comparison_value_ranges(&predicate.expression)
+                    .into_iter()
+                    .filter_map(|range| predicate_relative_span(predicate.span, range))
+                    .collect(),
+                next_value_span: 0,
                 line: predicate.line,
                 diagnostics,
             };
@@ -861,6 +871,68 @@ fn parse_table_predicate_plan_inner(expression: &str) -> Option<TablePredicatePl
     }
 }
 
+fn predicate_comparison_value_ranges(expression: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    collect_predicate_comparison_value_ranges(expression, expression, &mut ranges);
+    ranges
+}
+
+fn collect_predicate_comparison_value_ranges(
+    root: &str,
+    expression: &str,
+    ranges: &mut Vec<Range<usize>>,
+) {
+    let expression = strip_outer_predicate_parentheses(expression.trim());
+    let or_parts = split_logical_expression(expression, "or");
+    if or_parts.len() > 1 {
+        for part in or_parts {
+            collect_predicate_comparison_value_ranges(root, part, ranges);
+        }
+        return;
+    }
+    let and_parts = split_logical_expression(expression, "and");
+    if and_parts.len() > 1 {
+        for part in and_parts {
+            collect_predicate_comparison_value_ranges(root, part, ranges);
+        }
+        return;
+    }
+    if logical_keyword_at(expression, 0, "not") {
+        collect_predicate_comparison_value_ranges(root, expression["not".len()..].trim(), ranges);
+        return;
+    }
+    if split_logical_expression(expression, "is").len() == 2 {
+        return;
+    }
+    let Some((index, operator)) = top_level_predicate_comparison(expression) else {
+        return;
+    };
+    let value = expression[index + operator.len()..].trim();
+    if let Some(range) = predicate_subslice_range(root, value) {
+        ranges.push(range);
+    }
+}
+
+fn predicate_subslice_range(root: &str, subslice: &str) -> Option<Range<usize>> {
+    let start = (subslice.as_ptr() as usize).checked_sub(root.as_ptr() as usize)?;
+    let end = start.checked_add(subslice.len())?;
+    (end <= root.len() && root.is_char_boundary(start) && root.is_char_boundary(end))
+        .then_some(start..end)
+}
+
+fn predicate_relative_span(parent: SourceSpan, range: Range<usize>) -> Option<SourceSpan> {
+    if range.start > range.end {
+        return None;
+    }
+    Some(SourceSpan::new_in_source(
+        parent.source_id,
+        parent.start.checked_add(range.start)?,
+        parent.start.checked_add(range.end)?,
+        parent.line,
+        parent.column.checked_add(range.start)?,
+    ))
+}
+
 fn predicate_delimiters_balanced(expression: &str) -> bool {
     let mut delimiters = Vec::new();
     let mut in_string = false;
@@ -1012,8 +1084,22 @@ struct PredicateValidationContext<'a> {
     source_table: &'a str,
     expression: &'a str,
     expression_span: SourceSpan,
+    value_spans: Vec<SourceSpan>,
+    next_value_span: usize,
     line: usize,
     diagnostics: &'a mut Vec<Diagnostic>,
+}
+
+impl PredicateValidationContext<'_> {
+    fn take_value_span(&mut self) -> SourceSpan {
+        let span = self
+            .value_spans
+            .get(self.next_value_span)
+            .copied()
+            .unwrap_or(self.expression_span);
+        self.next_value_span += 1;
+        span
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1070,6 +1156,10 @@ fn validate_predicate_type(
             operator,
             value,
         } => {
+            let value_span = value
+                .as_ref()
+                .map(|_| context.take_value_span())
+                .unwrap_or(context.expression_span);
             let Some(schema_column) = schema_column_for_source(
                 context.program,
                 context.transforms,
@@ -1100,19 +1190,58 @@ fn validate_predicate_type(
                     .diagnostics
                     .push(table_predicate_unsupported_diagnostic(
                         context.line,
-                        context.expression_span,
+                        value_span,
                         context.expression,
                         reason.as_deref(),
                     ));
                 *status = "unsupported".to_owned();
                 return;
             }
+            if schema_type_is_temporal(&schema_column.type_name)
+                && (matches!(&value_kind, PredicateValueKind::DateConstructor)
+                    || matches!(
+                        &value_kind,
+                        PredicateValueKind::Binding { type_name } if type_name == "Date"
+                    ))
+            {
+                if let Some(error) = resolved_predicate_date_error(context.program, value) {
+                    context
+                        .diagnostics
+                        .push(table_predicate_resolved_date_diagnostic(
+                            context.line,
+                            value_span,
+                            context.expression,
+                            value,
+                            error,
+                        ));
+                    *status = "invalid_value".to_owned();
+                    return;
+                }
+            }
+            if schema_type_is_temporal(&schema_column.type_name)
+                && matches!(value_kind, PredicateValueKind::Text)
+            {
+                let literal = serde_json::from_str::<String>(value)
+                    .expect("Text predicate values are decoded JSON strings");
+                if parse_gregorian_date(&literal).is_none()
+                    && parse_zoned_datetime_seconds(&literal).is_none()
+                {
+                    context.diagnostics.push(table_predicate_value_diagnostic(
+                        context.line,
+                        value_span,
+                        context.expression,
+                        &literal,
+                    ));
+                    *status = "invalid_value".to_owned();
+                    return;
+                }
+            }
             let expected =
                 predicate_value_expected_type(schema_column, operator, value, &value_kind);
             if let Some(expected) = expected {
                 context.diagnostics.push(table_predicate_type_diagnostic(
                     context.line,
-                    context.expression_span,
+                    value_span,
                     context.expression,
                     column,
                     &schema_column.type_name,
@@ -1213,7 +1342,14 @@ fn predicate_value_expected_type(
     }
     if schema_type_is_temporal(&column.type_name) {
         let compatible = match value_kind {
-            PredicateValueKind::Text => !predicate_value_is_obviously_non_temporal(value),
+            PredicateValueKind::Text => {
+                serde_json::from_str::<String>(value)
+                    .ok()
+                    .is_some_and(|literal| {
+                        parse_gregorian_date(&literal).is_some()
+                            || parse_zoned_datetime_seconds(&literal).is_some()
+                    })
+            }
             PredicateValueKind::DateConstructor => true,
             PredicateValueKind::Argument { type_name, .. } => schema_type_is_temporal(type_name),
             PredicateValueKind::Binding { type_name } => type_name == "Date",
@@ -1256,58 +1392,155 @@ fn predicate_value_is_date_constructor(value: &str) -> bool {
         && matching_outer_predicate_parenthesis_end(arguments) == Some(arguments.len())
 }
 
-fn predicate_value_is_obviously_non_temporal(value: &str) -> bool {
-    let trimmed = value.trim();
-    if trimmed.starts_with("args.") || is_identifier(trimmed) {
-        return false;
-    }
-    if predicate_value_is_date_constructor(trimmed) {
-        return false;
-    }
-    let unquoted = trimmed
-        .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
-        .unwrap_or(trimmed);
-    if date_prefix(unquoted).is_some() || datetime_like(unquoted) {
-        return false;
-    }
-    trimmed.parse::<f64>().is_ok()
-        || matches!(
-            unquoted.to_ascii_lowercase().as_str(),
-            "true" | "false" | "none" | "null"
-        )
-        || (trimmed.starts_with('"') && trimmed.ends_with('"'))
-}
-
-fn datetime_like(value: &str) -> bool {
-    let Some((date, time)) = value.split_once('T') else {
-        return false;
-    };
-    date_prefix(date).is_some()
-        && time.len() >= 9
-        && time.as_bytes().get(2) == Some(&b':')
-        && time.as_bytes().get(5) == Some(&b':')
-}
-
-fn date_prefix(value: &str) -> Option<&str> {
-    let date = value.trim().get(..10)?;
-    let bytes = date.as_bytes();
-    if bytes.len() == 10
-        && bytes[0].is_ascii_digit()
-        && bytes[1].is_ascii_digit()
-        && bytes[2].is_ascii_digit()
-        && bytes[3].is_ascii_digit()
-        && bytes[4] == b'-'
-        && bytes[5].is_ascii_digit()
-        && bytes[6].is_ascii_digit()
-        && bytes[7] == b'-'
-        && bytes[8].is_ascii_digit()
-        && bytes[9].is_ascii_digit()
-    {
-        Some(date)
+fn resolved_predicate_date_error(
+    program: &SemanticProgram,
+    value: &str,
+) -> Option<GregorianDateError> {
+    let (result, resolved_dynamic_input) = resolve_predicate_date_expression(program, value, 0)?;
+    if resolved_dynamic_input {
+        result.err()
     } else {
         None
     }
+}
+
+fn resolve_predicate_date_expression(
+    program: &SemanticProgram,
+    value: &str,
+    depth: usize,
+) -> Option<(Result<String, GregorianDateError>, bool)> {
+    if depth > program.typed_bindings.len().saturating_add(4) {
+        return None;
+    }
+    let value = value.trim();
+    if let Some(arguments) = predicate_date_arguments(value) {
+        if arguments.len() != 3 {
+            return None;
+        }
+        let mut resolved = [(0i64, false); 3];
+        for (index, argument) in arguments.iter().enumerate() {
+            resolved[index] = resolve_predicate_date_integer(program, argument, depth + 1)?;
+        }
+        return Some((
+            format_gregorian_date(resolved[0].0, resolved[1].0, resolved[2].0),
+            resolved.iter().any(|(_, dynamic)| *dynamic),
+        ));
+    }
+    let binding = program.typed_bindings.iter().rev().find(|binding| {
+        binding.is_top_level
+            && binding.name == value
+            && binding.semantic_type.quantity_kind == "Date"
+    })?;
+    let expression =
+        predicate_binding_expression(program, &binding.name, binding.line, binding.span.source_id)?;
+    let (result, _) = resolve_predicate_date_expression(program, expression, depth + 1)?;
+    Some((result, true))
+}
+
+fn resolve_predicate_date_integer(
+    program: &SemanticProgram,
+    value: &str,
+    depth: usize,
+) -> Option<(i64, bool)> {
+    if depth > program.typed_bindings.len().saturating_add(4) {
+        return None;
+    }
+    let value = strip_outer_predicate_parentheses(value.trim());
+    if let Ok(value) = value.parse::<i64>() {
+        return Some((value, false));
+    }
+    if let Some(name) = value.strip_prefix("args.") {
+        return program
+            .arg_values
+            .iter()
+            .find(|argument| argument.name == name.trim())
+            .and_then(|argument| argument.value.parse::<i64>().ok())
+            .map(|value| (value, true));
+    }
+    let binding = program.typed_bindings.iter().rev().find(|binding| {
+        binding.is_top_level
+            && binding.name == value
+            && matches!(
+                binding.semantic_type.quantity_kind.as_str(),
+                "Int" | "Integer"
+            )
+    })?;
+    let expression =
+        predicate_binding_expression(program, &binding.name, binding.line, binding.span.source_id)?;
+    resolve_predicate_date_integer(program, expression, depth + 1).map(|(value, _)| (value, true))
+}
+
+fn predicate_binding_expression<'a>(
+    program: &'a SemanticProgram,
+    name: &str,
+    line: usize,
+    source_id: usize,
+) -> Option<&'a str> {
+    program
+        .consts
+        .iter()
+        .find(|constant| {
+            constant.name == name && constant.line == line && constant.span.source_id == source_id
+        })
+        .map(|constant| constant.expression.as_str())
+        .or_else(|| {
+            program
+                .hover_hints
+                .iter()
+                .find(|hover| {
+                    hover.name == name && hover.line == line && hover.span.source_id == source_id
+                })
+                .and_then(|hover| hover.expression.as_deref())
+        })
+}
+
+fn predicate_date_arguments(value: &str) -> Option<Vec<&str>> {
+    let arguments = value.trim().strip_prefix("date")?.trim_start();
+    if !arguments.starts_with('(')
+        || matching_outer_predicate_parenthesis_end(arguments) != Some(arguments.len())
+    {
+        return None;
+    }
+    let inner = &arguments[1..arguments.len() - 1];
+    Some(split_predicate_arguments(inner))
+}
+
+fn split_predicate_arguments(arguments: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut start = 0usize;
+    for (index, character) in arguments.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if character == '"' {
+            in_string = true;
+            continue;
+        }
+        match character {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(arguments[start..index].trim());
+                start = index + character.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    let tail = arguments[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
 }
 
 fn table_predicate_type_diagnostic(
@@ -1325,6 +1558,44 @@ fn table_predicate_type_diagnostic(
             "Filter predicate `{expression}` compares column `{column}` of type `{type_name}` with an incompatible value."
         ),
         Some(&format!("Use a {expected} for this table predicate.")),
+    )
+    .with_source_span(source_span)
+}
+
+fn table_predicate_value_diagnostic(
+    line: usize,
+    source_span: SourceSpan,
+    expression: &str,
+    value: &str,
+) -> Diagnostic {
+    Diagnostic::error(
+        "E-TABLE-PREDICATE-VALUE",
+        line,
+        &format!(
+            "Filter predicate `{expression}` uses invalid temporal value `{value}`."
+        ),
+        Some(
+            "Use `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, or `YYYY-MM-DDTHH:MM:SS+HH:MM` with a valid Gregorian date and time zone.",
+        ),
+    )
+    .with_source_span(source_span)
+}
+
+fn table_predicate_resolved_date_diagnostic(
+    line: usize,
+    source_span: SourceSpan,
+    expression: &str,
+    value: &str,
+    error: GregorianDateError,
+) -> Diagnostic {
+    Diagnostic::error(
+        "E-TABLE-PREDICATE-VALUE",
+        line,
+        &format!(
+            "Filter predicate `{expression}` resolves `{}` to an invalid Date: {error}.",
+            value.trim()
+        ),
+        Some("Change the resolved year, month, or day to a valid Gregorian calendar date."),
     )
     .with_source_span(source_span)
 }

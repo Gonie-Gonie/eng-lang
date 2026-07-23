@@ -20826,6 +20826,68 @@ predict_alias_value = predict(signal)
     }
 
     #[test]
+    fn invalid_table_temporal_literals_use_exact_utf16_rhs_ranges() {
+        let root = std::env::temp_dir().join(format!(
+            "englang-lsp-table-temporal-values-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).expect("data dir");
+        std::fs::write(
+            root.join("data").join("rows.csv"),
+            "label,day,timestamp\ndemo,2024-02-29,2024-02-29T00:00:00Z\n",
+        )
+        .expect("temporal rows csv");
+        let path = root.join("main.eng");
+        let source = concat!(
+            "schema TemporalRow {\r\n",
+            "    label: String\r\n",
+            "    day: Date\r\n",
+            "    timestamp: DateTime\r\n",
+            "}\r\n\r\n",
+            "args {\r\n",
+            "    rows_path: CsvFile = file(\"data/rows.csv\")\r\n",
+            "}\r\n\r\n",
+            "rows = promote csv args.rows_path as TemporalRow\r\n",
+            "invalid = filter rows\r\n",
+            "where {\r\n",
+            "    label == \"🔧\" or day >= \"2024-02-30\"\r\n",
+            "    timestamp < \"2024-01-01T00:00:00\"\r\n",
+            "}\r\n",
+        );
+        let snapshot = snapshot_for_source(&path, source);
+        let lines = source.lines().collect::<Vec<_>>();
+
+        for (line_index, expected) in [(13, "\"2024-02-30\""), (14, "\"2024-01-01T00:00:00\"")] {
+            let diagnostic = snapshot
+                .diagnostics
+                .iter()
+                .find(|diagnostic| {
+                    diagnostic.line == line_index + 1
+                        && diagnostic.code == "E-TABLE-PREDICATE-VALUE"
+                })
+                .unwrap_or_else(|| {
+                    panic!(
+                        "missing temporal value diagnostic: {:#?}",
+                        snapshot.diagnostics
+                    )
+                });
+            let line = lines[line_index];
+            let byte_start = line.find(expected).expect("temporal literal on line");
+            assert_eq!(
+                diagnostic.start_character,
+                utf16_len(&line[..byte_start]),
+                "diagnostic start"
+            );
+            assert_eq!(
+                diagnostic.end_character,
+                utf16_len(&line[..byte_start + expected.len()]),
+                "diagnostic end"
+            );
+        }
+    }
+
+    #[test]
     fn snapshot_marks_only_bounded_numeric_percentiles_as_timeseries_builtins() {
         let source = r#"signal = 1
 p05_value = p05(signal)

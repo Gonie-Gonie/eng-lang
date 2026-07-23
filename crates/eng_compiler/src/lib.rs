@@ -122,7 +122,8 @@ pub use table::{
     TablePredicatePlan, TableSortKeyInfo, TableTransformInfo,
 };
 pub use temporal::{
-    format_gregorian_date, gregorian_month_length, GregorianDateComponent, GregorianDateError,
+    format_gregorian_date, gregorian_month_length, parse_gregorian_date,
+    parse_zoned_datetime_seconds, GregorianDateComponent, GregorianDateError,
 };
 pub use type_info::{TypeInfo, TypeInfoSource};
 pub use uncertainty::{
@@ -6164,6 +6165,15 @@ fn normalize_arg_value(
         "bool" | "boolean" => parse_bool_arg(&stripped).ok_or_else(|| {
             "Use true/false, yes/no, on/off, or 1/0 for boolean Args fields.".to_owned()
         }),
+        "date" => parse_gregorian_date(&stripped)
+            .map(|_| stripped.trim().to_owned())
+            .ok_or_else(|| "Use an exact Gregorian date in `YYYY-MM-DD` form.".to_owned()),
+        "datetime" => parse_zoned_datetime_seconds(&stripped)
+            .map(|_| stripped.trim().to_owned())
+            .ok_or_else(|| {
+                "Use a zoned timestamp in `YYYY-MM-DDTHH:MM:SSZ` or `YYYY-MM-DDTHH:MM:SS+HH:MM` form."
+                    .to_owned()
+            }),
         "int" | "integer" | "i32" | "i64" => stripped
             .trim()
             .parse::<i64>()
@@ -21322,6 +21332,72 @@ bad_scheme = url("ftp://example.org/data")
     }
 
     #[test]
+    fn validates_temporal_args_defaults_and_overrides() {
+        let source = concat!(
+            "args {\n",
+            "    start: Date = \"2024-02-29\"\n",
+            "    observed_at: DateTime = \"2024-02-29T09:30:00+09:00\"\n",
+            "}\n",
+        );
+        let report = check_source(
+            "temporal_args.eng",
+            source,
+            &CheckOptions {
+                args: vec![ArgOverride {
+                    name: "observed_at".to_owned(),
+                    value: "2024-02-29T00:30:00Z".to_owned(),
+                }],
+                ..CheckOptions::default()
+            },
+        );
+        assert!(!report.has_errors(), "{:#?}", report.diagnostics);
+        let value = |name: &str| {
+            report
+                .semantic_program
+                .arg_values
+                .iter()
+                .find(|value| value.name == name)
+                .map(|value| value.value.as_str())
+        };
+        assert_eq!(value("start"), Some("2024-02-29"));
+        assert_eq!(value("observed_at"), Some("2024-02-29T00:30:00Z"));
+
+        let invalid_source = concat!(
+            "args {\n",
+            "    bad_date: Date = \"2024-02-30\"\n",
+            "    bad_time: DateTime = \"2024-01-01T24:00:00Z\"\n",
+            "    missing_zone: DateTime = \"2024-01-01T00:00:00\"\n",
+            "}\n",
+        );
+        let invalid = check_source(
+            "invalid_temporal_args.eng",
+            invalid_source,
+            &CheckOptions::default(),
+        );
+        let diagnostics = invalid
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "E-ARGS-TYPE-001")
+            .collect::<Vec<_>>();
+        assert_eq!(diagnostics.len(), 3, "{:#?}", invalid.diagnostics);
+        let underlined = diagnostics
+            .iter()
+            .map(|diagnostic| {
+                let span = diagnostic.source_span.expect("temporal Args value span");
+                &invalid_source[span.start..span.end]
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            underlined,
+            vec![
+                "\"2024-02-30\"",
+                "\"2024-01-01T24:00:00Z\"",
+                "\"2024-01-01T00:00:00\"",
+            ]
+        );
+    }
+
+    #[test]
     fn resolves_quantity_args_and_exposes_them_to_native_expressions() {
         let source = r#"args {
     power: HeatRate [kW] = 5 kW
@@ -29576,11 +29652,11 @@ schema SensorData {
         let source = fs::read_to_string(&source_path).expect("predicate source text");
         for expected in [
             "region == contains(region, \"demo\")",
-            "score == threshold",
-            "score == \"high\"",
-            "active < true",
-            "power == 10 m",
-            "region == 10",
+            "threshold",
+            "\"high\"",
+            "true",
+            "10 m",
+            "10",
         ] {
             assert!(
                 report.diagnostics.iter().any(|diagnostic| {
@@ -29599,6 +29675,103 @@ schema SensorData {
             ("bad_bool_order", "type_mismatch"),
             ("bad_unit", "type_mismatch"),
             ("bad_string", "type_mismatch"),
+        ] {
+            let predicate = report
+                .semantic_program
+                .table_transforms
+                .iter()
+                .find(|transform| transform.binding == binding)
+                .and_then(|transform| transform.predicates.first())
+                .unwrap_or_else(|| panic!("missing {binding} predicate"));
+            assert_eq!(predicate.status, status, "{binding}");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_temporal_table_predicate_values_on_rhs_ranges() {
+        let root = env::temp_dir().join(format!(
+            "englang-table-predicate-temporal-values-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("data")).expect("data dir");
+        fs::write(
+            root.join("data").join("rows.csv"),
+            "day,timestamp\n2024-02-29,2024-02-29T00:00:00Z\n",
+        )
+        .expect("temporal rows csv");
+        let source_path = root.join("main.eng");
+        fs::write(
+            &source_path,
+            concat!(
+                "schema TemporalRow {\n",
+                "    day: Date\n",
+                "    timestamp: DateTime\n",
+                "}\n\n",
+                "args {\n",
+                "    rows_path: CsvFile = file(\"data/rows.csv\")\n",
+                "    year: Int = 2023\n",
+                "}\n\n",
+                "dynamic_deadline = date(args.year, 2, 29)\n",
+                "rows = promote csv args.rows_path as TemporalRow\n",
+                "invalid_calendar = filter rows\n",
+                "where {\n",
+                "    day >= \"2024-02-30\" or timestamp < \"2024-01-01T24:00:00Z\"\n",
+                "}\n",
+                "invalid_zone = filter rows\n",
+                "where {\n",
+                "    timestamp >= \"2024-01-01T00:00:00\"\n",
+                "}\n",
+                "invalid_resolved_date = filter rows\n",
+                "where {\n",
+                "    day == date(args.year, 2, 29)\n",
+                "}\n",
+                "invalid_bound_date = filter rows\n",
+                "where {\n",
+                "    day == dynamic_deadline\n",
+                "}\n",
+                "valid_mixed_temporal = filter rows\n",
+                "where {\n",
+                "    day <= \"2024-03-01T00:00:00+09:00\" and timestamp >= \"2024-02-29\"\n",
+                "}\n",
+            ),
+        )
+        .expect("temporal predicate source");
+
+        let report = check_file(&source_path, &CheckOptions::default()).expect("check file");
+        assert!(report.has_errors());
+        let diagnostics = report
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "E-TABLE-PREDICATE-VALUE")
+            .collect::<Vec<_>>();
+        assert_eq!(diagnostics.len(), 5, "{:#?}", report.diagnostics);
+        let source = fs::read_to_string(&source_path).expect("temporal predicate source text");
+        let underlined = diagnostics
+            .iter()
+            .map(|diagnostic| {
+                let span = diagnostic
+                    .source_span
+                    .expect("temporal predicate value span");
+                &source[span.start..span.end]
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            underlined,
+            vec![
+                "\"2024-02-30\"",
+                "\"2024-01-01T24:00:00Z\"",
+                "\"2024-01-01T00:00:00\"",
+                "date(args.year, 2, 29)",
+                "dynamic_deadline",
+            ]
+        );
+        for (binding, status) in [
+            ("invalid_calendar", "invalid_value"),
+            ("invalid_zone", "invalid_value"),
+            ("invalid_resolved_date", "invalid_value"),
+            ("invalid_bound_date", "invalid_value"),
+            ("valid_mixed_temporal", "accepted"),
         ] {
             let predicate = report
                 .semantic_program

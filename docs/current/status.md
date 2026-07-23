@@ -40,10 +40,11 @@ workflow, and covered by the breaking-change policy.
 
 - Top-level file execution without `script main`.
 - Root `args { ... }` for String/path/CsvFile/DirectoryPath, primitive
-  Bool/Int/Count/Float values, and registry quantity values with optional
-  display-unit annotations. Compatible defaults and CLI overrides are
-  normalized into the declared display unit and execute in native scalar,
-  formatting, and uncertainty paths.
+  Bool/Int/Count/Float values, exact Gregorian Date and zoned DateTime values,
+  and registry quantity values with optional display-unit annotations.
+  Quantity defaults and CLI overrides normalize into the declared display unit
+  for native scalar, formatting, and uncertainty paths; temporal values
+  normalize into their exact table-predicate and formatting representation.
 - Fast `=` bindings, explicit quantity declarations, and `:=` rejection.
 - Native Gregorian `date(year, month, day)` values for Int literals,
   Int bindings, and Args Int fields, with leap-year/month-length diagnostics,
@@ -60,7 +61,8 @@ workflow, and covered by the breaking-change policy.
   selection, `typed_payload.table_transforms[]` records for filter/select/derive/sort/require_one/join
   row counts, compiler-planned nested predicate execution with schema-typed
   operands, canonical-unit numeric comparison, null-safe Bool/Date/DateTime
-  behavior, selected columns, derived columns, sort keys, predicate evidence, join key
+  behavior, compiler/runtime-shared temporal validation with exact RHS
+  diagnostics, selected columns, derived columns, sort keys, predicate evidence, join key
   pair counts, and row-level diagnostics,
   `typed_payload.timeseries_coverage[]` records for DateTime-indexed
   promoted-table coverage, native `method = interpolate` fill outputs plus

@@ -1046,6 +1046,9 @@ schema before execution. Predicate evidence keeps the source operand and its
 resolved Args, literal, numeric, or Date value; numeric comparisons use
 canonical-unit values, Bool comparisons use Bool equality, missing cells
 require explicit `is [not] none`, and invalid temporal cells cannot match.
+Invalid quoted or resolved temporal operands fail checking with
+`E-TABLE-PREDICATE-VALUE` on the exact RHS and therefore do not produce a
+misleading successful transform with zero matched rows.
 General table derived-value execution and fill transforms remain planned.
 
 ## Manual Checks
