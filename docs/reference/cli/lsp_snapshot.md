@@ -830,8 +830,13 @@ operations and process runs are also eligible after their operation/source/
   validation. Changed, stale, or import-owned domain records retain full
   analysis. Standalone root `states`/`inputs`/`outputs` type declaration tails
   can also move after exact reconstruction of block roles/names and member
-  names/types/units/spans/lines. Import-owned type blocks and files with system,
-  state-space vector, or linear operator metadata retain full analysis. Invalid
+  names/types/units/spans/lines. Import-owned type blocks and files with
+  state-space vector or linear operator metadata retain full analysis; any
+  coexisting system must satisfy the pure-system contract. Pure
+  root systems with scalar boundary variables and physical equations can also
+  move after complete variable, equation, residual, equation-IR, solver-plan,
+  and expected/typed/hover/type/unit reconstruction. Imported systems and
+  systems with vector/operator/component metadata retain full analysis. Invalid
   returns, side effects, additional
   root functions, changed imports, changed tail
 text, contract changes before a workflow tail, stale ownership, and unsupported

@@ -39,7 +39,8 @@ embedding compiler logic in JavaScript.
   native workflow tail, including CSV/config promotions and native HTTP
   request/download, file-operation/process-run boundaries, and fully
   revalidated uncertainty, native test/expectation records, and rebuilt
-  class/class-object, root-domain, plus standalone state-space type metadata
+  class/class-object, root-domain, standalone state-space type, plus pure
+  root-system metadata
 - quote/escape-aware call and workflow-option diagnostics, so commas, semicolons,
   parentheses, and arithmetic symbols inside strings do not become arguments,
   process `env` entries, or scalar operators
@@ -338,8 +339,13 @@ Native `copy`/`move`/`delete`/`mkdir` operations and `run command` records are
   class/object/domain tails retain full analysis. Standalone root
   `states`/`inputs`/`outputs` type declaration tails can also be reconstructed
   after exact block/member role, name, type, unit, span, and line comparison.
-  Import-owned type blocks and files with system, vector, or operator metadata
-  retain full analysis.
+  Import-owned type blocks and files with vector or operator metadata retain
+  full analysis; any coexisting system must meet the pure-system contract. Pure
+  root systems with scalar boundary variables and
+  physical equations can also be reconstructed after complete variable,
+  equation, residual, equation-IR, solver-plan, and parallel
+  expected/typed/hover/type/unit comparison. Imported systems and systems with
+  vector/operator/component metadata retain full analysis.
 Invalid returns,
 side effects, additional root functions, changed imports or tail text, contract
 changes before a workflow tail, stale ownership, unsupported source-ranged tail

@@ -198,9 +198,13 @@ review material. It is not a broad solver claim.
   units/dimensions, conservation records, spans, lines, and statuses must match
   before new-position records are accepted and domain contracts are
   revalidated. Standalone root `states`/`inputs`/`outputs` type declaration tails
-  are likewise rebuilt when no system, state-space vector, or linear operator
-  metadata is present. Their complete block/member names, roles, types, units,
-  spans, and lines must reproduce before moved records are accepted. A third
+  are likewise rebuilt when no state-space vector or linear operator metadata
+  is present; any coexisting system must satisfy the pure-system contract. Their
+  complete block/member names, roles, types, units, spans, and lines must
+  reproduce before moved records are accepted. Pure root
+  systems containing only scalar boundary variables and physical equations can
+  also move after complete variable, equation, residual, equation-IR,
+  solver-plan, and parallel expected/typed/hover/type/unit reconstruction. A third
   strict path, `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and
@@ -230,8 +234,10 @@ review material. It is not a broad solver claim.
   changed class/object tails or stale class/object records,
   changed domain tails or stale domain records,
   changed or stale state-space type declaration tails,
+  changed pure-system tails or stale system/parallel records,
   import-owned class/object, domain, or state-space type tails,
-  systems, state-space vectors, and linear operators,
+  imported systems and systems with state-space vectors, linear operators, or
+  component instances,
   remaining unsupported source-ranged tail families,
   sampling parameter-contract changes, nested sampling options, changed sample
   members embedded in larger suffix expressions, invalid

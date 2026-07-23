@@ -2548,6 +2548,7 @@ fn rebase_supported_workflow_tail_spans(
     let rebuild_class_tail = !semantic.classes.is_empty() || !semantic.class_objects.is_empty();
     let rebuild_domain_tail = !semantic.domains.is_empty();
     let rebuild_state_space_type_tail = !semantic.state_space_type_blocks.is_empty();
+    let rebuild_system_tail = !semantic.systems.is_empty();
     if (rebaser.previous_tail_line != rebaser.source_tail_line && report.source_files.len() != 1)
         || semantic
             .imports
@@ -2569,7 +2570,6 @@ fn rebase_supported_workflow_tail_spans(
             .args_blocks
             .iter()
             .any(|item| item.line >= rebaser.previous_tail_line)
-        || !semantic.systems.is_empty()
         || !semantic.state_space_vectors.is_empty()
         || !semantic.linear_operators.is_empty()
         || !semantic.component_templates.is_empty()
@@ -2592,12 +2592,18 @@ fn rebase_supported_workflow_tail_spans(
             .state_space_type_blocks
             .iter()
             .any(|block| !block.span.is_root_source())
+        || semantic
+            .systems
+            .iter()
+            .any(|system| !system.span.is_root_source())
     {
         return None;
     }
-    let previous_tail_program =
-        (rebuild_class_tail || rebuild_domain_tail || rebuild_state_space_type_tail)
-            .then(|| parser::parse_source(rebaser.previous_source));
+    let previous_tail_program = (rebuild_class_tail
+        || rebuild_domain_tail
+        || rebuild_state_space_type_tail
+        || rebuild_system_tail)
+        .then(|| parser::parse_source(rebaser.previous_source));
     if rebuild_class_tail {
         let (classes, class_objects) =
             semantic::rebuild_class_tail_metadata(previous_tail_program.as_ref()?, semantic)?;
@@ -2617,6 +2623,13 @@ fn rebase_supported_workflow_tail_spans(
     if rebuild_state_space_type_tail {
         let blocks = semantic::collect_state_space_type_blocks(previous_tail_program.as_ref()?);
         if blocks != semantic.state_space_type_blocks {
+            return None;
+        }
+    }
+    if rebuild_system_tail {
+        let systems =
+            semantic::rebuild_system_tail_metadata(previous_tail_program.as_ref()?, semantic)?;
+        if systems != semantic.systems {
             return None;
         }
     }
@@ -2649,7 +2662,11 @@ fn rebase_supported_workflow_tail_spans(
     for derivation in &mut semantic.unit_derivations {
         rebaser.rebase_line(&mut derivation.line)?;
     }
-    if rebuild_class_tail || rebuild_domain_tail || rebuild_state_space_type_tail {
+    if rebuild_class_tail
+        || rebuild_domain_tail
+        || rebuild_state_space_type_tail
+        || rebuild_system_tail
+    {
         let parsed = parser::parse_source(rebaser.source);
         if rebuild_class_tail {
             let (classes, class_objects) =
@@ -2665,6 +2682,9 @@ fn rebase_supported_workflow_tail_spans(
         }
         if rebuild_state_space_type_tail {
             semantic.state_space_type_blocks = semantic::collect_state_space_type_blocks(&parsed);
+        }
+        if rebuild_system_tail {
+            semantic.systems = semantic::rebuild_system_tail_metadata(&parsed, semantic)?;
         }
     }
     for request in &mut semantic.net_requests {
@@ -20167,6 +20187,284 @@ factor = 0.5
             recheck_sampling_block_incrementally(&import_owned_block, previous_source, source,)
                 .is_none(),
             "import-owned state-space type tails must retain full analysis"
+        );
+    }
+
+    #[test]
+    fn incrementally_rechecks_sampling_blocks_before_unchanged_pure_system_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "system RoomThermal {\n",
+            "    parameter C: HeatCapacity = 500 kJ/K\n",
+            "    parameter UA: Conductance = 150 W/K\n",
+            "    state T: AbsoluteTemperature = 24 degC\n",
+            "    input T_out: AbsoluteTemperature = 10 degC\n",
+            "    input Q_internal: HeatRate = 500 W\n",
+            "    equation {\n",
+            "        C * der(T) eq UA * (T_out - T) + Q_internal\n",
+            "    }\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "system RoomThermal {\n",
+            "    parameter C: HeatCapacity = 500 kJ/K\n",
+            "    parameter UA: Conductance = 150 W/K\n",
+            "    state T: AbsoluteTemperature = 24 degC\n",
+            "    input T_out: AbsoluteTemperature = 10 degC\n",
+            "    input Q_internal: HeatRate = 500 W\n",
+            "    equation {\n",
+            "        C * der(T) eq UA * (T_out - T) + Q_internal\n",
+            "    }\n",
+            "}\n",
+        );
+        let previous = check_source(
+            "incremental-sampling-pure-system-tail.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        assert_eq!(previous.semantic_program.systems.len(), 1);
+        let previous_system = &previous.semantic_program.systems[0];
+        assert_eq!(previous_system.variables.len(), 5);
+        assert_eq!(previous_system.equations.len(), 1);
+        assert_eq!(previous_system.residuals.len(), 1);
+        assert_eq!(previous_system.equation_ir.len(), 1);
+        assert_eq!(previous_system.solver_plan.solve_order.len(), 1);
+        assert!(previous.semantic_program.state_space_vectors.is_empty());
+        assert!(previous.semantic_program.linear_operators.is_empty());
+        assert!(previous.semantic_program.component_instances.is_empty());
+
+        let reused = recheck_sampling_block_incrementally(&previous, previous_source, source)
+            .expect("unchanged pure root system tails should support checked rebuilding");
+        let fresh = check_source(
+            "incremental-sampling-pure-system-tail.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            fresh.diagnostics.is_empty(),
+            "unexpected changed diagnostics: {:#?}",
+            fresh.diagnostics
+        );
+        assert_fresh_equivalent(&reused, &fresh, source);
+        let reused_system = &reused.semantic_program.systems[0];
+        assert_eq!(reused_system.line, previous_system.line + 1);
+        assert_eq!(
+            reused_system.variables[2].line,
+            previous_system.variables[2].line + 1
+        );
+        assert_eq!(
+            reused_system.variables[4]
+                .expression_span
+                .expect("input expression span")
+                .line,
+            previous_system.variables[4]
+                .expression_span
+                .expect("previous input expression span")
+                .line
+                + 1
+        );
+        assert_eq!(
+            reused_system.equations[0].right_span.line,
+            previous_system.equations[0].right_span.line + 1
+        );
+        assert_eq!(
+            reused_system.residuals[0].line,
+            previous_system.residuals[0].line + 1
+        );
+        assert_eq!(
+            reused_system.equation_ir[0].line,
+            previous_system.equation_ir[0].line + 1
+        );
+
+        let same_width_source = previous_source.replacen("seed = 42", "seed = 84", 1);
+        let same_width_reused =
+            recheck_sampling_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("same-width sampling edits should preserve pure root system tails");
+        let same_width_fresh = check_source(
+            "incremental-sampling-pure-system-tail.eng",
+            &same_width_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let type_block_tail = concat!(
+            "states RoomStateContract {\n",
+            "    T_air: AbsoluteTemperature [degC]\n",
+            "}\n",
+        );
+        let combined_previous_source = format!("{previous_source}{type_block_tail}");
+        let combined_source = format!("{source}{type_block_tail}");
+        let combined_previous = check_source(
+            "incremental-sampling-pure-system-and-type-tail.eng",
+            &combined_previous_source,
+            &CheckOptions::default(),
+        );
+        let combined_reused = recheck_sampling_block_incrementally(
+            &combined_previous,
+            &combined_previous_source,
+            &combined_source,
+        )
+        .expect("pure systems and standalone state-space type blocks should rebuild together");
+        let combined_fresh = check_source(
+            "incremental-sampling-pure-system-and-type-tail.eng",
+            &combined_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&combined_reused, &combined_fresh, &combined_source);
+        assert_eq!(
+            combined_reused
+                .semantic_program
+                .state_space_type_blocks
+                .len(),
+            1
+        );
+
+        let changed_tail = source.replacen(
+            "Q_internal: HeatRate = 500 W",
+            "Q_internal: HeatRate = 600 W",
+            1,
+        );
+        assert!(
+            recheck_sampling_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "a changed system tail must use full analysis"
+        );
+        let mut stale_variable_span = previous.clone();
+        stale_variable_span.semantic_program.systems[0].variables[0]
+            .type_span
+            .start += 1;
+        assert!(
+            recheck_sampling_block_incrementally(&stale_variable_span, previous_source, source,)
+                .is_none(),
+            "stale system variable spans must reject reuse"
+        );
+        let mut stale_variable_type = previous.clone();
+        stale_variable_type.semantic_program.systems[0].variables[1].canonical_unit =
+            "kW/K".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_variable_type, previous_source, source,)
+                .is_none(),
+            "stale derived system variable types must reject reuse"
+        );
+        let mut stale_equation = previous.clone();
+        stale_equation.semantic_program.systems[0].equations[0]
+            .right_span
+            .start += 1;
+        assert!(
+            recheck_sampling_block_incrementally(&stale_equation, previous_source, source,)
+                .is_none(),
+            "stale equation spans must reject reuse"
+        );
+        let mut stale_residual = previous.clone();
+        stale_residual.semantic_program.systems[0].residuals[0].expression =
+            "stale residual".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_residual, previous_source, source,)
+                .is_none(),
+            "stale residual expressions must reject reuse"
+        );
+        let mut stale_solver_plan = previous.clone();
+        stale_solver_plan.semantic_program.systems[0]
+            .solver_plan
+            .jacobian_seed[0]
+            .status = "stale_seed".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_solver_plan, previous_source, source,)
+                .is_none(),
+            "stale solver plans must reject reuse"
+        );
+        let mut stale_parallel_type = previous.clone();
+        stale_parallel_type
+            .semantic_program
+            .typed_bindings
+            .iter_mut()
+            .find(|binding| binding.name == "C")
+            .expect("system parameter binding")
+            .semantic_type
+            .display_unit = "J/K".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_parallel_type, previous_source, source,)
+                .is_none(),
+            "stale parallel system metadata must reject reuse"
+        );
+        let mut import_owned_system = previous.clone();
+        import_owned_system.semantic_program.systems[0]
+            .span
+            .source_id = SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(&import_owned_system, previous_source, source,)
+                .is_none(),
+            "import-owned system tails must retain full analysis"
+        );
+
+        let vector_previous_source = previous_source.replacen(
+            "    equation {\n",
+            "    states x = [T]\n    equation {\n",
+            1,
+        );
+        let vector_source = source.replacen(
+            "    equation {\n",
+            "    states x = [T]\n    equation {\n",
+            1,
+        );
+        let vector_previous = check_source(
+            "incremental-sampling-state-space-system-tail.eng",
+            &vector_previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            !vector_previous
+                .semantic_program
+                .state_space_vectors
+                .is_empty(),
+            "the fallback fixture must include state-space vector metadata"
+        );
+        assert!(
+            recheck_sampling_block_incrementally(
+                &vector_previous,
+                &vector_previous_source,
+                &vector_source,
+            )
+            .is_none(),
+            "state-space system tails must retain full analysis"
         );
     }
 

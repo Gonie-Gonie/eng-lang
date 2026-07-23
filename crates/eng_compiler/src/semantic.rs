@@ -5,8 +5,8 @@ use crate::ast::{
     DbTableTargetDecl, DomainDecl, DomainTypeParameterDecl, DomainVariableDecl, EquationDecl,
     ExpectationDecl, ExplicitDecl, FastBinding, FileOperationDecl, FunctionDecl, FunctionParamDecl,
     GoldenDecl, ImportDecl, PortDecl, PrintDecl, ProcessRunDecl, ReturnDecl,
-    StateSpaceTypeBlockDecl, StateSpaceTypeMemberDecl, StateSpaceVectorDecl, SystemVariableDecl,
-    TestDecl, WhereBindingDecl, WithOptionDecl, WriteDecl,
+    StateSpaceTypeBlockDecl, StateSpaceTypeMemberDecl, StateSpaceVectorDecl, SystemDecl,
+    SystemVariableDecl, TestDecl, WhereBindingDecl, WithOptionDecl, WriteDecl,
 };
 use crate::behavior::{BEHAVIOR_STATUS_DECLARED, BEHAVIOR_STATUS_NOT_DECLARED};
 use crate::cache::CacheRecordInfo;
@@ -1189,6 +1189,123 @@ fn unique_semantic_record_index<T: PartialEq>(records: &[T], expected: &T) -> Op
         .filter_map(|(index, record)| (record == expected).then_some(index));
     let index = matches.next()?;
     matches.next().is_none().then_some(index)
+}
+
+pub(crate) fn rebuild_system_tail_metadata(
+    parsed: &ParsedProgram,
+    program: &SemanticProgram,
+) -> Option<Vec<SystemInfo>> {
+    let mut systems = Vec::new();
+    let mut current_system_index = None;
+    let mut expected_types = Vec::new();
+    let mut hover_hints = Vec::new();
+    let mut typed_bindings = Vec::new();
+    let mut type_infos = Vec::new();
+    let mut unit_derivations = Vec::new();
+    let mut diagnostics = Vec::new();
+
+    for item in &parsed.items {
+        match item {
+            AstItem::System(declaration) => {
+                systems.push(analyze_system(declaration));
+                current_system_index = Some(systems.len() - 1);
+            }
+            AstItem::SystemVariable(variable) if variable.context == ParseContext::System => {
+                if state_space_vector_type_parameter(&variable.type_name).is_some() {
+                    return None;
+                }
+                analyze_system_variable(
+                    variable,
+                    systems.get_mut(current_system_index?)?,
+                    &mut expected_types,
+                    &mut hover_hints,
+                    &mut typed_bindings,
+                    &mut type_infos,
+                    &mut unit_derivations,
+                );
+            }
+            AstItem::StateSpaceVector(_) => return None,
+            AstItem::Equation(equation) if equation.context != ParseContext::Component => {
+                analyze_equation(
+                    equation,
+                    systems.get_mut(current_system_index?)?,
+                    &mut diagnostics,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    validate_system_state_declarations(&systems, &mut diagnostics);
+    validate_system_derivative_equations(&systems, &mut diagnostics);
+    if !diagnostics.is_empty()
+        || expected_types.len() != typed_bindings.len()
+        || expected_types.len() != hover_hints.len()
+        || expected_types.len() != type_infos.len()
+        || expected_types.len() != unit_derivations.len()
+    {
+        return None;
+    }
+
+    for index in 0..expected_types.len() {
+        let expected = &expected_types[index];
+        let binding = &typed_bindings[index];
+        let hover = &hover_hints[index];
+        let type_info = &type_infos[index];
+        let derivation = &unit_derivations[index];
+        let owns_source_record = |name: &str, span: SourceSpan, line: usize| {
+            name == expected.name && span == expected.span && line == expected.line
+        };
+        if program
+            .expected_types
+            .iter()
+            .filter(|record| owns_source_record(&record.name, record.span, record.line))
+            .count()
+            != 1
+            || !program
+                .expected_types
+                .iter()
+                .any(|record| record == expected)
+            || program
+                .typed_bindings
+                .iter()
+                .filter(|record| owns_source_record(&record.name, record.span, record.line))
+                .count()
+                != 1
+            || !program
+                .typed_bindings
+                .iter()
+                .any(|record| record == binding)
+            || program
+                .hover_hints
+                .iter()
+                .filter(|record| owns_source_record(&record.name, record.span, record.line))
+                .count()
+                != 1
+            || !program.hover_hints.iter().any(|record| record == hover)
+            || program
+                .type_infos
+                .iter()
+                .filter(|record| owns_source_record(&record.name, record.span, record.line))
+                .count()
+                != 1
+            || !program.type_infos.iter().any(|record| record == type_info)
+            || program
+                .unit_derivations
+                .iter()
+                .filter(|record| record.name == derivation.name && record.line == derivation.line)
+                .count()
+                != 1
+            || !program
+                .unit_derivations
+                .iter()
+                .any(|record| record == derivation)
+        {
+            return None;
+        }
+    }
+
+    Some(systems)
 }
 
 pub(crate) fn rebuild_domain_tail_metadata(parsed: &ParsedProgram) -> Option<Vec<DomainInfo>> {
@@ -2601,28 +2718,7 @@ pub fn analyze(program: &ParsedProgram) -> SemanticOutput {
                 }
             }
             AstItem::System(system) => {
-                systems.push(SystemInfo {
-                    name: system.name.clone(),
-                    span: system.name_span,
-                    variables: Vec::new(),
-                    equations: Vec::new(),
-                    residuals: Vec::new(),
-                    equation_ir: Vec::new(),
-                    solver_plan: SolverPlanInfo {
-                        status: "ready".to_owned(),
-                        method: "source_order_residual_plan".to_owned(),
-                        solve_order: Vec::new(),
-                        ode_runner: OdeRunnerInfo {
-                            status: "not_executed".to_owned(),
-                            reason:
-                                "native runtime selects an eligible solver when execution is requested"
-                                    .to_owned(),
-                        },
-                        jacobian_sparsity: Vec::new(),
-                        jacobian_seed: Vec::new(),
-                    },
-                    line: system.span.line,
-                });
+                systems.push(analyze_system(system));
                 current_system_index = Some(systems.len() - 1);
             }
             AstItem::StateSpaceTypeBlock(_) | AstItem::StateSpaceTypeMember(_) => {}
@@ -12505,6 +12601,30 @@ fn class_field_type_diagnostic(
 
 fn object_type_name(class_name: &str) -> String {
     format!("Object[{class_name}]")
+}
+
+fn analyze_system(declaration: &SystemDecl) -> SystemInfo {
+    SystemInfo {
+        name: declaration.name.clone(),
+        span: declaration.name_span,
+        variables: Vec::new(),
+        equations: Vec::new(),
+        residuals: Vec::new(),
+        equation_ir: Vec::new(),
+        solver_plan: SolverPlanInfo {
+            status: "ready".to_owned(),
+            method: "source_order_residual_plan".to_owned(),
+            solve_order: Vec::new(),
+            ode_runner: OdeRunnerInfo {
+                status: "not_executed".to_owned(),
+                reason: "native runtime selects an eligible solver when execution is requested"
+                    .to_owned(),
+            },
+            jacobian_sparsity: Vec::new(),
+            jacobian_seed: Vec::new(),
+        },
+        line: declaration.span.line,
+    }
 }
 
 fn analyze_domain(declaration: &DomainDecl) -> DomainInfo {

@@ -121,8 +121,14 @@ and next cleanup action.
   retain full analysis.
   Standalone root `states`/`inputs`/`outputs` type declarations can also be
   reconstructed after exact block/member role, name, type, unit, span, and line
-  comparison. Files with system, state-space vector, or linear operator metadata
-  and import-owned type blocks retain full analysis.
+  comparison. State-space vector or linear operator metadata and import-owned
+  type blocks retain full analysis; a coexisting system must satisfy the pure
+  system contract below.
+  Pure root systems with scalar boundary variables and physical equations are
+  reconstructed across complete variable, equation, residual, equation-IR,
+  solver-plan, and parallel expected/typed/hover/type/unit metadata. Imported
+  systems and systems with state-space vectors/operators or component instances
+  retain full analysis.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system

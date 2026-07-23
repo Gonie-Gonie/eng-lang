@@ -5411,6 +5411,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "native_ide_reuses_sampling_blocks_before_class_object_tails",
         "native_ide_reuses_sampling_blocks_before_domain_tails",
         "native_ide_reuses_sampling_blocks_before_state_space_type_tails",
+        "native_ide_reuses_sampling_blocks_before_pure_system_tails",
         "native_ide_incremental_analysis_rejects_stale_or_different_context",
         "native_ide_signature_help_uses_compiler_analysis_and_utf16_positions",
     ] {
@@ -7039,6 +7040,96 @@ mod tests {
         assert_eq!(blocks[0].members[0].line, 9);
         assert_eq!(blocks[1].line, 12);
         assert_eq!(blocks[2].members[0].unit_span.expect("unit span").line, 16);
+    }
+
+    #[test]
+    fn native_ide_reuses_sampling_blocks_before_pure_system_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let state = IdeState::default();
+        let path = Path::new("native_ide_sampling_pure_system_tail_cache.eng");
+        let documents = Vec::new();
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "system RoomThermal {\n",
+            "    parameter C: HeatCapacity = 500 kJ/K\n",
+            "    parameter UA: Conductance = 150 W/K\n",
+            "    state T: AbsoluteTemperature = 24 degC\n",
+            "    input T_out: AbsoluteTemperature = 10 degC\n",
+            "    input Q_internal: HeatRate = 500 W\n",
+            "    equation {\n",
+            "        C * der(T) eq UA * (T_out - T) + Q_internal\n",
+            "    }\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "system RoomThermal {\n",
+            "    parameter C: HeatCapacity = 500 kJ/K\n",
+            "    parameter UA: Conductance = 150 W/K\n",
+            "    state T: AbsoluteTemperature = 24 degC\n",
+            "    input T_out: AbsoluteTemperature = 10 degC\n",
+            "    input Q_internal: HeatRate = 500 W\n",
+            "    equation {\n",
+            "        C * der(T) eq UA * (T_out - T) + Q_internal\n",
+            "    }\n",
+            "}\n",
+        );
+        assert_eq!(initial_source.len() + 2, source.len());
+
+        let initial = ide_analysis_report(&state, path, initial_source, &documents)
+            .expect("initial sampling pure system analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached sampling pure system analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, path, source, &documents)
+            .expect("changed sampling pure system analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed sampling pure system analysis")
+                .validated_at,
+            validated_at,
+            "pure system-tail reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.sample_generations[0].count, 12);
+        let system = &reused.semantic_program.systems[0];
+        assert_eq!(system.line, 8);
+        assert_eq!(system.variables[0].line, 9);
+        assert_eq!(system.variables[4].line, 13);
+        assert_eq!(system.equations[0].right_span.line, 15);
+        assert_eq!(system.equation_ir[0].line, 15);
+        assert_eq!(system.solver_plan.solve_order, ["RoomThermal.residual_1"]);
     }
 
     #[test]

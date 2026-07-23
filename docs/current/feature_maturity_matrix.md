@@ -352,9 +352,15 @@ separate.
   domain records are rebuilt at new positions and domain contracts are
   revalidated before reuse.
   Standalone root `states`/`inputs`/`outputs` type declaration tails can also be
-  reconstructed when no system, state-space vector, or linear operator metadata
-  is present. Complete block roles/names and member names/types/units/spans/lines
-  must reproduce before records at new positions replace them.
+  reconstructed when no state-space vector or linear operator metadata is
+  present; any coexisting systems must meet the pure-system contract below.
+  Complete block roles/names and member names/types/units/spans/lines must
+  reproduce before records at new positions replace them.
+  Pure root system tails with scalar `parameter`/`state`/`input`/`output`
+  boundaries and physical equations are reconstructed under a stricter derived
+  contract. Complete variables, equations, residuals, equation IR, solver plans,
+  and each boundary's expected/typed/hover/type/unit records must reproduce from
+  the old source before complete new-position records replace them.
   Invalid returns, side effects, additional root functions, changed imports,
   changed workflow-tail
   text, contract changes before a workflow tail, stale ownership, unsupported
@@ -362,7 +368,8 @@ separate.
   test/expectation records, stale class/object, domain, or state-space type
   records, and unsupported block shapes reject the relevant path. Import-owned
   class/object, domain, and state-space type tails retain full analysis. Systems,
-  state-space vectors, and linear operators also retain full analysis.
+  with state-space vectors, linear operators, or component instances retain full
+  analysis, as do imported systems.
   A third `recheck_schema_block_incrementally` entry point first uses the
   compatibility `recheck_schema_block_and_scalar_suffix_incrementally` path for
   unchanged supported imports, exactly one root schema block, and only scalar
