@@ -2054,7 +2054,7 @@
                                  "lsp_kind":  9
                              },
                              {
-                                 "detail":  "Native: Gregorian Date construction, validated Date/DateTime Args, and promoted-table diagnostics plus schema-aware filter/select/derive/sort/require_one/join execution with typed canonical join keys, content-hashed transform output tables, and row-level evidence; aggregation, grouping, and window transforms are planned.",
+                                 "detail":  "Native: Gregorian Date construction, validated Date/DateTime Args, and filter/select/derive/sort/require_one/join execution over promoted/generated, case, and prediction tables with typed canonical join keys, content-hashed outputs, and row-level evidence; aggregation, grouping, and window transforms are planned.",
                                  "kind":  "stdlib",
                                  "label":  "eng.table",
                                  "lsp_kind":  9
@@ -2858,7 +2858,7 @@
                                                                    "status_label":  "Supported narrow"
                                                                },
                                                                {
-                                                                   "documentation":  "Gregorian Date construction, validated Date/DateTime Args, and promoted-table diagnostics plus schema-aware filter/select/derive/sort/require_one/join execution with typed canonical join keys, content-hashed transform output tables, and row-level evidence; aggregation, grouping, and window transforms are planned.",
+                                                                   "documentation":  "Gregorian Date construction, validated Date/DateTime Args, and filter/select/derive/sort/require_one/join execution over promoted/generated, case, and prediction tables with typed canonical join keys, content-hashed outputs, and row-level evidence; aggregation, grouping, and window transforms are planned.",
                                                                    "label":  "date(year: Int, month: Int, day: Int) -\u003e Date",
                                                                    "name":  "date",
                                                                    "owner":  "eng.table",
