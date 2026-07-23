@@ -798,14 +798,19 @@ replaces the function body and typed local metadata only after checking and
 rebasing all supported downstream root-source spans and line metadata. Invalid
 returns, side effects, additional root functions, changed imports, changed tail
 text, contract changes before a workflow tail, stale ownership, and unsupported
-source-ranged tail families retain full analysis. A third changed-block
-path accepts unchanged supported imports, exactly one root schema block, and
-only supported scalar declarations after it. It reparses columns plus nested
+source-ranged tail families retain full analysis. A third changed-block path
+accepts unchanged supported imports, exactly one root schema block, and only
+supported scalar declarations after it. It reparses columns plus nested
 `constraints` and `missing` blocks at absolute spans, rebuilds `SchemaInfo` and
 the parallel expected/typed/hover/type/unit records, and reanalyzes the scalar
-suffix. Additional schemas, invalid policies, schema-dependent promotions or
-workflows, changed imports, stale ownership, and unsupported nested blocks
-retain full analysis. A fourth changed-block path reparses one native
+suffix. Integrations call `recheck_schema_block_incrementally`, which also
+admits an unchanged workflow tail when the schema name and complete column
+contract remain stable. It replaces changed constraint and missing-policy
+execution plans after validating and rebasing unchanged CSV/config promotions
+and supported later workflow metadata. Additional schemas, invalid policies,
+column-contract or tail edits in the workflow form, changed imports, stale
+ownership, unsupported source-ranged tail families, and unsupported nested
+blocks retain full analysis. A fourth changed-block path reparses one native
 `name = sample lhs|random|grid` declaration and its attached multi-line flat
 `with` block at absolute spans. It reruns count, seed, distribution-bound, and
 unit analysis; replaces the exact sampling inferred/typed/hover/type/unit,
@@ -845,11 +850,11 @@ richer-prefix constructs are preserved without reparsing or semantic reanalysis.
 Open or watched import changes invalidate cached dependent reports before these
 paths are considered. Args, one pure scalar function, one schema, and one native
 sampling owner plus flat `with` block are the supported multi-line changed-block
-parses. Stable function contracts and stable sampling parameter contracts can
-retain an unchanged supported workflow tail; schema-dependent promotions,
-changed workflow-tail text, changed compound sample-member expressions,
-token-bearing parameter-shape changes, unsupported span families, static-import
-line rebasing, and downstream workflow block recomputation remain outside this
-contract.
+parses. Stable function contracts, stable schema column contracts for policy
+edits, and stable sampling parameter contracts can retain an unchanged supported
+workflow tail; schema column-contract changes before promotions, changed
+workflow-tail text, changed compound sample-member expressions, token-bearing
+parameter-shape changes, unsupported span families, static-import line rebasing,
+and downstream workflow block recomputation remain outside this contract.
 
 This JSON contract is not a replacement for full LSP editor validation.

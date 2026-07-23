@@ -1082,6 +1082,31 @@ fn recheck_function_block_with_unchanged_workflow_tail_incrementally(
     Some(reused)
 }
 
+/// Rechecks a changed root schema block through the narrowest supported incremental path.
+///
+/// Integrations should prefer this entry point. It accepts the declaration-only scalar suffix
+/// handled by [`recheck_schema_block_and_scalar_suffix_incrementally`] and also a strict workflow
+/// form where every line outside the schema block is unchanged. The workflow-tail form requires
+/// the schema name and complete column contract to remain stable, then replaces changed constraint
+/// and missing-policy execution plans while validating and rebasing supported downstream compiler
+/// spans. Unsupported source-ranged workflow families, diagnostics, stale metadata, changed column
+/// contracts, or any changed tail text return `None` for a normal full check.
+pub fn recheck_schema_block_incrementally(
+    report: &CheckReport,
+    previous_source: &str,
+    source: &str,
+) -> Option<CheckReport> {
+    recheck_schema_block_and_scalar_suffix_incrementally(report, previous_source, source).or_else(
+        || {
+            recheck_schema_block_with_unchanged_workflow_tail_incrementally(
+                report,
+                previous_source,
+                source,
+            )
+        },
+    )
+}
+
 /// Rechecks a changed root schema block and its scalar declaration suffix.
 ///
 /// This path accepts unchanged supported imports and trivia, exactly one root schema, then only
@@ -1139,25 +1164,13 @@ pub fn recheck_schema_block_and_scalar_suffix_incrementally(
 
     let previous_schema = analyze_incremental_schema_block(&previous_document.schema.program)?;
     let source_schema = analyze_incremental_schema_block(&source_document.schema.program)?;
-    let root_schema_offset = report
-        .semantic_program
-        .schemas
-        .iter()
-        .position(|schema| schema.span.is_root_source())?;
-    let imported_schemas = report.semantic_program.schemas.get(..root_schema_offset)?;
-    let root_schemas = report.semantic_program.schemas.get(root_schema_offset..)?;
-    if root_schemas != std::slice::from_ref(&previous_schema.schema)
-        || imported_schemas
-            .iter()
-            .any(|schema| schema.span.is_root_source())
-        || imported_schemas
-            .iter()
-            .any(|schema| schema.name == source_schema.schema.name)
-    {
-        return None;
-    }
-    let mut source_schemas = imported_schemas.to_vec();
-    source_schemas.push(source_schema.schema.clone());
+    let schema_replacement = incremental_schema_block_replacement(
+        report,
+        previous_schema,
+        source_schema,
+        &previous_document.schema,
+        &source_document.schema,
+    )?;
 
     recheck_parsed_scalar_declaration_suffix(
         report,
@@ -1171,21 +1184,180 @@ pub fn recheck_schema_block_and_scalar_suffix_incrementally(
         &source_document.suffix,
         None,
         None,
-        Some(IncrementalSchemaBlockReplacement {
-            schemas: source_schemas,
-            previous_records: previous_schema.records,
-            source_records: source_schema.records,
-            previous_token_count: previous_document.schema.token_count,
-            source_token_count: source_document.schema.token_count,
-            previous_ast_item_count: previous_document.schema.ast_item_count,
-            source_ast_item_count: source_document.schema.ast_item_count,
-            previous_schema_count: 1,
-            source_schema_count: 1,
-            previous_column_count: previous_document.schema.column_count,
-            source_column_count: source_document.schema.column_count,
-        }),
+        Some(schema_replacement),
         None,
     )
+}
+
+fn recheck_schema_block_with_unchanged_workflow_tail_incrementally(
+    report: &CheckReport,
+    previous_source: &str,
+    source: &str,
+) -> Option<CheckReport> {
+    if report.source_hash != hash_text(previous_source)
+        || report.source_lines
+            != previous_source
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        || !report.diagnostics.is_empty()
+    {
+        return None;
+    }
+
+    let previous_lines = source::source_lines(previous_source);
+    let source_lines = source::source_lines(source);
+    if report.syntax_summary.lines != previous_lines.len() {
+        return None;
+    }
+    let changed_index =
+        first_changed_source_line_index(previous_source, source, &previous_lines, &source_lines)?;
+    let previous_document = parse_schema_block_incremental_document(&previous_lines)?;
+    let source_document = parse_schema_block_incremental_document(&source_lines)?;
+    let previous_tail_offset = source_line_boundary_offset(
+        previous_source,
+        &previous_lines,
+        previous_document.schema.end_index,
+    )?;
+    let source_tail_offset =
+        source_line_boundary_offset(source, &source_lines, source_document.schema.end_index)?;
+    if previous_document.schema.start_index != source_document.schema.start_index
+        || previous_document.schema.end_index >= previous_lines.len()
+        || source_document.schema.end_index >= source_lines.len()
+        || changed_index < previous_document.schema.start_index
+        || changed_index >= previous_document.schema.end_index
+        || changed_index >= source_document.schema.end_index
+        || previous_document.prefix.imports != source_document.prefix.imports
+        || previous_document.prefix.token_count != source_document.prefix.token_count
+        || !incremental_source_line_ranges_equal(
+            previous_source,
+            source,
+            &previous_lines,
+            &source_lines,
+            previous_document.schema.start_index,
+        )
+        || !incremental_source_line_suffix_ranges_equal(
+            previous_source,
+            source,
+            &previous_lines,
+            &source_lines,
+            previous_document.schema.end_index,
+            source_document.schema.end_index,
+        )
+    {
+        return None;
+    }
+
+    let previous_schema = analyze_incremental_schema_block(&previous_document.schema.program)?;
+    let source_schema = analyze_incremental_schema_block(&source_document.schema.program)?;
+    if !incremental_schema_workflow_contract_is_stable(
+        &previous_schema.schema,
+        &source_schema.schema,
+    ) {
+        return None;
+    }
+    let replacement = incremental_schema_block_replacement(
+        report,
+        previous_schema,
+        source_schema,
+        &previous_document.schema,
+        &source_document.schema,
+    )?;
+    let record_offsets = incremental_schema_workflow_record_offsets(
+        report,
+        &replacement.previous_records,
+        replacement.previous_column_count,
+    )?;
+    if report.semantic_program.axis_infos
+        != crate::stats::axis_infos(&report.semantic_program.typed_bindings)
+    {
+        return None;
+    }
+    let previous_cache =
+        cache::analyze_cache_records(&report.semantic_program, &report.source_hash);
+    if !previous_cache.diagnostics.is_empty()
+        || previous_cache.records != report.semantic_program.cache_records
+    {
+        return None;
+    }
+
+    let source_hash = hash_text(source);
+    let mut reused = report.clone();
+    let rebaser = IncrementalRootSpanRebaser {
+        previous_source,
+        source,
+        previous_lines: &previous_lines,
+        source_lines: &source_lines,
+        previous_tail_line: previous_document.schema.end_index + 1,
+        source_tail_line: source_document.schema.end_index + 1,
+        previous_tail_offset,
+        source_tail_offset,
+    };
+    rebase_supported_workflow_tail_spans(&mut reused, &rebaser)?;
+
+    let semantic = &mut reused.semantic_program;
+    semantic.schemas = replacement.schemas;
+    replace_same_length_record_slice(
+        &mut semantic.expected_types,
+        record_offsets.expected,
+        replacement.previous_records.expected_types.len(),
+        &replacement.source_records.expected_types,
+    )?;
+    replace_same_length_record_slice(
+        &mut semantic.typed_bindings,
+        record_offsets.typed,
+        replacement.previous_records.typed_bindings.len(),
+        &replacement.source_records.typed_bindings,
+    )?;
+    replace_same_length_record_slice(
+        &mut semantic.hover_hints,
+        record_offsets.hover,
+        replacement.previous_records.hover_hints.len(),
+        &replacement.source_records.hover_hints,
+    )?;
+    replace_same_length_record_slice(
+        &mut semantic.type_infos,
+        record_offsets.type_info,
+        replacement.previous_records.type_infos.len(),
+        &replacement.source_records.type_infos,
+    )?;
+    replace_same_length_record_slice(
+        &mut semantic.unit_derivations,
+        record_offsets.unit_derivation,
+        replacement.previous_records.unit_derivations.len(),
+        &replacement.source_records.unit_derivations,
+    )?;
+    semantic.axis_infos = crate::stats::axis_infos(&semantic.typed_bindings);
+    let cache_analysis = cache::analyze_cache_records(semantic, &source_hash);
+    if !cache_analysis.diagnostics.is_empty() {
+        return None;
+    }
+    semantic.cache_records = cache_analysis.records;
+
+    reused.syntax_summary.tokens = reused
+        .syntax_summary
+        .tokens
+        .checked_sub(replacement.previous_token_count)?
+        .checked_add(replacement.source_token_count)?;
+    reused.syntax_summary.ast_items = reused
+        .syntax_summary
+        .ast_items
+        .checked_sub(replacement.previous_ast_item_count)?
+        .checked_add(replacement.source_ast_item_count)?;
+    reused.syntax_summary.schemas = reused
+        .syntax_summary
+        .schemas
+        .checked_sub(replacement.previous_schema_count)?
+        .checked_add(replacement.source_schema_count)?;
+    reused.syntax_summary.explicit_declarations = reused
+        .syntax_summary
+        .explicit_declarations
+        .checked_sub(replacement.previous_column_count)?
+        .checked_add(replacement.source_column_count)?;
+    reused.syntax_summary.lines = source_lines.len();
+    reused.source_hash = source_hash;
+    reused.source_lines = source.lines().map(str::to_owned).collect();
+    Some(reused)
 }
 
 /// Rechecks a changed native sampling block through the narrowest supported incremental path.
@@ -1691,6 +1863,68 @@ struct IncrementalSchemaBlockReplacement {
     source_column_count: usize,
 }
 
+fn incremental_schema_block_replacement(
+    report: &CheckReport,
+    previous_analysis: IncrementalSchemaBlockAnalysis,
+    source_analysis: IncrementalSchemaBlockAnalysis,
+    previous_block: &ParsedIncrementalSchemaBlock,
+    source_block: &ParsedIncrementalSchemaBlock,
+) -> Option<IncrementalSchemaBlockReplacement> {
+    let root_schema_offset = report
+        .semantic_program
+        .schemas
+        .iter()
+        .position(|schema| schema.span.is_root_source())?;
+    let imported_schemas = report.semantic_program.schemas.get(..root_schema_offset)?;
+    let root_schemas = report.semantic_program.schemas.get(root_schema_offset..)?;
+    if root_schemas != std::slice::from_ref(&previous_analysis.schema)
+        || imported_schemas
+            .iter()
+            .any(|schema| schema.span.is_root_source())
+        || imported_schemas
+            .iter()
+            .any(|schema| schema.name == source_analysis.schema.name)
+    {
+        return None;
+    }
+
+    let mut schemas = imported_schemas.to_vec();
+    schemas.push(source_analysis.schema);
+    Some(IncrementalSchemaBlockReplacement {
+        schemas,
+        previous_records: previous_analysis.records,
+        source_records: source_analysis.records,
+        previous_token_count: previous_block.token_count,
+        source_token_count: source_block.token_count,
+        previous_ast_item_count: previous_block.ast_item_count,
+        source_ast_item_count: source_block.ast_item_count,
+        previous_schema_count: 1,
+        source_schema_count: 1,
+        previous_column_count: previous_block.column_count,
+        source_column_count: source_block.column_count,
+    })
+}
+
+fn incremental_schema_workflow_contract_is_stable(
+    previous: &SchemaInfo,
+    source: &SchemaInfo,
+) -> bool {
+    previous.name == source.name
+        && previous.columns.len() == source.columns.len()
+        && previous
+            .columns
+            .iter()
+            .zip(&source.columns)
+            .all(|(previous, source)| {
+                previous.name == source.name
+                    && previous.type_name == source.type_name
+                    && previous.unit == source.unit
+                    && previous.default_value == source.default_value
+                    && previous.is_index == source.is_index
+                    && previous.optional == source.optional
+            })
+}
+
 struct IncrementalSamplingSemanticRecords {
     inferred_declarations: Vec<InferredDeclaration>,
     typed_bindings: Vec<TypedBinding>,
@@ -1810,6 +2044,38 @@ fn incremental_schema_record_offsets(
             .get(offsets.unit_derivation..suffix_offsets.unit_derivation)
             == Some(replacement.previous_records.unit_derivations.as_slice()))
     .then_some(offsets)
+}
+
+fn incremental_schema_workflow_record_offsets(
+    report: &CheckReport,
+    records: &IncrementalSchemaSemanticRecords,
+    column_count: usize,
+) -> Option<IncrementalSchemaRecordOffsets> {
+    if column_count == 0 || !incremental_schema_records_have_count(records, column_count) {
+        return None;
+    }
+    Some(IncrementalSchemaRecordOffsets {
+        expected: unique_record_slice_index(
+            &report.semantic_program.expected_types,
+            &records.expected_types,
+        )?,
+        typed: unique_record_slice_index(
+            &report.semantic_program.typed_bindings,
+            &records.typed_bindings,
+        )?,
+        hover: unique_record_slice_index(
+            &report.semantic_program.hover_hints,
+            &records.hover_hints,
+        )?,
+        type_info: unique_record_slice_index(
+            &report.semantic_program.type_infos,
+            &records.type_infos,
+        )?,
+        unit_derivation: unique_record_slice_index(
+            &report.semantic_program.unit_derivations,
+            &records.unit_derivations,
+        )?,
+    })
 }
 
 fn incremental_sampling_record_offsets(
@@ -1990,6 +2256,32 @@ fn unique_record_index<T: PartialEq>(records: &[T], expected: &T) -> Option<usiz
     matches.next().is_none().then_some(index)
 }
 
+fn unique_record_slice_index<T: PartialEq>(records: &[T], expected: &[T]) -> Option<usize> {
+    if expected.is_empty() {
+        return None;
+    }
+    let mut matches = records
+        .windows(expected.len())
+        .enumerate()
+        .filter_map(|(index, records)| (records == expected).then_some(index));
+    let index = matches.next()?;
+    matches.next().is_none().then_some(index)
+}
+
+fn replace_same_length_record_slice<T: Clone>(
+    records: &mut [T],
+    offset: usize,
+    previous_len: usize,
+    source: &[T],
+) -> Option<()> {
+    if previous_len != source.len() {
+        return None;
+    }
+    let end = offset.checked_add(previous_len)?;
+    records.get_mut(offset..end)?.clone_from_slice(source);
+    Some(())
+}
+
 struct IncrementalRootSpanRebaser<'a> {
     previous_source: &'a str,
     source: &'a str,
@@ -2163,8 +2455,6 @@ fn rebase_supported_workflow_tail_spans(
             .args_blocks
             .iter()
             .any(|item| item.line >= rebaser.previous_tail_line)
-        || !semantic.csv_promotions.is_empty()
-        || !semantic.config_promotions.is_empty()
         || !semantic.net_requests.is_empty()
         || !semantic.net_downloads.is_empty()
         || !semantic.uncertainty_infos.is_empty()
@@ -2214,6 +2504,40 @@ fn rebase_supported_workflow_tail_spans(
     }
     for derivation in &mut semantic.unit_derivations {
         rebaser.rebase_line(&mut derivation.line)?;
+    }
+    for promotion in &mut semantic.csv_promotions {
+        rebase_schema_promotion_spans(
+            rebaser,
+            &promotion.binding,
+            &promotion.source_format,
+            &promotion.schema_name,
+            &mut promotion.line,
+            &mut promotion.binding_span,
+            &mut promotion.expression_span,
+            &mut promotion.promote_span,
+            &mut promotion.format_span,
+            &mut promotion.records_span,
+            &mut promotion.as_span,
+            &mut promotion.schema_span,
+            &mut promotion.source_span,
+        )?;
+    }
+    for promotion in &mut semantic.config_promotions {
+        rebase_schema_promotion_spans(
+            rebaser,
+            &promotion.binding,
+            &promotion.format,
+            &promotion.schema_name,
+            &mut promotion.line,
+            &mut promotion.binding_span,
+            &mut promotion.expression_span,
+            &mut promotion.promote_span,
+            &mut promotion.format_span,
+            &mut promotion.records_span,
+            &mut promotion.as_span,
+            &mut promotion.schema_span,
+            &mut promotion.source_span,
+        )?;
     }
     for generation in &mut semantic.sample_generations {
         rebaser.rebase_matching_with_line(
@@ -2399,6 +2723,61 @@ fn rebase_supported_workflow_tail_spans(
     }
     rebaser.rebase_line(&mut semantic.workflow.line)?;
     Some(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rebase_schema_promotion_spans(
+    rebaser: &IncrementalRootSpanRebaser<'_>,
+    binding: &str,
+    format: &str,
+    schema_name: &str,
+    line: &mut usize,
+    binding_span: &mut Option<SourceSpan>,
+    expression_span: &mut Option<SourceSpan>,
+    promote_span: &mut Option<SourceSpan>,
+    format_span: &mut Option<SourceSpan>,
+    records_span: &mut Option<SourceSpan>,
+    as_span: &mut Option<SourceSpan>,
+    schema_span: &mut Option<SourceSpan>,
+    source_span: &mut Option<SourceSpan>,
+) -> Option<()> {
+    let binding_span = binding_span.as_mut()?;
+    if *line != binding_span.line {
+        return None;
+    }
+    rebaser.rebase_matching(binding_span, binding)?;
+    *line = binding_span.line;
+
+    let expression_span = expression_span.as_mut()?;
+    let promote_span = promote_span.as_mut()?;
+    let format_span = format_span.as_mut()?;
+    let as_span = as_span.as_mut()?;
+    let schema_span = schema_span.as_mut()?;
+    let source_span = source_span.as_mut()?;
+    rebaser.rebase(expression_span)?;
+    rebaser.rebase_matching(promote_span, "promote")?;
+    rebaser.rebase_matching(
+        format_span,
+        format.strip_suffix("_records").unwrap_or(format),
+    )?;
+    if let Some(records_span) = records_span {
+        rebaser.rebase_matching(records_span, "records")?;
+    }
+    rebaser.rebase_matching(as_span, "as")?;
+    rebaser.rebase_matching(schema_span, schema_name)?;
+    rebaser.rebase(source_span)?;
+    [
+        *expression_span,
+        *promote_span,
+        *format_span,
+        *as_span,
+        *schema_span,
+        *source_span,
+    ]
+    .into_iter()
+    .chain(records_span.iter().copied())
+    .all(|span| span.line == *line)
+    .then_some(())
 }
 
 fn rebase_db_table_target_spans(
@@ -3075,6 +3454,11 @@ struct ParsedIncrementalSchemaBlock {
     column_count: usize,
 }
 
+struct ParsedSchemaBlockDocument {
+    prefix: ParsedScalarDeclarationPrefix,
+    schema: ParsedIncrementalSchemaBlock,
+}
+
 struct ParsedSchemaScalarDocument {
     prefix: ParsedScalarDeclarationPrefix,
     schema: ParsedIncrementalSchemaBlock,
@@ -3280,9 +3664,9 @@ fn parse_function_scalar_incremental_document(
     })
 }
 
-fn parse_schema_scalar_incremental_document(
+fn parse_schema_block_incremental_document(
     lines: &[source::SourceLine],
-) -> Option<ParsedSchemaScalarDocument> {
+) -> Option<ParsedSchemaBlockDocument> {
     let mut schema_start = None;
     for (index, line) in lines.iter().enumerate() {
         let parsed = parser::parse_top_level_source_line(line);
@@ -3443,9 +3827,7 @@ fn parse_schema_scalar_incremental_document(
     {
         return None;
     }
-    let suffix = parse_scalar_declaration_suffix(&lines[schema_end..])?;
-
-    Some(ParsedSchemaScalarDocument {
+    Some(ParsedSchemaBlockDocument {
         prefix,
         schema: ParsedIncrementalSchemaBlock {
             program: schema_program,
@@ -3455,6 +3837,17 @@ fn parse_schema_scalar_incremental_document(
             ast_item_count: schema_summary.ast_items,
             column_count,
         },
+    })
+}
+
+fn parse_schema_scalar_incremental_document(
+    lines: &[source::SourceLine],
+) -> Option<ParsedSchemaScalarDocument> {
+    let document = parse_schema_block_incremental_document(lines)?;
+    let suffix = parse_scalar_declaration_suffix(&lines[document.schema.end_index..])?;
+    Some(ParsedSchemaScalarDocument {
+        prefix: document.prefix,
+        schema: document.schema,
         suffix,
     })
 }
@@ -17641,6 +18034,137 @@ factor = 0.5
             )
             .is_none(),
             "tampered schema column records must reject changed-block reuse"
+        );
+    }
+
+    #[test]
+    fn incrementally_rechecks_schema_policies_before_unchanged_promotions() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/compat/02_csv_plot/main.eng")
+            .canonicalize()
+            .expect("CSV workflow example should exist");
+        let previous_source =
+            std::fs::read_to_string(&path).expect("CSV workflow example should be readable");
+        let newline = if previous_source.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let source = previous_source
+            .replacen(
+                "T_supply between 0 degC and 60 degC",
+                "T_supply between 0 degC and 55 degC",
+                1,
+            )
+            .replacen(
+                "T_return between 0 degC and 80 degC",
+                &format!("T_return between 0 degC and 80 degC{newline}        T_return >= 0 degC"),
+                1,
+            )
+            .replacen(
+                "T_supply: interpolate max_gap=10 min",
+                "T_supply: interpolate max_gap=5 min",
+                1,
+            );
+        let previous = check_source(&path, &previous_source, &CheckOptions::default());
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        assert!(
+            recheck_schema_block_and_scalar_suffix_incrementally(
+                &previous,
+                &previous_source,
+                &source,
+            )
+            .is_none(),
+            "the scalar-suffix compatibility API must not claim a promotion workflow tail"
+        );
+
+        let reused = recheck_schema_block_incrementally(&previous, &previous_source, &source)
+            .expect("stable schema columns should preserve unchanged promotion workflows");
+        let fresh = check_source(&path, &source, &CheckOptions::default());
+        assert!(
+            fresh.diagnostics.is_empty(),
+            "unexpected changed diagnostics: {:#?}",
+            fresh.diagnostics
+        );
+        assert_fresh_equivalent(&reused, &fresh, &source);
+        assert_eq!(reused.semantic_program.schemas[0].constraints.len(), 5);
+        assert_eq!(
+            reused.semantic_program.csv_promotions[0].line,
+            previous.semantic_program.csv_promotions[0].line + 1
+        );
+
+        let same_width_source = previous_source.replacen("60 degC", "55 degC", 1);
+        assert_eq!(same_width_source.len(), previous_source.len());
+        let same_width_reused =
+            recheck_schema_block_incrementally(&previous, &previous_source, &same_width_source)
+                .expect("a same-width schema-policy edit should preserve the workflow tail");
+        let same_width_fresh = check_source(&path, &same_width_source, &CheckOptions::default());
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_contract = source.replacen("T_supply:", "supply:", 1);
+        assert!(
+            recheck_schema_block_incrementally(&previous, &previous_source, &changed_contract)
+                .is_none(),
+            "a changed schema column contract must reanalyze downstream promotions"
+        );
+        let changed_tail = source.replacen("cp = 4180", "cp = 4190", 1);
+        assert!(
+            recheck_schema_block_incrementally(&previous, &previous_source, &changed_tail)
+                .is_none(),
+            "a changed workflow tail must use full analysis"
+        );
+        let mut stale_promotion = previous.clone();
+        stale_promotion.semantic_program.csv_promotions[0]
+            .schema_span
+            .as_mut()
+            .expect("CSV promotion schema span")
+            .start += 1;
+        assert!(
+            recheck_schema_block_incrementally(
+                &stale_promotion,
+                &previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "stale promotion spans must reject reuse even when byte offsets do not move"
+        );
+        let mut stale_column_record = previous.clone();
+        stale_column_record.semantic_program.expected_types[0]
+            .span
+            .start += 1;
+        assert!(
+            recheck_schema_block_incrementally(
+                &stale_column_record,
+                &previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "stale schema column records must reject workflow-tail reuse"
         );
     }
 

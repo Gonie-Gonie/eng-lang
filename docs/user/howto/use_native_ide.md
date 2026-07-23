@@ -132,9 +132,13 @@ Editor
   native workflow statements after the function. The compiler validates and
   moves supported downstream spans and line metadata before replacing the
   function metadata. A strict document with one root schema can likewise reparse
-  schema names, columns, types, units, defaults, constraints, missing policies, and
-  shifted lines, rebuild column hover/type metadata, and recheck a following
-  scalar suffix. A native `sample lhs|random|grid` owner followed by one flat
+  schema names, columns, types, units, defaults, constraints, missing policies,
+  and shifted lines, rebuild column hover/type metadata, and recheck a following
+  scalar suffix. When the schema name and complete column contract remain
+  stable,
+  constraint and missing-policy edits can also retain unchanged CSV/config
+  promotions and supported later workflow statements after checked span/line
+  movement. A native `sample lhs|random|grid` owner followed by one flat
   multi-line `with` block can likewise reparse method, count, seed,
   distribution, bound, unit, option-count, and line changes, rebuild the
   sampling metadata, and recheck independent scalar declarations plus direct
@@ -151,10 +155,10 @@ Editor
   Redacted CLI
   values, runtime-dependent or invalid defaults,
   invalid returns, side effects, policies or nested blocks, additional root
-  functions/schemas, schema-dependent promotions, changed function/sampling
-  workflow-tail text, function contract changes before a workflow tail,
-  unsupported source-ranged tail families, static-import function/sampling line
-  shifts,
+  functions/schemas, schema column-contract changes before workflow tails,
+  changed function/schema/sampling workflow-tail text, function contract changes
+  before a workflow tail, unsupported source-ranged tail families, static-import
+  function/schema/sampling line shifts,
   sampling parameter-contract edits, nested sampling options,
   changed sample members embedded in larger expressions, and unsupported
   expression shapes select a normal full analysis.

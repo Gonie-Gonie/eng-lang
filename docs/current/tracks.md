@@ -85,6 +85,9 @@ and next cleanup action.
   metadata aliases in strict documents. Function-body edits can additionally
   retain an unchanged native workflow tail when every outside line and the
   public function name, parameter contracts, and return contract remain stable.
+  Schema constraint and missing-policy edits can retain unchanged CSV/config
+  promotions and later supported workflow metadata when the schema name and
+  complete column contract remain stable.
   Sampling edits can do the same when their outside lines and sampling
   parameter contract remain stable. Supported downstream root-source spans and
   line metadata are validated and rebased for variable-width edits and
@@ -99,11 +102,13 @@ and next cleanup action.
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system
   assembly ownership, then broaden changed-block parsing from
-  Args/function/schema/native-sampling + supported suffixes to schema-dependent
-  promotions, changed sample metadata embedded in compound expressions,
+  Args/function/schema/native-sampling + supported suffixes to schema
+  column-contract edits before promotions, changed sample metadata embedded in
+  compound expressions,
   unsupported source-ranged tail families, token-bearing line-count and
-  parameter-shape changes, static-import line rebasing, and changed downstream workflow blocks while keeping module API
-  contracts and runtime behavior aligned.
+  parameter-shape changes, static-import line rebasing, and changed downstream
+  workflow blocks while keeping module API contracts and runtime behavior
+  aligned.
 
 ## T6 Uncertainty
 

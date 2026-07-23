@@ -12,9 +12,8 @@ use eng_compiler::{
     bundled_module_registry, check_source_with_import_overrides, format_source, parse_source,
     recheck_args_block_and_scalar_suffix_incrementally, recheck_function_block_incrementally,
     recheck_sampling_block_incrementally, recheck_scalar_declaration_suffix_incrementally,
-    recheck_schema_block_and_scalar_suffix_incrementally,
-    retarget_check_report_for_token_stable_trivia, AstItem, CheckOptions, CheckReport,
-    ImportSourceOverrides, ParseContext, UNCERTAINTY_ARGUMENT_ALIASES,
+    recheck_schema_block_incrementally, retarget_check_report_for_token_stable_trivia, AstItem,
+    CheckOptions, CheckReport, ImportSourceOverrides, ParseContext, UNCERTAINTY_ARGUMENT_ALIASES,
 };
 use eng_lsp::{
     completion_items_at, completion_items_for_path_position, completion_items_for_source_position,
@@ -1211,16 +1210,13 @@ impl DocumentState {
         Some(analysis)
     }
 
-    fn recheck_schema_block_and_scalar_suffix(
-        &self,
-        source: &str,
-    ) -> Option<CachedDocumentAnalysis> {
+    fn recheck_schema_block(&self, source: &str) -> Option<CachedDocumentAnalysis> {
         let mut cache = self
             .analysis_cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous = cache.analysis.as_ref()?;
-        let report = Arc::new(recheck_schema_block_and_scalar_suffix_incrementally(
+        let report = Arc::new(recheck_schema_block_incrementally(
             &previous.report,
             &previous.source,
             source,
@@ -7108,7 +7104,7 @@ fn analysis_for_open_documents(
         if let Some(analysis) = state.recheck_function_block(source) {
             return analysis;
         }
-        if let Some(analysis) = state.recheck_schema_block_and_scalar_suffix(source) {
+        if let Some(analysis) = state.recheck_schema_block(source) {
             return analysis;
         }
         if let Some(analysis) = state.recheck_sampling_block_and_scalar_suffix(source) {
@@ -12264,6 +12260,104 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&root).expect("schema block fixture should be removed");
+    }
+
+    #[test]
+    fn changed_schema_policies_before_config_promotions_use_incremental_recheck() {
+        let root = std::env::temp_dir().join(format!(
+            "eng_lsp_schema_policy_workflow_cache_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data"))
+            .expect("schema policy workflow fixture should be created");
+        std::fs::write(
+            root.join("data").join("workflow.json"),
+            "{ \"year\": 2026, \"retry\": 3 }\n",
+        )
+        .expect("schema policy config should be written");
+        let path = root.join("current.eng");
+        let initial_source = concat!(
+            "schema WorkflowConfig {\n",
+            "    year: Int\n",
+            "    retry: Int\n",
+            "    constraints {\n",
+            "        retry >= 0\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "config = promote json file(\"data/workflow.json\") as WorkflowConfig\n",
+        );
+        std::fs::write(&path, initial_source)
+            .expect("schema policy workflow source should be written");
+        let path = path
+            .canonicalize()
+            .expect("schema policy workflow source should exist");
+        let uri = file_uri_from_path(&path);
+        let mut documents = Documents::new();
+        documents.insert(
+            uri.clone(),
+            DocumentState::new(initial_source.to_owned(), Some(1)),
+        );
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, initial_source, &documents),
+            snapshot_for_source(&path, initial_source)
+        );
+        assert_eq!(documents[&uri].schema_block_reuse_count(), 0);
+
+        let source = concat!(
+            "schema WorkflowConfig {\n",
+            "    year: Int\n",
+            "    retry: Int\n",
+            "    constraints {\n",
+            "        retry >= 1\n",
+            "        year >= 2020\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "config = promote json file(\"data/workflow.json\") as WorkflowConfig\n",
+        );
+        let change = json!({
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 2 },
+                "contentChanges": [{ "text": source }]
+            }
+        });
+        let (changed_uri, changed_state) = document_state_from_notification(&change, &documents)
+            .expect("schema policy workflow edit should be accepted");
+        documents.insert(changed_uri.clone(), changed_state);
+        let affected = diagnostic_documents_after_change(&changed_uri, &documents);
+        invalidate_dependent_document_analyses(&changed_uri, &affected);
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, source, &documents),
+            snapshot_for_source(&path, source)
+        );
+        assert_eq!(
+            documents[&uri].schema_block_reuse_count(),
+            1,
+            "stable schema columns should preserve the unchanged config promotion"
+        );
+        let cache = documents[&uri]
+            .analysis_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let report = &cache
+            .analysis
+            .as_ref()
+            .expect("changed schema policy workflow analysis should be cached")
+            .report;
+        assert_eq!(report.semantic_program.schemas[0].constraints.len(), 2);
+        assert_eq!(report.semantic_program.config_promotions[0].line, 10);
+        assert_eq!(
+            report.semantic_program.config_promotions[0].status,
+            "validated"
+        );
+        drop(cache);
+
+        std::fs::remove_dir_all(&root).expect("schema policy workflow fixture should be removed");
     }
 
     #[test]

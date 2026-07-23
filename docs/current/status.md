@@ -172,9 +172,12 @@ review material. It is not a broad solver claim.
   can instead preserve an unchanged native workflow tail while replacing the
   function body and its typed local metadata. It validates and rebases every
   supported downstream root-source span and line before reuse. A third strict
-  path reparses one root schema, its columns, constraints, and missing policies,
-  rebuilds all
-  parallel column metadata, and rechecks a following scalar suffix. A fourth
+  path, `recheck_schema_block_incrementally`, reparses one root schema, its
+  columns, constraints, and missing policies, rebuilds all parallel column
+  metadata, and rechecks a following scalar suffix. When the schema name and
+  complete column contract stay stable, changed constraint and missing-policy
+  plans can instead retain unchanged CSV/config promotions and supported later
+  workflow metadata after checked span/line rebasing. A fourth
   strict path reparses one native `sample lhs|random|grid` owner and its attached
   flat `with` block, reruns count/seed/distribution/unit analysis, replaces the
   sampling records, and rechecks independent scalar declarations plus direct
@@ -189,9 +192,10 @@ review material. It is not a broad solver claim.
   root-only source registry. These paths
   retain the original cache deadline. Redacted CLI values,
   runtime-dependent or invalid defaults, changed paths/import snapshots,
-  schema-dependent promotions, changed function/sampling workflow-tail text,
-  function contract changes before a workflow tail, static file imports during
-  function or sampling line movement, unsupported source-ranged tail families,
+  schema column-contract changes before workflow tails, changed workflow-tail
+  text after a function, schema, or sampling block, function contract changes
+  before a workflow tail, static file imports during function, schema, or sampling line movement,
+  unsupported source-ranged tail families,
   sampling parameter-contract changes, nested sampling options, changed sample
   members embedded in larger suffix expressions, invalid
   function/schema bodies, and expired entries use full analysis.

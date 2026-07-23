@@ -14,10 +14,10 @@ use eng_compiler::{
     check_source_with_import_overrides, format_source,
     recheck_args_block_and_scalar_suffix_incrementally, recheck_function_block_incrementally,
     recheck_sampling_block_incrementally, recheck_scalar_declaration_suffix_incrementally,
-    recheck_schema_block_and_scalar_suffix_incrementally,
-    retarget_check_report_for_token_stable_trivia, review_semantic_diff, CheckOptions, CheckReport,
-    ImportSourceOverrides, Severity, BEHAVIOR_CONTRACT_RESOLVED, BEHAVIOR_IDENTITY_CONTRACT,
-    BEHAVIOR_RELATIONSHIP_RESOLVED, BEHAVIOR_STATUS_DECLARED,
+    recheck_schema_block_incrementally, retarget_check_report_for_token_stable_trivia,
+    review_semantic_diff, CheckOptions, CheckReport, ImportSourceOverrides, Severity,
+    BEHAVIOR_CONTRACT_RESOLVED, BEHAVIOR_IDENTITY_CONTRACT, BEHAVIOR_RELATIONSHIP_RESOLVED,
+    BEHAVIOR_STATUS_DECLARED,
 };
 use eng_runtime::{run_file, run_source, ExecutionProfile, RunOptions, RuntimeError};
 use serde::{Deserialize, Serialize};
@@ -675,13 +675,7 @@ fn incrementally_recheck_ide_analysis(
             )
         })
         .or_else(|| recheck_function_block_incrementally(&cached.report, &cached.source, source))
-        .or_else(|| {
-            recheck_schema_block_and_scalar_suffix_incrementally(
-                &cached.report,
-                &cached.source,
-                source,
-            )
-        })
+        .or_else(|| recheck_schema_block_incrementally(&cached.report, &cached.source, source))
         .or_else(|| recheck_sampling_block_incrementally(&cached.report, &cached.source, source))
         .or_else(|| {
             recheck_scalar_declaration_suffix_incrementally(&cached.report, &cached.source, source)
@@ -5398,7 +5392,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "retarget_check_report_for_token_stable_trivia",
         "recheck_args_block_and_scalar_suffix_incrementally",
         "recheck_function_block_incrementally",
-        "recheck_schema_block_and_scalar_suffix_incrementally",
+        "recheck_schema_block_incrementally",
         "recheck_sampling_block_incrementally",
         "recheck_scalar_declaration_suffix_incrementally",
         "eng_lsp::signature_help_at",
@@ -5408,6 +5402,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "native_ide_reuses_changed_function_block_analysis",
         "native_ide_reuses_changed_function_body_before_workflow_tail",
         "native_ide_reuses_changed_schema_block_analysis",
+        "native_ide_reuses_changed_schema_policy_before_workflow_tail",
         "native_ide_reuses_changed_sampling_block_analysis",
         "native_ide_incremental_analysis_rejects_stale_or_different_context",
         "native_ide_signature_help_uses_compiler_analysis_and_utf16_positions",
@@ -6096,6 +6091,91 @@ mod tests {
             validated_at,
             "the chained bounded recheck must not slide the hard validation deadline"
         );
+    }
+
+    #[test]
+    fn native_ide_reuses_changed_schema_policy_before_workflow_tail() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "eng_ide_schema_policy_workflow_cache_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("schema policy workflow fixture");
+        std::fs::write(root.join("data.csv"), "value\n5\n")
+            .expect("schema policy CSV should be written");
+        let path = root.join("main.eng");
+        let initial_source = concat!(
+            "schema SensorData {\n",
+            "    value: Length [m]\n",
+            "    constraints {\n",
+            "        value >= 0 m\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "sensor = promote csv \"data.csv\" as SensorData\n",
+            "print \"rows = {sensor.rows}\"\n",
+        );
+        std::fs::write(&path, initial_source)
+            .expect("schema policy workflow source should be written");
+        let path = path
+            .canonicalize()
+            .expect("schema policy workflow source should exist");
+        let source = concat!(
+            "schema SensorData {\n",
+            "    value: Length [m]\n",
+            "    constraints {\n",
+            "        value >= 1 m\n",
+            "        value <= 10 m\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "sensor = promote csv \"data.csv\" as SensorData\n",
+            "print \"rows = {sensor.rows}\"\n",
+        );
+        let state = IdeState::default();
+        let documents = Vec::new();
+
+        let initial = ide_analysis_report(&state, &path, initial_source, &documents)
+            .expect("initial schema policy workflow analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached schema policy workflow analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, &path, source, &documents)
+            .expect("changed schema policy workflow analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(&path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed schema policy workflow analysis")
+                .validated_at,
+            validated_at,
+            "schema workflow reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.schemas[0].constraints.len(), 2);
+        assert_eq!(reused.semantic_program.csv_promotions[0].line, 9);
+        assert_eq!(reused.semantic_program.prints[0].line, 10);
+
+        std::fs::remove_dir_all(&root).expect("schema policy workflow fixture should be removed");
     }
 
     #[test]

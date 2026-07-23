@@ -328,16 +328,21 @@ separate.
   text, contract changes before a workflow tail, stale ownership, unsupported
   source-ranged tail families, and unsupported block shapes reject the relevant
   path.
-  A third `recheck_schema_block_and_scalar_suffix_incrementally` entry point
-  accepts unchanged supported imports, exactly one root schema block, and only
-  scalar declarations after it. It reparses columns and nested `constraints`
-  and `missing` blocks at absolute spans, rebuilds `SchemaInfo` plus the
+  A third `recheck_schema_block_incrementally` entry point first uses the
+  compatibility `recheck_schema_block_and_scalar_suffix_incrementally` path for
+  unchanged supported imports, exactly one root schema block, and only scalar
+  declarations after it. It reparses columns and nested `constraints` and
+  `missing` blocks at absolute spans, rebuilds `SchemaInfo` plus the parallel
   expected/typed/hover/type/unit column records, and reanalyzes the scalar
   suffix. Schema-only documents, names, columns, types, units, defaults,
   constraints, policies, additions/removals, and line shifts are supported.
-  Additional root schemas, invalid policies, schema-dependent promotions or
-  workflows, changed imports, stale ownership, and unsupported nested blocks
-  use full analysis.
+  The integrated entry point also replaces changed constraint and missing-policy
+  execution plans before an unchanged workflow tail when the schema name and
+  complete column contract remain stable. It validates and rebases unchanged
+  CSV/config promotions plus supported later workflow metadata. Additional root
+  schemas, invalid policies, column-contract or tail edits in the workflow form,
+  changed imports, stale ownership, unsupported source-ranged tail families,
+  and unsupported nested blocks use full analysis.
   A fourth `recheck_sampling_block_incrementally` entry point first uses the
   compatibility `recheck_sampling_block_and_scalar_suffix_incrementally`
   path to reparse one root native `sample lhs|random|grid` binding and its attached

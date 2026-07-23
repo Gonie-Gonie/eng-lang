@@ -35,7 +35,8 @@ embedding compiler logic in JavaScript.
   function, or schema plus a following scalar declaration suffix, including
   field/default/unit, function signature/unit/local/line-count, or schema
   column/constraint/missing-policy changes; stable-contract function body edits
-  can also retain a verified unchanged native workflow tail
+  and stable-column schema policy edits can also retain a verified unchanged
+  native workflow tail, including CSV/config promotions
 - quote/escape-aware call and workflow-option diagnostics, so commas, semicolons,
   parentheses, and arithmetic symbols inside strings do not become arguments,
   process `env` entries, or scalar operators
@@ -312,15 +313,19 @@ validated against unchanged text and rebased before reuse. Invalid returns,
 side effects, additional root functions, changed imports or tail text, contract
 changes before a workflow tail, stale ownership, unsupported source-ranged tail
 families, and unsupported shapes select full analysis.
-A third strict changed-block path accepts unchanged supported imports, exactly
-one root schema, and only scalar declarations after it. It reparses columns plus
-nested `constraints` and `missing` blocks at absolute spans, rebuilds
-`SchemaInfo` and all parallel column hover/type records, and reanalyzes the
-scalar suffix. Schema renames, column/type/unit/default changes, policies,
-additions/removals, schema-only documents, and line shifts are supported.
-Additional schemas, invalid policies, schema-dependent promotions or workflows,
-changed imports, stale ownership, and unsupported nested blocks select full
-analysis.
+A third integrated changed-block entry point,
+`recheck_schema_block_incrementally`, accepts unchanged supported imports and
+exactly one root schema. Its compatibility path rebuilds columns plus nested
+`constraints` and `missing` blocks and reanalyzes a scalar declaration suffix;
+schema renames, column/type/unit/default changes, additions/removals,
+schema-only documents, and line shifts are supported there. When the schema name
+and complete column contract remain stable, the integrated path can instead
+replace changed constraint and missing-policy execution plans before an
+unchanged workflow tail. It validates and rebases CSV/config promotion spans
+plus supported later workflow metadata. Additional schemas, invalid policies,
+column-contract or tail edits in the workflow form, changed imports, stale
+ownership, unsupported source-ranged tail families, and unsupported nested
+blocks select full analysis.
 A fourth integrated changed-block entry point,
 `recheck_sampling_block_incrementally`, reparses one native
 `name = sample lhs|random|grid` declaration and its attached flat multi-line
