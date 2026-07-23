@@ -528,6 +528,14 @@ unknown or invalid target, incompatible unit, invalid step, or converted bound
 range directly from compiler-owned spans. TextMate keeps the same roles visible
 before semantic tokens arrive through `meta.block.expectation.englang`.
 
+Class validation comparisons preserve separate compiler-owned spans for the
+left operand, comparison operator, right operand, and any numeric-literal unit.
+An operand is emitted as `property.readonly.validation` only when it exactly
+matches a field declared by that class; operators emit `operator.validation`,
+and literal units emit `type.unit.validation`. TextMate recognizes
+`validate { ... }` as `meta.block.validation.englang` so those roles remain
+visible before checked-code semantic tokens arrive.
+
 Promotion schema lookup diagnostics select the exact schema token after `as`.
 CSV/JSON source, required-column, Args-source, and config source/validation
 diagnostics select the complete source operand. The fixture guard covers

@@ -681,6 +681,77 @@
                        "blocks":  {
                                       "patterns":  [
                                                        {
+                                                           "name":  "meta.block.validation.englang",
+                                                           "begin":  "^\\s*(validate)\\s*(\\{)",
+                                                           "beginCaptures":  {
+                                                                                 "1":  {
+                                                                                           "name":  "keyword.control.validation.englang"
+                                                                                       },
+                                                                                 "2":  {
+                                                                                           "name":  "punctuation.section.block.begin.englang"
+                                                                                       }
+                                                                             },
+                                                           "end":  "(\\})",
+                                                           "endCaptures":  {
+                                                                               "1":  {
+                                                                                         "name":  "punctuation.section.block.end.englang"
+                                                                                     }
+                                                                           },
+                                                           "patterns":  [
+                                                                            {
+                                                                                "include":  "#comments"
+                                                                            },
+                                                                            {
+                                                                                "include":  "#strings"
+                                                                            },
+                                                                            {
+                                                                                "include":  "#constants"
+                                                                            },
+                                                                            {
+                                                                                "match":  "(==|!=|\u003e=|\u003c=|\u003e|\u003c)(\\s*)(true|false|none|null)\\b",
+                                                                                "captures":  {
+                                                                                                 "1":  {
+                                                                                                           "name":  "keyword.operator.englang"
+                                                                                                       },
+                                                                                                 "3":  {
+                                                                                                           "name":  "constant.language.englang"
+                                                                                                       }
+                                                                                             }
+                                                                            },
+                                                                            {
+                                                                                "match":  "(==|!=|\u003e=|\u003c=|\u003e|\u003c)(\\s*)([A-Za-z_][A-Za-z0-9_]*)\\b",
+                                                                                "captures":  {
+                                                                                                 "1":  {
+                                                                                                           "name":  "keyword.operator.englang"
+                                                                                                       },
+                                                                                                 "3":  {
+                                                                                                           "name":  "variable.other.property.englang"
+                                                                                                       }
+                                                                                             }
+                                                                            },
+                                                                            {
+                                                                                "match":  "\\b([A-Za-z_][A-Za-z0-9_]*)\\b(?=\\s*(?:==|!=|\u003e=|\u003c=|\u003e|\u003c))",
+                                                                                "captures":  {
+                                                                                                 "1":  {
+                                                                                                           "name":  "variable.other.property.englang"
+                                                                                                       }
+                                                                                             }
+                                                                            },
+                                                                            {
+                                                                                "include":  "#units"
+                                                                            },
+                                                                            {
+                                                                                "include":  "#numbers"
+                                                                            },
+                                                                            {
+                                                                                "include":  "#operators"
+                                                                            },
+                                                                            {
+                                                                                "include":  "#punctuation"
+                                                                            }
+                                                                        ]
+                                                       },
+                                                       {
                                                            "name":  "meta.block.expectation.englang",
                                                            "begin":  "^\\s*(expect)\\s+([A-Za-z_][A-Za-z0-9_]*)(\\s*)(\\{)",
                                                            "beginCaptures":  {

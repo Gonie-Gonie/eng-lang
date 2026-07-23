@@ -5167,8 +5167,31 @@ fn incremental_class_definition_ownership_matches_report(
                 && field.status == "declared"
         })
         && class.validations.iter().all(|validation| {
-            validation.expression_span.source_id == source_id
+            let expression = validation.expression_span;
+            let child_is_owned = |span: SourceSpan| {
+                span.source_id == source_id
+                    && span.line == expression.line
+                    && expression.start <= span.start
+                    && span.start < span.end
+                    && span.end <= expression.end
+            };
+            expression.source_id == source_id
                 && validation.line == validation.expression_span.line
+                && child_is_owned(validation.left_span)
+                && child_is_owned(validation.operator_span)
+                && child_is_owned(validation.right_span)
+                && validation.left_span.end <= validation.operator_span.start
+                && validation.operator_span.end <= validation.right_span.start
+                && validation.left_unit_span.is_none_or(|span| {
+                    child_is_owned(span)
+                        && validation.left_span.start <= span.start
+                        && span.end <= validation.left_span.end
+                })
+                && validation.right_unit_span.is_none_or(|span| {
+                    child_is_owned(span)
+                        && validation.right_span.start <= span.start
+                        && span.end <= validation.right_span.end
+                })
                 && validation.status == "declared"
         })
         && class.methods.iter().all(|method| {
@@ -23450,6 +23473,20 @@ system Envelope {
             &class_source[validation.expression_span.start..validation.expression_span.end],
             "name != \"\""
         );
+        assert_eq!(
+            &class_source[validation.left_span.start..validation.left_span.end],
+            "name"
+        );
+        assert_eq!(
+            &class_source[validation.operator_span.start..validation.operator_span.end],
+            "!="
+        );
+        assert_eq!(
+            &class_source[validation.right_span.start..validation.right_span.end],
+            "\"\""
+        );
+        assert_eq!(validation.left_unit_span, None);
+        assert_eq!(validation.right_unit_span, None);
         for (method_name, expected) in [("bad", "self.name"), ("missing", "self.unknown")] {
             let method = class_info
                 .methods
@@ -23503,6 +23540,29 @@ system Envelope {
             "class_object_spans.eng",
             object_source,
             &CheckOptions::default(),
+        );
+        let validation = object_report.semantic_program.classes[0]
+            .validations
+            .first()
+            .expect("object class validation");
+        assert_eq!(
+            &object_source[validation.left_span.start..validation.left_span.end],
+            "conductance"
+        );
+        assert_eq!(
+            &object_source[validation.operator_span.start..validation.operator_span.end],
+            ">"
+        );
+        assert_eq!(
+            &object_source[validation.right_span.start..validation.right_span.end],
+            "0 W/K"
+        );
+        let right_unit_span = validation
+            .right_unit_span
+            .expect("class validation RHS unit span");
+        assert_eq!(
+            &object_source[right_unit_span.start..right_unit_span.end],
+            "W/K"
         );
         assert_span(
             &object_report,

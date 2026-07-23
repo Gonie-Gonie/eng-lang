@@ -4757,6 +4757,7 @@ function Assert-VscodeExtensionContract {
     $GrammarSource = Get-Content -LiteralPath $GrammarPath -Raw
     $GrammarTemplateSource = Get-Content -LiteralPath $GrammarSourcePath -Raw
     $BuildGrammarSource = Get-Content -LiteralPath $BuildGrammarPath -Raw
+    $TextMateExampleCoverageSource = Get-Content -LiteralPath $TextMateExampleCoverageTestPath -Raw
     foreach ($RequiredGrammarToken in @(
         "read", "json", "toml", "render", "template", "open", "sqlite",
         "post", "check", "coverage", "sample", "lhs", "uniform",
@@ -4816,6 +4817,16 @@ function Assert-VscodeExtensionContract {
     }
     if (-not $GrammarTemplateSource.Contains('"uncertaintyCalls"') -or -not $GrammarTemplateSource.Contains('"#uncertaintyCalls"') -or -not $GrammarTemplateSource.Contains('"uncertaintyCallContent"') -or -not $GrammarTemplateSource.Contains('"#uncertaintyCallContent"') -or -not $GrammarTemplateSource.Contains('"uncertaintyCallNestedExpression"') -or -not $GrammarTemplateSource.Contains('"#uncertaintyCallNestedExpression"')) {
         throw "VS Code grammar source must share and recursively nest uncertainty-call content"
+    }
+    foreach ($RequiredClassValidationGrammarToken in @(
+        '"begin": "^\\s*(validate)\\s*(\\{)"',
+        '"name": "meta.block.validation.englang"',
+        "assertClassValidationScopes",
+        "classValidationContextChecks"
+    )) {
+        if (-not ($GrammarTemplateSource.Contains($RequiredClassValidationGrammarToken) -or $TextMateExampleCoverageSource.Contains($RequiredClassValidationGrammarToken))) {
+            throw "VS Code class validation first-paint contract missing token $RequiredClassValidationGrammarToken"
+        }
     }
     if (-not $BuildGrammarSource.Contains("operator_words") -or -not $BuildGrammarSource.Contains("GrammarOnlyOperatorWordAliases") -or -not $BuildGrammarSource.Contains("{{OPERATOR_WORDS}}")) {
         throw "VS Code grammar build must generate operator words from editor metadata while preserving compatibility aliases"
@@ -7148,6 +7159,18 @@ function Assert-VscodeExtensionContract {
 
     $LspSource = Get-Content -LiteralPath $LspSourcePath -Raw
     $LspCliSource = Get-Content -LiteralPath $LspCliSourcePath -Raw
+    foreach ($RequiredClassValidationSemanticToken in @(
+        "validation.left_span",
+        "validation.left_unit_span",
+        "validation.operator_span",
+        "validation.right_span",
+        "validation.right_unit_span",
+        "class_validation_semantic_tokens_use_exact_operand_operator_and_unit_spans"
+    )) {
+        if (-not $LspSource.Contains($RequiredClassValidationSemanticToken)) {
+            throw "eng-lsp class validation semantic highlighting missing token $RequiredClassValidationSemanticToken"
+        }
+    }
     foreach ($RequiredLspQuickFixToken in @(
         "OptionValueQuickFix",
         "model_option_quick_fix",

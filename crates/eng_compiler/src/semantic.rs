@@ -573,8 +573,13 @@ pub struct ClassValidationInfo {
     pub expression: String,
     pub expression_span: SourceSpan,
     pub left: String,
+    pub left_span: SourceSpan,
+    pub left_unit_span: Option<SourceSpan>,
     pub operator: String,
+    pub operator_span: SourceSpan,
     pub right: String,
+    pub right_span: SourceSpan,
+    pub right_unit_span: Option<SourceSpan>,
     pub status: String,
     pub line: usize,
 }
@@ -3678,7 +3683,8 @@ fn validate_command_expression(
     }
 
     let target_span = command.target_span.unwrap_or(command.expression_span);
-    let Some((left, _operator, right)) = split_validation_expression(&command.target, target_span)
+    let Some(ValidationComparison { left, right, .. }) =
+        split_validation_expression(&command.target, target_span)
     else {
         diagnostics.push(
             Diagnostic::error(
@@ -3887,6 +3893,14 @@ struct ValidationExpression {
     span: SourceSpan,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ValidationComparison {
+    left: ValidationExpression,
+    operator: String,
+    operator_span: SourceSpan,
+    right: ValidationExpression,
+}
+
 fn trimmed_byte_range(text: &str, start: usize, end: usize) -> Option<(usize, usize)> {
     let slice = text.get(start..end)?;
     let trimmed = slice.trim();
@@ -3932,22 +3946,32 @@ fn source_span_for_subslice(
 fn split_validation_expression(
     expression: &str,
     expression_span: SourceSpan,
-) -> Option<(ValidationExpression, String, ValidationExpression)> {
+) -> Option<ValidationComparison> {
     let (index, operator) = top_level_comparison_operator(expression)?;
     let (left_start, left_end) = trimmed_byte_range(expression, 0, index)?;
     let right_start = index + operator.len();
     let (right_start, right_end) = trimmed_byte_range(expression, right_start, expression.len())?;
-    Some((
-        ValidationExpression {
+    Some(ValidationComparison {
+        left: ValidationExpression {
             value: expression[left_start..left_end].to_owned(),
             span: source_span_for_child_range(expression_span, left_start, left_end),
         },
-        operator.to_owned(),
-        ValidationExpression {
+        operator: operator.to_owned(),
+        operator_span: source_span_for_child_range(expression_span, index, index + operator.len()),
+        right: ValidationExpression {
             value: expression[right_start..right_end].to_owned(),
             span: source_span_for_child_range(expression_span, right_start, right_end),
         },
-    ))
+    })
+}
+
+fn validation_expression_unit_span(expression: &ValidationExpression) -> Option<SourceSpan> {
+    let (_value, unit) = numeric_literal_with_optional_unit(&expression.value)?;
+    let unit = unit?;
+    unit_info_for_symbol(&unit)?;
+    let start = expression.value.rfind(&unit)?;
+    let end = start + unit.len();
+    Some(source_span_for_child_range(expression.span, start, end))
 }
 
 fn top_level_comparison_operator(expression: &str) -> Option<(usize, &'static str)> {
@@ -4004,7 +4028,8 @@ fn validate_probability_expression(
         return;
     }
     let argument_span = single_call_argument_span(expression).unwrap_or(expression.span);
-    let Some((left, _operator, right)) = split_validation_expression(&call.args[0], argument_span)
+    let Some(ValidationComparison { left, right, .. }) =
+        split_validation_expression(&call.args[0], argument_span)
     else {
         diagnostics.push(
             Diagnostic::error(
@@ -11025,7 +11050,7 @@ fn analyze_class_validation(
     class_info: &mut ClassInfo,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let Some((left, operator, right)) =
+    let Some(comparison) =
         split_validation_expression(&validation.expression, validation.expression_span)
     else {
         diagnostics.push(
@@ -11042,12 +11067,25 @@ fn analyze_class_validation(
         );
         return;
     };
+    let ValidationComparison {
+        left,
+        operator,
+        operator_span,
+        right,
+    } = comparison;
+    let left_unit_span = validation_expression_unit_span(&left);
+    let right_unit_span = validation_expression_unit_span(&right);
     class_info.validations.push(ClassValidationInfo {
         expression: validation.expression.clone(),
         expression_span: validation.expression_span,
         left: left.value,
+        left_span: left.span,
+        left_unit_span,
         operator,
+        operator_span,
         right: right.value,
+        right_span: right.span,
+        right_unit_span,
         status: "declared".to_owned(),
         line: validation.line,
     });

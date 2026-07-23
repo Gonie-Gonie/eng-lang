@@ -591,7 +591,12 @@ semantic metadata but are omitted from the structural Outline.
 
 Class and object symbols select their exact names. Their field and method
 children do the same, while a class validation child selects its rule
-expression.
+expression. Within that rule, declared class-field operands use exact
+`property.readonly.validation` tokens, the comparison uses
+`operator.validation`, and a numeric threshold unit uses
+`type.unit.validation`; unrelated bare identifiers are not promoted to class
+fields. TextMate provides the same field/operator/unit roles while semantic
+tokens load.
 
 Command symbols select their target span. Assertion children select the exact
 comparison operator, with operand fallback for incomplete assertions, rather

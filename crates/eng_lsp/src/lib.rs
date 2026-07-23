@@ -3403,6 +3403,47 @@ fn semantic_tokens(report: &CheckReport, source: &str) -> LspSemanticTokens {
         }
         for validation in &class_info.validations {
             builder.push_keywords_on_line(validation.line, &["validate"], &["validation"]);
+            for (operand, operand_span, unit_span) in [
+                (
+                    validation.left.as_str(),
+                    validation.left_span,
+                    validation.left_unit_span,
+                ),
+                (
+                    validation.right.as_str(),
+                    validation.right_span,
+                    validation.right_unit_span,
+                ),
+            ] {
+                if class_info
+                    .fields
+                    .iter()
+                    .any(|field| field.name == operand.trim())
+                {
+                    builder.push_atomic_named_span(
+                        operand_span,
+                        operand.trim(),
+                        "property",
+                        &["readonly", "validation"],
+                    );
+                }
+                if let (Some(unit_span), Some((_value, Some(unit)))) =
+                    (unit_span, eng_compiler::parse_numeric_literal(operand))
+                {
+                    builder.push_atomic_named_span(
+                        unit_span,
+                        &unit,
+                        "type",
+                        &["unit", "validation"],
+                    );
+                }
+            }
+            builder.push_atomic_named_span(
+                validation.operator_span,
+                &validation.operator,
+                "operator",
+                &["validation"],
+            );
         }
         for method in &class_info.methods {
             builder.push_named_span(method.span, &method.name, "method", &["declaration"]);
@@ -14316,6 +14357,79 @@ mod tests {
             "evaluated validations and inherited fields are not source children of the copy"
         );
         assert_no_semantic_token_overlaps(&snapshot, "class_member_spans.eng");
+    }
+
+    #[test]
+    fn class_validation_semantic_tokens_use_exact_operand_operator_and_unit_spans() {
+        let source = concat!(
+            "note = \"\u{1f600} current minimum label m\"\r\n",
+            "class Limits {\r\n",
+            "    current: Length [m]\r\n",
+            "    minimum: Length [m] = 0 m\r\n",
+            "    label: String\r\n",
+            "    validate {\r\n",
+            "        current > minimum // current > minimum\r\n",
+            "        current >= 0 m\r\n",
+            "        label != \"\"\r\n",
+            "        current > 0 mystery\r\n",
+            "    }\r\n",
+            "}\r\n",
+        );
+        let snapshot = snapshot_for_source(Path::new("class_validation_tokens.eng"), source);
+        assert!(
+            snapshot.diagnostics.is_empty(),
+            "{:?}",
+            snapshot.diagnostics
+        );
+        let lines = source.lines().collect::<Vec<_>>();
+        let token_at = |line_index: usize, label: &str, token_type: &str| {
+            let line = lines[line_index];
+            let byte_start = line.find(label).expect("class validation token source");
+            snapshot.semantic_tokens.tokens.iter().find(|token| {
+                token.line == line_index
+                    && token.start == utf16_len(&line[..byte_start])
+                    && token.length == utf16_len(label)
+                    && token.token_type == token_type
+            })
+        };
+
+        for (line_index, label) in [(6, "current"), (6, "minimum"), (7, "current"), (8, "label")] {
+            let token = token_at(line_index, label, "property")
+                .unwrap_or_else(|| panic!("missing validation property `{label}`"));
+            assert!(semantic_token_has_modifier(token, "readonly"));
+            assert!(semantic_token_has_modifier(token, "validation"));
+        }
+        for (line_index, label) in [(6, ">"), (7, ">="), (8, "!=")] {
+            let token = token_at(line_index, label, "operator")
+                .unwrap_or_else(|| panic!("missing validation operator `{label}`"));
+            assert!(semantic_token_has_modifier(token, "validation"));
+        }
+        let unit_line = lines[7];
+        let unit_byte_start = unit_line.rfind('m').expect("class validation unit source");
+        let unit = snapshot
+            .semantic_tokens
+            .tokens
+            .iter()
+            .find(|token| {
+                token.line == 7
+                    && token.start == utf16_len(&unit_line[..unit_byte_start])
+                    && token.length == utf16_len("m")
+                    && token.token_type == "type"
+            })
+            .expect("class validation unit token");
+        assert!(semantic_token_has_modifier(unit, "unit"));
+        assert!(semantic_token_has_modifier(unit, "validation"));
+        let unknown_unit_line = lines[9];
+        let unknown_unit_start = unknown_unit_line
+            .find("mystery")
+            .expect("unknown class validation unit source");
+        assert!(!snapshot.semantic_tokens.tokens.iter().any(|token| {
+            token.line == 9
+                && token.start == utf16_len(&unknown_unit_line[..unknown_unit_start])
+                && token.length == utf16_len("mystery")
+                && token.token_type == "type"
+        }));
+        assert_no_semantic_token_overlaps(&snapshot, "class_validation_tokens.eng");
     }
 
     #[test]

@@ -327,6 +327,47 @@ function assertUncertaintyAliasCallScopes(grammar, initialRuleStack) {
   return cases.length;
 }
 
+function assertClassValidationScopes(grammar, initialRuleStack) {
+  const lines = [
+    "validate {",
+    "    current > minimum",
+    "    area >= 0 m2",
+    "}"
+  ];
+  const expectations = [
+    { line: 0, label: "validate", scope: "keyword.control.validation.englang" },
+    { line: 1, label: "current", scope: "variable.other.property.englang" },
+    { line: 1, label: "minimum", scope: "variable.other.property.englang" },
+    { line: 1, label: ">", scope: "keyword.operator.englang" },
+    { line: 2, label: "area", scope: "variable.other.property.englang" },
+    { line: 2, label: ">=", scope: "keyword.operator.englang" },
+    { line: 2, label: "m2", scope: "constant.other.unit.englang" }
+  ];
+  const tokensByLine = [];
+  let ruleStack = initialRuleStack;
+  for (const line of lines) {
+    const tokenized = grammar.tokenizeLine(line, ruleStack);
+    ruleStack = tokenized.ruleStack;
+    tokensByLine.push(tokenized.tokens);
+  }
+  for (const expectation of expectations) {
+    const line = lines[expectation.line];
+    const startIndex = line.indexOf(expectation.label);
+    const scopes = overlappingScopes(
+      tokensByLine[expectation.line],
+      startIndex,
+      startIndex + expectation.label.length
+    );
+    if (!scopes.includes(expectation.scope)) {
+      throw new Error(
+        `class validation ${expectation.label} is missing ${expectation.scope}; ` +
+          `scopes=${scopes.join(",") || "<none>"}`
+      );
+    }
+  }
+  return expectations.length;
+}
+
 function isCommentOrString(scopes) {
   return scopes.some((scope) => scope.startsWith("comment.") || scope.startsWith("string."));
 }
@@ -375,6 +416,10 @@ async function main() {
     throw new Error("VS Code TextMate runtime could not load source.englang");
   }
   const uncertaintyContextChecks = assertUncertaintyAliasCallScopes(
+    grammar,
+    runtime.textmate.INITIAL
+  );
+  const classValidationContextChecks = assertClassValidationScopes(
     grammar,
     runtime.textmate.INITIAL
   );
@@ -632,7 +677,8 @@ async function main() {
       `and ${requiredScopes.reduce((total, requirement) => total + requirement.count, 0)} ` +
       `role-sensitive occurrence(s), ${checkedSemanticOccurrences} semantic/TextMate parity ` +
       `occurrence(s) across ${files.length} example file(s) and ${semanticSnapshotCount} semantic ` +
-      `snapshot(s), plus ${uncertaintyContextChecks} uncertainty alias context check(s); skipped ` +
+      `snapshot(s), plus ${uncertaintyContextChecks} uncertainty alias and ` +
+      `${classValidationContextChecks} class validation context check(s); skipped ` +
       `${skippedLexicalOccurrences} string/comment occurrence(s).`
   );
 }
