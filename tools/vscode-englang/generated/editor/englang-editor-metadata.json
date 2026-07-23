@@ -2024,7 +2024,7 @@
                                  "lsp_kind":  9
                              },
                              {
-                                 "detail":  "Native: Paired-TimeSeries RMSE with declared-unit scalar results plus common quality result projection for validations, executable typed table expectations, schema constraints, TimeSeries quality summaries, row/field failure details, report-facing quality tables, and IDE quality inspection.",
+                                 "detail":  "Native: Paired-TimeSeries RMSE with declared-unit scalar results plus common quality result projection for validations, executable typed table expectations, schema constraints, DateTime-aware missing-value interpolation, TimeSeries quality summaries, row/field failure details, report-facing quality tables, and IDE quality inspection.",
                                  "kind":  "stdlib",
                                  "label":  "eng.quality",
                                  "lsp_kind":  9
@@ -3680,7 +3680,7 @@
                                                                    "status_label":  "Native workflow support"
                                                                },
                                                                {
-                                                                   "documentation":  "Paired-TimeSeries RMSE with declared-unit scalar results plus common quality result projection for validations, executable typed table expectations, schema constraints, TimeSeries quality summaries, row/field failure details, report-facing quality tables, and IDE quality inspection.",
+                                                                   "documentation":  "Paired-TimeSeries RMSE with declared-unit scalar results plus common quality result projection for validations, executable typed table expectations, schema constraints, DateTime-aware missing-value interpolation, TimeSeries quality summaries, row/field failure details, report-facing quality tables, and IDE quality inspection.",
                                                                    "label":  "rmse(left: TimeSeries, right: TimeSeries) -\u003e Quantity",
                                                                    "name":  "rmse",
                                                                    "owner":  "eng.quality",
