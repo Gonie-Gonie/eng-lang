@@ -882,7 +882,7 @@
         "englang.inlayHints.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show compiler-inferred type and engineering unit hints after unannotated EngLang bindings."
+          "description": "Show compiler-inferred type and engineering unit hints after unannotated root, function-local, and where-local bindings."
         },
         "englang.reviewRiskDecorations.enabled": {
           "type": "boolean",

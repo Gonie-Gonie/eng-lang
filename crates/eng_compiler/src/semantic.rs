@@ -81,6 +81,9 @@ pub struct FunctionParamInfo {
 pub struct FunctionLocalInfo {
     pub name: String,
     pub expression: String,
+    pub quantity_kind: String,
+    pub display_unit: String,
+    pub status: String,
     pub line: usize,
     pub span: SourceSpan,
 }
@@ -2721,6 +2724,9 @@ pub fn analyze(program: &ParsedProgram) -> SemanticOutput {
                         functions[function_index].locals.push(FunctionLocalInfo {
                             name: binding.name.clone(),
                             expression: binding.expression.clone(),
+                            quantity_kind: "unknown".to_owned(),
+                            display_unit: "unknown".to_owned(),
+                            status: "pending".to_owned(),
                             line: binding.line,
                             span: binding.span,
                         });
@@ -5818,7 +5824,9 @@ fn validate_function_returns(
     consts: &[ConstInfo],
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let function_signatures = functions.to_vec();
     for function in functions.iter_mut() {
+        infer_function_local_types(function, consts, &function_signatures);
         let Some(expression) = function.return_expression.clone() else {
             diagnostics.push(
                 Diagnostic::error(
@@ -5913,6 +5921,61 @@ fn validate_function_returns(
             function.status = "unit_mismatch".to_owned();
         } else if !has_side_effect {
             function.status = "unit_consistent".to_owned();
+        }
+    }
+}
+
+fn infer_function_local_types(
+    function: &mut FunctionInfo,
+    consts: &[ConstInfo],
+    functions: &[FunctionInfo],
+) {
+    let mut available_bindings = consts
+        .iter()
+        .filter(|const_info| const_info.importable)
+        .map(|const_info| TypedBinding {
+            name: const_info.name.clone(),
+            semantic_type: SemanticType {
+                quantity_kind: const_info.quantity_kind.clone(),
+                display_unit: const_info.display_unit.clone(),
+            },
+            is_top_level: true,
+            line: const_info.line,
+            span: const_info.span,
+        })
+        .chain(function.parameters.iter().map(|parameter| TypedBinding {
+            name: parameter.name.clone(),
+            semantic_type: SemanticType {
+                quantity_kind: parameter.quantity_kind.clone(),
+                display_unit: parameter.display_unit.clone(),
+            },
+            is_top_level: false,
+            line: parameter.span.line,
+            span: parameter.span,
+        }))
+        .collect::<Vec<_>>();
+
+    for local in &mut function.locals {
+        if let Some(semantic_type) = infer_scoped_binding_semantic_type(
+            &local.name,
+            &local.expression,
+            &available_bindings,
+            functions,
+        ) {
+            local.quantity_kind = semantic_type.quantity_kind.clone();
+            local.display_unit = semantic_type.display_unit.clone();
+            local.status = "typed".to_owned();
+            available_bindings.push(TypedBinding {
+                name: local.name.clone(),
+                semantic_type,
+                is_top_level: false,
+                line: local.line,
+                span: local.span,
+            });
+        } else {
+            local.quantity_kind = "unknown".to_owned();
+            local.display_unit = "unknown".to_owned();
+            local.status = "unresolved".to_owned();
         }
     }
 }

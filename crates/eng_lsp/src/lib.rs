@@ -1362,27 +1362,93 @@ fn inferred_type_inlay_hints(report: &CheckReport, source: &str) -> Vec<LspInlay
         .iter()
         .filter(|info| info.source == TypeInfoSource::Inferred && info.span.is_root_source())
         .filter_map(|info| {
-            let annotation = inferred_type_annotation(&info.quantity_kind, &info.display_unit)?;
-            let line = info.span.line.checked_sub(1)?;
-            let source_line = lines.get(line).copied()?;
-            let byte_start = info.span.column.checked_sub(1)?;
-            let byte_length = info.span.end.checked_sub(info.span.start)?;
-            let byte_end = byte_start.checked_add(byte_length)?;
-            if source_line.get(byte_start..byte_end)? != info.name {
-                return None;
-            }
-            Some(LspInlayHint {
-                line,
-                character: utf16_len(&source_line[..byte_end]),
-                name: info.name.clone(),
-                label: format!(": {annotation}"),
-                tooltip: format!("`{}` is inferred as `{annotation}`.", info.name),
-            })
+            inferred_type_inlay_hint(
+                &lines,
+                &info.name,
+                &info.quantity_kind,
+                &info.display_unit,
+                info.span,
+                None,
+            )
         })
         .collect::<Vec<_>>();
+    for function in &report.semantic_program.functions {
+        let scope = format!("function `{}`", function.name);
+        hints.extend(
+            function
+                .locals
+                .iter()
+                .filter(|local| local.status == "typed" && local.span.is_root_source())
+                .filter_map(|local| {
+                    inferred_type_inlay_hint(
+                        &lines,
+                        &local.name,
+                        &local.quantity_kind,
+                        &local.display_unit,
+                        local.span,
+                        Some(&scope),
+                    )
+                }),
+        );
+    }
+    for block in &report.semantic_program.where_blocks {
+        let scope = block.owner_line.map_or_else(
+            || "a `where` block".to_owned(),
+            |line| format!("the `where` block for line {line}"),
+        );
+        hints.extend(
+            block
+                .bindings
+                .iter()
+                .filter(|binding| binding.status == "typed" && binding.span.is_root_source())
+                .filter_map(|binding| {
+                    inferred_type_inlay_hint(
+                        &lines,
+                        &binding.name,
+                        &binding.quantity_kind,
+                        &binding.display_unit,
+                        binding.span,
+                        Some(&scope),
+                    )
+                }),
+        );
+    }
     hints.sort();
     hints.dedup();
     hints
+}
+
+fn inferred_type_inlay_hint(
+    lines: &[&str],
+    name: &str,
+    quantity_kind: &str,
+    display_unit: &str,
+    span: SourceSpan,
+    scope: Option<&str>,
+) -> Option<LspInlayHint> {
+    if !span.is_root_source() {
+        return None;
+    }
+    let annotation = inferred_type_annotation(quantity_kind, display_unit)?;
+    let line = span.line.checked_sub(1)?;
+    let source_line = lines.get(line).copied()?;
+    let byte_start = span.column.checked_sub(1)?;
+    let byte_length = span.end.checked_sub(span.start)?;
+    let byte_end = byte_start.checked_add(byte_length)?;
+    if source_line.get(byte_start..byte_end)? != name {
+        return None;
+    }
+    let tooltip = scope.map_or_else(
+        || format!("`{name}` is inferred as `{annotation}`."),
+        |scope| format!("`{name}` in {scope} is inferred as `{annotation}`."),
+    );
+    Some(LspInlayHint {
+        line,
+        character: utf16_len(&source_line[..byte_end]),
+        name: name.to_owned(),
+        label: format!(": {annotation}"),
+        tooltip,
+    })
 }
 
 fn inferred_type_annotation(quantity_kind: &str, display_unit: &str) -> Option<String> {
@@ -4898,7 +4964,10 @@ fn document_symbols(report: &CheckReport, source: &str) -> Vec<LspDocumentSymbol
             make_document_symbol_at_span(
                 &lines,
                 local.name.clone(),
-                "local".to_owned(),
+                inferred_type_annotation(&local.quantity_kind, &local.display_unit).map_or_else(
+                    || "local".to_owned(),
+                    |annotation| format!("local {annotation}"),
+                ),
                 SYMBOL_KIND_VARIABLE,
                 local.span,
                 Vec::new(),
@@ -10224,9 +10293,9 @@ pub fn hover_items(report: &CheckReport, source: Option<&str>) -> Vec<LspHover> 
                     "local `{}` in function `{}` = {}",
                     local.name, function.name, local.expression
                 ),
-                quantity_kind: "local".to_owned(),
-                display_unit: "-".to_owned(),
-                status: Some("function_scope".to_owned()),
+                quantity_kind: local.quantity_kind.clone(),
+                display_unit: local.display_unit.clone(),
+                status: Some(local.status.clone()),
             });
         }
     }
@@ -25718,6 +25787,7 @@ with {
         let source = r#"fn heat_loss(UA: Conductance [W/K], dT: TemperatureDelta [K]) -> HeatRate [W] {
     UA_local = UA
     dT_local = dT
+    unresolved_local = missing_name
     return UA_local * dT_local
 }
 
@@ -25735,10 +25805,33 @@ Q = heat_loss(150 W/K, 8 K)
             .contains("fn heat_loss(UA: Conductance [W/K], dT: TemperatureDelta [K])"));
         assert!(function_hover.detail.contains("-> HeatRate [W]"));
         assert!(function_hover.detail.contains("locals UA_local, dT_local"));
-        assert!(snapshot
+        let local_hover = snapshot
             .hovers
             .iter()
-            .any(|hover| { hover.kind == "function_local" && hover.name == "heat_loss.UA_local" }));
+            .find(|hover| hover.kind == "function_local" && hover.name == "heat_loss.UA_local")
+            .expect("typed function-local hover should be present");
+        assert_eq!(local_hover.quantity_kind, "Conductance");
+        assert_eq!(local_hover.display_unit, "W/K");
+        assert_eq!(local_hover.status.as_deref(), Some("typed"));
+        assert!(snapshot.inlay_hints.iter().any(|hint| {
+            hint.line == 1 && hint.name == "UA_local" && hint.label == ": Conductance [W/K]"
+        }));
+        assert!(snapshot.inlay_hints.iter().any(|hint| {
+            hint.line == 2 && hint.name == "dT_local" && hint.label == ": TemperatureDelta [K]"
+        }));
+        assert!(!snapshot
+            .inlay_hints
+            .iter()
+            .any(|hint| hint.name == "unresolved_local"));
+        let function_symbol = snapshot
+            .document_symbols
+            .iter()
+            .find(|symbol| symbol.name == "heat_loss")
+            .expect("function outline symbol should be present");
+        assert!(function_symbol
+            .children
+            .iter()
+            .any(|symbol| symbol.name == "UA_local" && symbol.detail == "local Conductance [W/K]"));
         assert!(snapshot.completions.iter().any(|completion| {
             completion.label == "heat_loss"
                 && completion.kind == "function"
@@ -25766,6 +25859,12 @@ where {
         assert!(hover.detail.contains("owner line 2"));
         assert!(hover.detail.contains("Q_for_energy"));
         assert!(hover.detail.contains("= Q_coil"));
+        assert!(snapshot.inlay_hints.iter().any(|hint| {
+            hint.line == 3
+                && hint.name == "Q_for_energy"
+                && hint.label == ": HeatRate [W]"
+                && hint.tooltip.contains("`where` block for line 2")
+        }));
     }
 
     #[test]

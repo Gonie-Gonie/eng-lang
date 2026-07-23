@@ -75,7 +75,8 @@ embedding compiler logic in JavaScript.
   severity, and exact range under the caret
 - hover from compiler review metadata
 - compiler-inferred type and engineering-unit inlay hints after unannotated
-  bindings, with an `englang.inlayHints.enabled` toggle
+  root, function-local, and `where`-local bindings, with an
+  `englang.inlayHints.enabled` toggle
 - position-aware completion from compiler/editor metadata
 - compiler-derived signature help while typing local or statically imported
   user-function calls, zero-argument class-object method calls, and structured

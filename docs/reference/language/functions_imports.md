@@ -25,6 +25,10 @@ Rules:
   one `return` expression.
 - Function-local bindings are part of the function body, not importable module
   symbols.
+- Supported function-local expressions are inferred in source order from
+  parameters, importable constants, prior locals, and pure function calls.
+  Their quantity/unit appears in hover, Outline, compiler summary JSON, and
+  editor inlay hints; unresolved locals are omitted from hints.
 - Functions are pure. Side-effecting statements and expressions such as
   `print`, `write`, `export`, `run command`, `read text/json/toml`, and
   `promote` are rejected inside function bodies with `E-FN-SIDE-EFFECT-001`.

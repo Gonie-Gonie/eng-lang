@@ -406,24 +406,28 @@ without reading `class_summary` directly.
 
 Function hovers expose the full signature, return quantity/unit, return
 expression when available, and function-local binding names. `function_local`
-hover entries are scoped as `function.local` so editor clients can distinguish
-function-local symbols from importable or top-level bindings.
+hover entries are scoped as `function.local` and carry each successfully
+inferred local quantity, display unit, and status so editor clients can
+distinguish them from importable or top-level bindings.
 
 `where_local` hovers expose owner-local `where { ... }` bindings as
 `where.<name>` with inferred quantity/unit, owner line, expression, and status.
 
 ## Inferred Type Hints
 
-`inlay_hints` contains LSP `InlayHint` objects for unannotated bindings whose
-type was inferred by the compiler. Each hint is anchored after the exact
-compiler-owned declaration name, uses zero-based UTF-16 `position` coordinates,
-has `kind: 1` (`Type`), and labels quantities in source form such as
+`inlay_hints` contains LSP `InlayHint` objects for unannotated root bindings,
+ordered function locals, and owner-scoped `where` locals whose type was
+inferred by the compiler. Each hint is anchored after the exact compiler-owned
+declaration name, uses zero-based UTF-16 `position` coordinates, has `kind: 1`
+(`Type`), and labels quantities in source form such as
 `: HeatRate [kW]` or `: TimeSeries[Time] of HeatRate [W]`. Primitive values use
 labels such as `: String` without an artificial `[unknown]` unit.
 
 Explicit and `const` declarations already show their annotation in source and
-do not receive a duplicate hint. Unresolved types, imported-source spans, and
-name spans that cannot be verified against the root buffer are omitted. The
+do not receive a duplicate hint. Function locals are inferred in declaration
+order from parameters, importable constants, earlier locals, and supported pure
+calls. Unresolved types, imported-source spans, and name spans that cannot be
+verified against the root buffer are omitted. The
 `data.name` field lets the native IDE show the same compiler payload in its
 Highlights inspector. Persistent clients request a visible subset through
 `textDocument/inlayHint`; the server advertises `inlayHintProvider: true`.

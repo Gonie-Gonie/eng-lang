@@ -7745,6 +7745,18 @@ pub fn review_json(report: &CheckReport) -> String {
                 "          \"expression\": \"{}\",\n",
                 json_escape(&local.expression)
             ));
+            json.push_str(&format!(
+                "          \"quantity_kind\": \"{}\",\n",
+                json_escape(&local.quantity_kind)
+            ));
+            json.push_str(&format!(
+                "          \"display_unit\": \"{}\",\n",
+                json_escape(&local.display_unit)
+            ));
+            json.push_str(&format!(
+                "          \"status\": \"{}\",\n",
+                json_escape(&local.status)
+            ));
             json.push_str(&format!("          \"line\": {}\n", local.line));
             json.push_str("        }");
         }
@@ -28564,6 +28576,22 @@ with {
             .locals
             .iter()
             .all(|local| !local.span.is_root_source()));
+        assert_eq!(
+            imported_function
+                .locals
+                .iter()
+                .map(|local| (
+                    local.name.as_str(),
+                    local.quantity_kind.as_str(),
+                    local.display_unit.as_str(),
+                    local.status.as_str(),
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("UA_local", "Conductance", "W/K", "typed"),
+                ("dT_local", "TemperatureDelta", "K", "typed"),
+            ]
+        );
         let q_wall = report
             .semantic_program
             .typed_bindings
@@ -28579,6 +28607,8 @@ with {
         let review = review_json(&report);
         assert!(review.contains("\"function_summary\""));
         assert!(review.contains("\"heat_loss\""));
+        assert!(review.contains("\"quantity_kind\": \"Conductance\""));
+        assert!(review.contains("\"display_unit\": \"W/K\""));
     }
 
     #[test]
