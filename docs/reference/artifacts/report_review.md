@@ -1036,8 +1036,13 @@ result.engres               typed_payload.table_transforms
 Each transform entry records the binding, operation, source table, optional
 secondary table, schema, selected columns, derived columns, sort keys,
 predicate metadata, join keys, input/output row counts, matched row indices or
-pair counts, row diagnostics, status, reason, and source line. General table derived-value
-execution and fill transforms remain planned.
+pair counts, row diagnostics, status, reason, and source line. Filter predicate
+metadata is the projection of a compiler-owned executable plan; nested
+parentheses, `not`, Boolean columns, and `and`/`or` execute from that plan rather
+than being reparsed independently by the runtime. Unsupported conditions fail
+checking with `E-TABLE-PREDICATE-UNSUPPORTED` and do not appear as
+`metadata_only` runtime predicates. General table derived-value execution and
+fill transforms remain planned.
 
 ## Manual Checks
 

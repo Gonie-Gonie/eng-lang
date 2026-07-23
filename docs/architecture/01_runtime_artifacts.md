@@ -505,7 +505,10 @@ Runtime `eng run` artifacts may add `table_selections[]` and
 selected binding, source table, return column, filters, matched row count,
 selected row values, status, reason, and source line. Transform entries record
 schema-aware filter/select/derive/sort/require_one/join evidence, including row
-counts, predicates, join keys, row diagnostics, status, and reason.
+counts, predicates, join keys, row diagnostics, status, and reason. Filter rows
+are selected by the compiler-owned predicate plan used during checking; the
+runtime does not maintain a second string parser or accept metadata-only
+conditions.
 
 `review.json` is produced by `eng check --review` and by saved `eng run`
 artifacts. The `plot_manifest` section declares the runtime plot manifest

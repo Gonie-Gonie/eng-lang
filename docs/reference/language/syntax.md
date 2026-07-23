@@ -503,14 +503,22 @@ as `object_store.objects[].temporal`; print/write formatting uses the same ISO
 value.
 
 `select` accepts `column` for one selected column and `columns` for a comma
-separated list. The compiler validates referenced predicate, selected,
-derived-source, and sort-key columns against the promoted table schema, rejects
-obvious predicate literal type mismatches with `E-TABLE-PREDICATE-TYPE`, and
-validates join keys against both promoted table schemas. Date/DateTime
+separated list. A filter predicate is compiled into an executable plan with
+parentheses, `not`, `and`, `or`, direct `Bool` columns or literals, `==`, `!=`,
+`<`, `<=`, `>`, `>=`, and `is none` / `is not none`. The compiler validates
+referenced predicate, selected, derived-source, and sort-key columns against the
+promoted table schema, rejects direct use of a non-Bool column with
+`E-TABLE-PREDICATE-TYPE`, and validates join keys against both promoted table
+schemas. A condition outside the executable grammar reports
+`E-TABLE-PREDICATE-UNSUPPORTED` on the full condition instead of becoming a
+metadata-only predicate that silently excludes every row. Date/DateTime
 predicates compare ISO timestamp strings by UTC instant when both sides include
 time zones, and compare date-only values by their `YYYY-MM-DD` prefix, including
-values produced by a direct or bound `date(year, month, day)` value. It records the transform contract in
-`review_document.table_transforms[]`.
+values produced by a direct or bound `date(year, month, day)` value. Promoted
+CSV `Bool` cells are normalized from `true`/`false`; `Date` and `DateTime` cells
+retain ISO text and are checked against Gregorian calendar rules. Invalid cells
+are listed in runtime table parse diagnostics. The compiler records the
+transform contract in `review_document.table_transforms[]`.
 Runtime artifacts record row counts, selected columns, derived columns, sort
 keys, predicate evidence, join key pair counts, and row diagnostics in
 `typed_payload.table_transforms[]`.

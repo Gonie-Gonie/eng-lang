@@ -803,10 +803,12 @@ fn parse_line_items(
     if let Some(expectation) = parse_expectation_decl(tokens, line_text, owner_line, context) {
         items.push(AstItem::Expectation(expectation));
     }
-    if let Some(predicate) = parse_where_predicate_decl(tokens, line_text, owner_line, context) {
-        items.push(AstItem::WherePredicate(predicate));
-    } else if let Some(binding) = parse_where_binding_decl(tokens, line_text, owner_line, context) {
+    if let Some(binding) = parse_where_binding_decl(tokens, line_text, owner_line, context) {
         items.push(AstItem::WhereBinding(binding));
+    } else if let Some(predicate) =
+        parse_where_predicate_decl(tokens, line_text, owner_line, context)
+    {
+        items.push(AstItem::WherePredicate(predicate));
     }
     if let Some(predicate) = parse_on_predicate_decl(tokens, line_text, owner_line, context) {
         items.push(AstItem::OnPredicate(predicate));
@@ -2573,27 +2575,19 @@ fn parse_where_predicate_decl(
         return None;
     }
     let expression = line_text.trim().trim_end_matches(',').to_owned();
-    if expression.is_empty() || !looks_like_where_predicate(&expression) {
+    if expression.is_empty() {
         return None;
     }
+    let last = tokens
+        .iter()
+        .rev()
+        .find(|token| !matches!(token.kind, TokenKind::Symbol(Symbol::Comma)))?;
     Some(WherePredicateDecl {
         owner_line,
         expression,
         line: first.span.line,
-        span: first.span,
+        span: span_covering_tokens(first, last),
     })
-}
-
-fn looks_like_where_predicate(expression: &str) -> bool {
-    let lowered = expression.to_ascii_lowercase();
-    lowered.contains("==")
-        || lowered.contains("!=")
-        || lowered.contains("<=")
-        || lowered.contains(">=")
-        || lowered.contains('<')
-        || lowered.contains('>')
-        || lowered.contains(" is none")
-        || lowered.contains(" is not none")
 }
 
 fn parse_on_block_decl(tokens: &[Token], owner_line: Option<usize>) -> Option<OnBlockDecl> {

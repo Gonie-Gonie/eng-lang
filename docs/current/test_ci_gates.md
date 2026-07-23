@@ -143,8 +143,11 @@ syntax:
   `runtime/timeseries_coverage.eng` map to the weather workflow smoke.
   They check deterministic station selection, filter/select/derive/sort/require_one/join table
   transform artifacts, Date/DateTime predicate comparison, row-level
-  diagnostics, and Gregorian-year coverage artifacts without real
-  network access.
+  diagnostics, and Gregorian-year coverage artifacts without real network
+  access. Focused compiler/runtime tests additionally require one shared
+  executable predicate plan for parentheses, `not`, Boolean columns, and
+  `and`/`or`; reject unsupported conditions on their exact source span; and
+  preserve Bool/Date/DateTime CSV cells without numeric coercion.
 - Focused `native_date` compiler/runtime/LSP tests cover Gregorian leap
   rules, fast/explicit/`const`/alias typing, Args override validation,
   ISO print and artifact values, object-store links, shadowing, and exact UTF-16

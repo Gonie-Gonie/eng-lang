@@ -3969,23 +3969,61 @@ fn materialize_column(
     parse_failures: &mut Vec<RuntimeParseFailure>,
 ) -> RuntimeColumn {
     let mut missing_count = 0usize;
-    if column.type_name == "DateTime" {
+    if matches!(column.type_name.as_str(), "Date" | "DateTime") {
         let mut values = Vec::new();
         for (row_index, row) in rows.iter().enumerate() {
             let value = row.get(index).map(String::as_str).unwrap_or("").trim();
             if value.is_empty() {
                 missing_count += 1;
-            } else if parse_utc_timestamp_seconds(value).is_none() {
+            } else if !runtime_temporal_cell_is_valid(&column.type_name, value) {
                 parse_failures.push(RuntimeParseFailure {
                     row: row_index + 2,
                     column: column.name.clone(),
                     value: value.to_owned(),
-                    message:
+                    message: if column.type_name == "Date" {
+                        "expected Gregorian Date like 2026-01-01".to_owned()
+                    } else {
                         "expected DateTime like 2026-01-01T00:00:00Z or 2026-01-01T09:00:00+09:00"
-                            .to_owned(),
+                            .to_owned()
+                    },
                 });
             }
             values.push(value.to_owned());
+        }
+        return RuntimeColumn {
+            name: column.name.clone(),
+            type_name: column.type_name.clone(),
+            unit: column.unit.clone(),
+            canonical_unit: None,
+            is_index: column.is_index,
+            values: RuntimeValues::Text(values),
+            canonical_values: Vec::new(),
+            missing_count,
+            conversion_failures: Vec::new(),
+        };
+    }
+
+    if column.type_name == "Bool" {
+        let mut values = Vec::new();
+        for (row_index, row) in rows.iter().enumerate() {
+            let value = row.get(index).map(String::as_str).unwrap_or("").trim();
+            if value.is_empty() {
+                missing_count += 1;
+                values.push(String::new());
+                continue;
+            }
+            let normalized = value.to_ascii_lowercase();
+            if matches!(normalized.as_str(), "true" | "false") {
+                values.push(normalized);
+            } else {
+                parse_failures.push(RuntimeParseFailure {
+                    row: row_index + 2,
+                    column: column.name.clone(),
+                    value: value.to_owned(),
+                    message: "expected Bool cell `true` or `false`".to_owned(),
+                });
+                values.push(value.to_owned());
+            }
         }
         return RuntimeColumn {
             name: column.name.clone(),
@@ -6930,12 +6968,7 @@ fn runtime_table_transform_predicates(
                 .map(|table| {
                     rows.iter()
                         .filter(|row| {
-                            table_transform_expression_matches(
-                                report,
-                                table,
-                                **row,
-                                &predicate.expression,
-                            )
+                            table_transform_predicate_matches(report, table, **row, predicate)
                         })
                         .count()
                 })
@@ -6996,8 +7029,7 @@ fn runtime_table_row_predicates(
     predicates
         .iter()
         .map(|predicate| {
-            let matched =
-                table_transform_expression_matches(report, table, row, &predicate.expression);
+            let matched = table_transform_predicate_matches(report, table, row, predicate);
             let actual = predicate
                 .column
                 .as_deref()
@@ -7033,6 +7065,7 @@ fn table_row_predicate_expected_value(
     match predicate.operator.as_str() {
         "is_none" => Some("none".to_owned()),
         "is_not_none" => Some("not none".to_owned()),
+        "is_true" => Some("true".to_owned()),
         _ => predicate
             .value
             .as_deref()
@@ -7267,70 +7300,79 @@ fn table_transform_row_matches(
     row: usize,
     transform: &eng_compiler::TableTransformInfo,
 ) -> bool {
-    transform.predicates.iter().all(|predicate| {
-        table_transform_expression_matches(report, table, row, &predicate.expression)
-    })
+    transform
+        .predicates
+        .iter()
+        .all(|predicate| table_transform_predicate_matches(report, table, row, predicate))
 }
 
-fn table_transform_expression_matches(
+fn table_transform_predicate_matches(
     report: &CheckReport,
     table: &RuntimeTable,
     row: usize,
-    expression: &str,
+    predicate: &eng_compiler::TablePredicateInfo,
 ) -> bool {
-    let or_parts = split_table_transform_logical(expression, "or");
-    if or_parts.len() > 1 {
-        return or_parts
-            .iter()
-            .any(|part| table_transform_expression_matches(report, table, row, part));
+    if predicate.status != "accepted" {
+        return false;
     }
-    let and_parts = split_table_transform_logical(expression, "and");
-    if and_parts.len() > 1 {
-        return and_parts
-            .iter()
-            .all(|part| table_transform_expression_matches(report, table, row, part));
-    }
-    table_transform_atom_matches(report, table, row, expression.trim())
+    predicate
+        .plan
+        .as_ref()
+        .is_some_and(|plan| table_transform_predicate_plan_matches(report, table, row, plan))
 }
 
-fn table_transform_atom_matches(
+fn table_transform_predicate_plan_matches(
     report: &CheckReport,
     table: &RuntimeTable,
     row: usize,
-    expression: &str,
+    plan: &eng_compiler::TablePredicatePlan,
 ) -> bool {
-    let lowered = expression.to_ascii_lowercase();
-    if let Some(index) = lowered.find(" is not none") {
-        let column = expression[..index].trim();
-        if !table_transform_identifier(column) {
-            return false;
+    match plan {
+        eng_compiler::TablePredicatePlan::Any(items) => items
+            .iter()
+            .any(|item| table_transform_predicate_plan_matches(report, table, row, item)),
+        eng_compiler::TablePredicatePlan::All(items) => items
+            .iter()
+            .all(|item| table_transform_predicate_plan_matches(report, table, row, item)),
+        eng_compiler::TablePredicatePlan::Not(inner) => {
+            !table_transform_predicate_plan_matches(report, table, row, inner)
         }
-        return table_column_value(table, column, row)
-            .is_some_and(|value| !selection_value_is_none(&value));
-    }
-    if let Some(index) = lowered.find(" is none") {
-        let column = expression[..index].trim();
-        if !table_transform_identifier(column) {
-            return false;
-        }
-        return table_column_value(table, column, row)
-            .is_some_and(|value| selection_value_is_none(&value));
-    }
-    for operator in ["==", "!=", "<=", ">=", "<", ">"] {
-        if let Some((left, right)) = expression.split_once(operator) {
-            let column = left.trim();
-            if !table_transform_identifier(column) {
-                return false;
-            }
+        eng_compiler::TablePredicatePlan::Comparison {
+            column,
+            operator,
+            value,
+        } => {
             let Some(actual) = table_column_value(table, column, row) else {
                 return false;
             };
-            let expected = resolve_table_selection_value(right, report)
-                .unwrap_or_else(|| strip_selection_quotes(right));
-            return table_transform_compare_value(table, column, &actual, &expected, operator);
+            match operator.as_str() {
+                "is_none" => selection_value_is_none(&actual),
+                "is_not_none" => !selection_value_is_none(&actual),
+                _ => {
+                    let Some(value) = value.as_deref() else {
+                        return false;
+                    };
+                    let expected = resolve_table_selection_value(value, report)
+                        .unwrap_or_else(|| strip_selection_quotes(value));
+                    table_transform_compare_value(table, column, &actual, &expected, operator)
+                }
+            }
         }
+        eng_compiler::TablePredicatePlan::BooleanColumn { column } => {
+            table_column_value(table, column, row)
+                .and_then(|value| table_transform_bool_value(&value))
+                .unwrap_or(false)
+        }
+        eng_compiler::TablePredicatePlan::Literal(value) => *value,
     }
-    false
+}
+
+fn table_transform_bool_value(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
 }
 
 fn table_transform_compare_value(
@@ -7411,62 +7453,6 @@ fn table_transform_value_before(actual: &str, expected: &str) -> bool {
         (Some(actual), Some(expected)) => actual < expected,
         _ => table_selection_value_before(actual, expected),
     }
-}
-
-fn split_table_transform_logical<'a>(expression: &'a str, keyword: &str) -> Vec<&'a str> {
-    let mut parts = Vec::new();
-    let mut depth = 0i32;
-    let mut in_string = false;
-    let mut previous = '\0';
-    let mut start = 0usize;
-    for (index, character) in expression.char_indices() {
-        if character == '"' && previous != '\\' {
-            in_string = !in_string;
-        } else if !in_string {
-            match character {
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth -= 1,
-                _ if depth == 0
-                    && table_transform_logical_keyword_at(expression, index, keyword) =>
-                {
-                    parts.push(expression[start..index].trim());
-                    start = index + keyword.len();
-                }
-                _ => {}
-            }
-        }
-        previous = character;
-    }
-    let tail = expression[start..].trim();
-    if !tail.is_empty() {
-        parts.push(tail);
-    }
-    parts
-}
-
-fn table_transform_logical_keyword_at(expression: &str, index: usize, keyword: &str) -> bool {
-    let Some(slice) = expression.get(index..index + keyword.len()) else {
-        return false;
-    };
-    if !slice.eq_ignore_ascii_case(keyword) {
-        return false;
-    }
-    let before = expression[..index].chars().next_back();
-    let after = expression[index + keyword.len()..].chars().next();
-    before.is_none_or(|character| !table_transform_identifier_part(character))
-        && after.is_none_or(|character| !table_transform_identifier_part(character))
-}
-
-fn table_transform_identifier(value: &str) -> bool {
-    let mut chars = value.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == '_') && chars.all(table_transform_identifier_part)
-}
-
-fn table_transform_identifier_part(character: char) -> bool {
-    character.is_ascii_alphanumeric() || character == '_'
 }
 
 fn one_based_rows(rows: &[usize]) -> Vec<usize> {
@@ -23439,7 +23425,25 @@ fn unit_seed_matches_quantity(seed_quantity: &str, quantity_kind: &str) -> bool 
 }
 
 fn is_numeric_schema_type(type_name: &str) -> bool {
-    !matches!(type_name, "DateTime" | "String")
+    !matches!(type_name, "Bool" | "Date" | "DateTime" | "String")
+}
+
+fn runtime_temporal_cell_is_valid(type_name: &str, value: &str) -> bool {
+    if type_name == "DateTime" {
+        return parse_utc_timestamp_seconds(value).is_some();
+    }
+    let mut parts = value.split('-');
+    let Some(year) = parts.next().and_then(|part| part.parse::<i64>().ok()) else {
+        return false;
+    };
+    let Some(month) = parts.next().and_then(|part| part.parse::<i64>().ok()) else {
+        return false;
+    };
+    let Some(day) = parts.next().and_then(|part| part.parse::<i64>().ok()) else {
+        return false;
+    };
+    parts.next().is_none()
+        && format_gregorian_date(year, month, day).is_ok_and(|formatted| formatted == value)
 }
 
 fn time_series_quantity(quantity_kind: &str) -> Option<(String, String)> {
@@ -23486,7 +23490,12 @@ fn parse_utc_timestamp_seconds(value: &str) -> Option<i64> {
     let year = date_parts.next()?.parse::<i32>().ok()?;
     let month = date_parts.next()?.parse::<u32>().ok()?;
     let day = date_parts.next()?.parse::<u32>().ok()?;
-    if date_parts.next().is_some() {
+    if date_parts.next().is_some()
+        || format_gregorian_date(i64::from(year), i64::from(month), i64::from(day))
+            .ok()
+            .as_deref()
+            != Some(date)
+    {
         return None;
     }
     let (time, offset_seconds) = split_time_and_utc_offset(time_with_zone)?;
@@ -28546,6 +28555,194 @@ with {
         assert_eq!(time_axis.coverage_status, "missing_or_irregular");
         assert!(time_axis.irregular);
         assert_eq!(diagnostics[0].columns[1].status, "has_diagnostics");
+    }
+
+    #[test]
+    fn evaluates_compiler_owned_nested_table_predicate_plan() {
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repo root");
+        let source_dir = repo_root
+            .join("build")
+            .join("runtime-data-table-predicate-plan");
+        let _ = std::fs::remove_dir_all(&source_dir);
+        std::fs::create_dir_all(source_dir.join("data")).expect("source data dir");
+        std::fs::write(
+            source_dir.join("data").join("rows.csv"),
+            concat!(
+                "id,active,score,region\n",
+                "one,true,10,demo\n",
+                "two,true,-1,demo\n",
+                "three,false,10,demo\n",
+                "four,true,10,blocked\n",
+            ),
+        )
+        .expect("predicate rows csv");
+        let source_path = source_dir.join("main.eng");
+        let source = concat!(
+            "schema FlaggedRow {\n",
+            "    id: String\n",
+            "    active: Bool\n",
+            "    score: DimensionlessNumber [1]\n",
+            "    region: String\n",
+            "}\n\n",
+            "args {\n",
+            "    rows_path: CsvFile = file(\"data/rows.csv\")\n",
+            "}\n\n",
+            "rows = promote csv args.rows_path as FlaggedRow\n",
+            "selected = filter rows\n",
+            "where {\n",
+            "    active and not (score < 0 or region == \"blocked\")\n",
+            "}\n",
+        );
+        let report = check_source(&source_path, source, &CheckOptions::default());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let runtime = materialize_runtime_data(&report, source);
+        let rows = runtime
+            .tables
+            .iter()
+            .find(|table| table.binding == "rows")
+            .expect("source rows table");
+        assert_eq!(
+            table_column_value(rows, "active", 0).as_deref(),
+            Some("true")
+        );
+        assert_eq!(table_column_value(rows, "score", 0).as_deref(), Some("10"));
+        assert_eq!(
+            table_column_value(rows, "region", 0).as_deref(),
+            Some("demo")
+        );
+
+        let predicate = report.semantic_program.table_transforms[0]
+            .predicates
+            .first()
+            .expect("compiler predicate");
+        let Some(eng_compiler::TablePredicatePlan::All(items)) = predicate.plan.as_ref() else {
+            panic!("expected all predicate plan: {:?}", predicate.plan);
+        };
+        assert!(table_transform_predicate_plan_matches(
+            &report, rows, 0, &items[0]
+        ));
+        let eng_compiler::TablePredicatePlan::Not(negated) = &items[1] else {
+            panic!("expected negated predicate: {:?}", items[1]);
+        };
+        let eng_compiler::TablePredicatePlan::Any(alternatives) = negated.as_ref() else {
+            panic!("expected any predicate: {negated:?}");
+        };
+        assert!(!table_transform_predicate_plan_matches(
+            &report,
+            rows,
+            0,
+            &alternatives[0]
+        ));
+        assert!(!table_transform_predicate_plan_matches(
+            &report,
+            rows,
+            0,
+            &alternatives[1]
+        ));
+        assert!(table_transform_predicate_matches(
+            &report, rows, 0, predicate
+        ));
+        assert!(!(1..4).any(|row| table_transform_predicate_matches(&report, rows, row, predicate)));
+        let selected = runtime
+            .table_transforms
+            .iter()
+            .find(|transform| transform.binding == "selected")
+            .expect("selected transform");
+        assert_eq!(selected.matched_row_indices, vec![1]);
+        assert_eq!(selected.output_row_count, 1);
+    }
+
+    #[test]
+    fn materializes_bool_and_date_csv_cells_without_numeric_coercion() {
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repo root");
+        let source_dir = repo_root.join("build").join("runtime-data-bool-date-csv");
+        let _ = std::fs::remove_dir_all(&source_dir);
+        std::fs::create_dir_all(source_dir.join("data")).expect("source data dir");
+        std::fs::write(
+            source_dir.join("data").join("rows.csv"),
+            concat!(
+                "id,active,day,timestamp\n",
+                "ok,true,2024-02-29,2024-02-29T12:00:00Z\n",
+                "bad_date,false,2024-02-30,2024-03-01T12:00:00Z\n",
+                "bad_bool,maybe,2024-03-01,2024-03-01T12:00:00Z\n",
+                "bad_datetime,true,2024-03-02,2024-02-30T12:00:00Z\n",
+            ),
+        )
+        .expect("Bool/Date rows csv");
+        let source_path = source_dir.join("main.eng");
+        let source = concat!(
+            "schema TypedRow {\n",
+            "    id: String\n",
+            "    active: Bool\n",
+            "    day: Date\n",
+            "    timestamp: DateTime\n",
+            "}\n\n",
+            "args {\n",
+            "    rows_path: CsvFile = file(\"data/rows.csv\")\n",
+            "}\n\n",
+            "rows = promote csv args.rows_path as TypedRow\n",
+        );
+        let report = check_source(&source_path, source, &CheckOptions::default());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let runtime = materialize_runtime_data(&report, source);
+        let rows = runtime
+            .tables
+            .iter()
+            .find(|table| table.binding == "rows")
+            .expect("typed rows table");
+        let active = rows
+            .columns
+            .iter()
+            .find(|column| column.name == "active")
+            .expect("active column");
+        assert_eq!(
+            active.values,
+            RuntimeValues::Text(vec![
+                "true".to_owned(),
+                "false".to_owned(),
+                "maybe".to_owned(),
+                "true".to_owned(),
+            ])
+        );
+        let day = rows
+            .columns
+            .iter()
+            .find(|column| column.name == "day")
+            .expect("day column");
+        assert_eq!(
+            day.values,
+            RuntimeValues::Text(vec![
+                "2024-02-29".to_owned(),
+                "2024-02-30".to_owned(),
+                "2024-03-01".to_owned(),
+                "2024-03-02".to_owned(),
+            ])
+        );
+        let timestamp = rows
+            .columns
+            .iter()
+            .find(|column| column.name == "timestamp")
+            .expect("timestamp column");
+        assert!(matches!(timestamp.values, RuntimeValues::Text(_)));
+        assert!(rows.parse_failures.iter().any(|failure| {
+            failure.row == 3
+                && failure.column == "day"
+                && failure.message.contains("Gregorian Date")
+        }));
+        assert!(rows.parse_failures.iter().any(|failure| {
+            failure.row == 4 && failure.column == "active" && failure.message.contains("Bool cell")
+        }));
+        assert!(rows.parse_failures.iter().any(|failure| {
+            failure.row == 5
+                && failure.column == "timestamp"
+                && failure.message.contains("DateTime")
+        }));
     }
 
     #[test]

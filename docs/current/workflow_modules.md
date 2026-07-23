@@ -174,9 +174,9 @@ promoted tables, `typed_payload.table_diagnostics[]` records the current
 reviewable schema/row/coverage summary, `typed_payload.table_selections[]`
 records selected row, selected value, filters, match count, and selection
 reason, `typed_payload.table_transforms[]` records filter/select/derive/sort/require_one/join row
-counts, Date/DateTime predicate comparison evidence, selected columns,
-derived columns, sort keys, predicates, join keys, matched pair counts, row
-diagnostics, status, and reason,
+counts, compiler-planned nested Boolean/Date/DateTime predicate evidence,
+selected columns, derived columns, sort keys, predicates, join keys, matched
+pair counts, row diagnostics, status, and reason,
 `review_document.table_transforms[]` records the static transform contract and
 adds runtime input/output row counts, matched-row counts, status, and reason
 under `runtime_result` after execution,

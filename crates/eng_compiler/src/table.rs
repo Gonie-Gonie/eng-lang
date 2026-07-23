@@ -4,11 +4,28 @@ use crate::semantic::SemanticProgram;
 use crate::{Diagnostic, SchemaColumn, SourceSpan};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TablePredicatePlan {
+    Any(Vec<TablePredicatePlan>),
+    All(Vec<TablePredicatePlan>),
+    Not(Box<TablePredicatePlan>),
+    Comparison {
+        column: String,
+        operator: String,
+        value: Option<String>,
+    },
+    BooleanColumn {
+        column: String,
+    },
+    Literal(bool),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TablePredicateInfo {
     pub expression: String,
     pub column: Option<String>,
     pub operator: String,
     pub value: Option<String>,
+    pub plan: Option<TablePredicatePlan>,
     pub status: String,
     pub line: usize,
 }
@@ -375,28 +392,49 @@ fn predicates_for_owner(
         })
         .map(|predicate| {
             let mut info = parse_predicate(&predicate.expression, predicate.line);
-            for column in predicate_columns(&predicate.expression) {
-                if !source_has_column(program, transforms, source_table, &column) {
-                    diagnostics.push(Diagnostic::error(
-                        "E-TABLE-UNKNOWN-COLUMN",
+            let Some(plan) = info.plan.clone() else {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "E-TABLE-PREDICATE-UNSUPPORTED",
                         predicate.line,
                         &format!(
-                            "Table `{source_table}` does not have column `{column}` used by filter predicate."
+                            "Filter predicate `{}` is not executable.",
+                            predicate.expression
                         ),
-                        Some("Use a column declared in the promoted table schema."),
-                    ));
+                        Some(
+                            "Use Bool columns or literals, `not`, parentheses, `and`/`or`, comparisons, or `is [not] none`.",
+                        ),
+                    )
+                    .with_source_span(predicate.span),
+                );
+                return info;
+            };
+            for column in predicate_plan_columns(&plan) {
+                if !source_has_column(program, transforms, source_table, &column) {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "E-TABLE-UNKNOWN-COLUMN",
+                            predicate.line,
+                            &format!(
+                                "Table `{source_table}` does not have column `{column}` used by filter predicate."
+                            ),
+                            Some("Use a column declared in the promoted table schema."),
+                        )
+                        .with_source_span(predicate.span),
+                    );
                     info.status = "unknown_column".to_owned();
                 }
             }
-            validate_predicate_type(
+            let mut validation = PredicateValidationContext {
                 program,
                 transforms,
                 source_table,
-                &predicate.expression,
-                predicate.line,
-                &mut info.status,
+                expression: &predicate.expression,
+                expression_span: predicate.span,
+                line: predicate.line,
                 diagnostics,
-            );
+            };
+            validate_predicate_type(&plan, &mut info.status, &mut validation);
             info
         })
         .collect()
@@ -714,161 +752,349 @@ fn join_key_mismatch_diagnostic(
 }
 
 fn parse_predicate(expression: &str, line: usize) -> TablePredicateInfo {
-    if split_logical_expression(expression, "or").len() > 1 {
-        return TablePredicateInfo {
-            expression: expression.to_owned(),
-            column: None,
-            operator: "or".to_owned(),
-            value: None,
-            status: "accepted".to_owned(),
-            line,
-        };
-    }
-    if split_logical_expression(expression, "and").len() > 1 {
-        return TablePredicateInfo {
-            expression: expression.to_owned(),
-            column: None,
-            operator: "and".to_owned(),
-            value: None,
-            status: "accepted".to_owned(),
-            line,
-        };
-    }
-    for operator in ["==", "!=", "<=", ">=", "<", ">"] {
-        if let Some((left, right)) = expression.split_once(operator) {
-            return TablePredicateInfo {
-                expression: expression.to_owned(),
-                column: simple_column(left),
-                operator: operator.to_owned(),
-                value: Some(right.trim().to_owned()),
-                status: "accepted".to_owned(),
-                line,
-            };
-        }
-    }
-    let lowered = expression.to_ascii_lowercase();
-    if let Some(index) = lowered.find(" is not none") {
-        return TablePredicateInfo {
-            expression: expression.to_owned(),
-            column: simple_column(&expression[..index]),
-            operator: "is_not_none".to_owned(),
-            value: None,
-            status: "accepted".to_owned(),
-            line,
-        };
-    }
-    if let Some(index) = lowered.find(" is none") {
-        return TablePredicateInfo {
-            expression: expression.to_owned(),
-            column: simple_column(&expression[..index]),
-            operator: "is_none".to_owned(),
-            value: None,
-            status: "accepted".to_owned(),
-            line,
-        };
-    }
+    let plan = parse_table_predicate_plan(expression);
+    let (column, operator, value) = plan
+        .as_ref()
+        .map(predicate_plan_summary)
+        .unwrap_or_else(|| (None, "unsupported".to_owned(), None));
     TablePredicateInfo {
         expression: expression.to_owned(),
-        column: None,
-        operator: "expression".to_owned(),
-        value: None,
-        status: "metadata_only".to_owned(),
+        column,
+        operator,
+        value,
+        status: if plan.is_some() {
+            "accepted".to_owned()
+        } else {
+            "unsupported".to_owned()
+        },
+        plan,
         line,
     }
 }
 
-fn predicate_columns(expression: &str) -> Vec<String> {
+fn predicate_plan_summary(plan: &TablePredicatePlan) -> (Option<String>, String, Option<String>) {
+    match plan {
+        TablePredicatePlan::Any(_) => (None, "or".to_owned(), None),
+        TablePredicatePlan::All(_) => (None, "and".to_owned(), None),
+        TablePredicatePlan::Not(_) => (None, "not".to_owned(), None),
+        TablePredicatePlan::Comparison {
+            column,
+            operator,
+            value,
+        } => (Some(column.clone()), operator.clone(), value.clone()),
+        TablePredicatePlan::BooleanColumn { column } => {
+            (Some(column.clone()), "is_true".to_owned(), None)
+        }
+        TablePredicatePlan::Literal(value) => (None, "literal".to_owned(), Some(value.to_string())),
+    }
+}
+
+fn parse_table_predicate_plan(expression: &str) -> Option<TablePredicatePlan> {
+    let expression = expression.trim();
+    if expression.is_empty() || !predicate_delimiters_balanced(expression) {
+        return None;
+    }
+    parse_table_predicate_plan_inner(expression)
+}
+
+fn parse_table_predicate_plan_inner(expression: &str) -> Option<TablePredicatePlan> {
+    let expression = strip_outer_predicate_parentheses(expression.trim());
+    if expression.is_empty() {
+        return None;
+    }
+
     let or_parts = split_logical_expression(expression, "or");
     if or_parts.len() > 1 {
         return or_parts
-            .iter()
-            .flat_map(|part| predicate_columns(part))
-            .collect();
+            .into_iter()
+            .map(parse_table_predicate_plan_inner)
+            .collect::<Option<Vec<_>>>()
+            .map(TablePredicatePlan::Any);
     }
     let and_parts = split_logical_expression(expression, "and");
     if and_parts.len() > 1 {
         return and_parts
-            .iter()
-            .flat_map(|part| predicate_columns(part))
-            .collect();
+            .into_iter()
+            .map(parse_table_predicate_plan_inner)
+            .collect::<Option<Vec<_>>>()
+            .map(TablePredicatePlan::All);
     }
-    parse_predicate(expression, 0)
-        .column
-        .map(|column| vec![column])
-        .unwrap_or_default()
+
+    if logical_keyword_at(expression, 0, "not") {
+        let operand = expression["not".len()..].trim();
+        return Some(TablePredicatePlan::Not(Box::new(
+            parse_table_predicate_plan_inner(operand)?,
+        )));
+    }
+
+    let is_parts = split_logical_expression(expression, "is");
+    if is_parts.len() == 2 {
+        let column = simple_column(is_parts[0])?;
+        let operator = match is_parts[1].to_ascii_lowercase().as_str() {
+            "none" => "is_none",
+            "not none" => "is_not_none",
+            _ => return None,
+        };
+        return Some(TablePredicatePlan::Comparison {
+            column,
+            operator: operator.to_owned(),
+            value: None,
+        });
+    }
+    if is_parts.len() > 2 {
+        return None;
+    }
+
+    if let Some((index, operator)) = top_level_predicate_comparison(expression) {
+        let column = simple_column(&expression[..index])?;
+        let value = expression[index + operator.len()..].trim();
+        if value.is_empty() || top_level_predicate_comparison(value).is_some() {
+            return None;
+        }
+        return Some(TablePredicatePlan::Comparison {
+            column,
+            operator: operator.to_owned(),
+            value: Some(value.to_owned()),
+        });
+    }
+
+    match expression.to_ascii_lowercase().as_str() {
+        "true" => Some(TablePredicatePlan::Literal(true)),
+        "false" => Some(TablePredicatePlan::Literal(false)),
+        _ => simple_column(expression).map(|column| TablePredicatePlan::BooleanColumn { column }),
+    }
+}
+
+fn predicate_delimiters_balanced(expression: &str) -> bool {
+    let mut delimiters = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for character in expression.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if character == '"' {
+            in_string = true;
+            continue;
+        }
+        match character {
+            '(' | '[' | '{' => delimiters.push(character),
+            ')' | ']' | '}' => {
+                let expected = match character {
+                    ')' => '(',
+                    ']' => '[',
+                    '}' => '{',
+                    _ => unreachable!(),
+                };
+                if delimiters.pop() != Some(expected) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    !in_string && delimiters.is_empty()
+}
+
+fn strip_outer_predicate_parentheses(mut expression: &str) -> &str {
+    loop {
+        let trimmed = expression.trim();
+        if !trimmed.starts_with('(')
+            || matching_outer_predicate_parenthesis_end(trimmed) != Some(trimmed.len())
+        {
+            return trimmed;
+        }
+        expression = &trimmed[1..trimmed.len() - 1];
+    }
+}
+
+fn matching_outer_predicate_parenthesis_end(expression: &str) -> Option<usize> {
+    if !expression.starts_with('(') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, character) in expression.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if character == '"' {
+            in_string = true;
+            continue;
+        }
+        match character {
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(index + character.len_utf8());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn top_level_predicate_comparison(expression: &str) -> Option<(usize, &'static str)> {
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, character) in expression.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if character == '"' {
+            in_string = true;
+            continue;
+        }
+        match character {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            _ if depth == 0 => {
+                for operator in ["==", "!=", "<=", ">=", "<", ">"] {
+                    if expression[index..].starts_with(operator) {
+                        return Some((index, operator));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn predicate_plan_columns(plan: &TablePredicatePlan) -> Vec<String> {
+    let mut columns = Vec::new();
+    collect_predicate_plan_columns(plan, &mut columns);
+    columns
+}
+
+fn collect_predicate_plan_columns(plan: &TablePredicatePlan, columns: &mut Vec<String>) {
+    match plan {
+        TablePredicatePlan::Any(items) | TablePredicatePlan::All(items) => {
+            for item in items {
+                collect_predicate_plan_columns(item, columns);
+            }
+        }
+        TablePredicatePlan::Not(inner) => collect_predicate_plan_columns(inner, columns),
+        TablePredicatePlan::Comparison { column, .. }
+        | TablePredicatePlan::BooleanColumn { column } => {
+            if !columns.contains(column) {
+                columns.push(column.clone());
+            }
+        }
+        TablePredicatePlan::Literal(_) => {}
+    }
+}
+
+struct PredicateValidationContext<'a> {
+    program: &'a SemanticProgram,
+    transforms: &'a [TableTransformInfo],
+    source_table: &'a str,
+    expression: &'a str,
+    expression_span: SourceSpan,
+    line: usize,
+    diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 fn validate_predicate_type(
-    program: &SemanticProgram,
-    transforms: &[TableTransformInfo],
-    source_table: &str,
-    expression: &str,
-    line: usize,
+    plan: &TablePredicatePlan,
     status: &mut String,
-    diagnostics: &mut Vec<Diagnostic>,
+    context: &mut PredicateValidationContext<'_>,
 ) {
-    let or_parts = split_logical_expression(expression, "or");
-    if or_parts.len() > 1 {
-        for part in or_parts {
-            validate_predicate_type(
-                program,
-                transforms,
-                source_table,
-                part,
-                line,
-                status,
-                diagnostics,
-            );
+    match plan {
+        TablePredicatePlan::Any(items) | TablePredicatePlan::All(items) => {
+            for item in items {
+                validate_predicate_type(item, status, context);
+            }
         }
-        return;
-    }
-    let and_parts = split_logical_expression(expression, "and");
-    if and_parts.len() > 1 {
-        for part in and_parts {
-            validate_predicate_type(
-                program,
-                transforms,
-                source_table,
-                part,
-                line,
-                status,
-                diagnostics,
-            );
+        TablePredicatePlan::Not(inner) => validate_predicate_type(inner, status, context),
+        TablePredicatePlan::BooleanColumn { column } => {
+            let Some(schema_column) = schema_column_for_source(
+                context.program,
+                context.transforms,
+                context.source_table,
+                column,
+            ) else {
+                return;
+            };
+            if schema_column.type_name != "Bool" {
+                context.diagnostics.push(
+                    Diagnostic::error(
+                        "E-TABLE-PREDICATE-TYPE",
+                        context.line,
+                        &format!(
+                            "Filter predicate `{}` uses column `{column}` as Bool, but its schema type is `{}`.",
+                            context.expression,
+                            schema_column.type_name
+                        ),
+                        Some("Compare the column explicitly or use a column declared as Bool."),
+                    )
+                    .with_source_span(context.expression_span),
+                );
+                *status = "type_mismatch".to_owned();
+            }
         }
-        return;
-    }
-
-    let predicate = parse_predicate(expression, line);
-    let Some(column_name) = predicate.column.as_deref() else {
-        return;
-    };
-    let Some(column) = schema_column_for_source(program, transforms, source_table, column_name)
-    else {
-        return;
-    };
-    let Some(value) = predicate.value.as_deref() else {
-        return;
-    };
-    if schema_type_is_temporal(&column.type_name) {
-        if predicate_value_is_obviously_non_temporal(value) {
-            diagnostics.push(table_predicate_type_diagnostic(
-                line,
-                expression,
-                column_name,
-                &column.type_name,
-                "Date/DateTime literal such as date(year, month, day) or an ISO timestamp string",
-            ));
-            *status = "type_mismatch".to_owned();
+        TablePredicatePlan::Comparison { column, value, .. } => {
+            let Some(schema_column) = schema_column_for_source(
+                context.program,
+                context.transforms,
+                context.source_table,
+                column,
+            ) else {
+                return;
+            };
+            let Some(value) = value.as_deref() else {
+                return;
+            };
+            if schema_type_is_temporal(&schema_column.type_name) {
+                if predicate_value_is_obviously_non_temporal(value) {
+                    context.diagnostics.push(table_predicate_type_diagnostic(
+                        context.line,
+                        context.expression_span,
+                        context.expression,
+                        column,
+                        &schema_column.type_name,
+                        "Date/DateTime literal such as date(year, month, day) or an ISO timestamp string",
+                    ));
+                    *status = "type_mismatch".to_owned();
+                }
+            } else if predicate_value_is_date_constructor(value) {
+                context.diagnostics.push(table_predicate_type_diagnostic(
+                    context.line,
+                    context.expression_span,
+                    context.expression,
+                    column,
+                    &schema_column.type_name,
+                    "non-date value",
+                ));
+                *status = "type_mismatch".to_owned();
+            }
         }
-    } else if predicate_value_is_date_constructor(value) {
-        diagnostics.push(table_predicate_type_diagnostic(
-            line,
-            expression,
-            column_name,
-            &column.type_name,
-            "non-date value",
-        ));
-        *status = "type_mismatch".to_owned();
+        TablePredicatePlan::Literal(_) => {}
     }
 }
 
@@ -936,6 +1162,7 @@ fn date_prefix(value: &str) -> Option<&str> {
 
 fn table_predicate_type_diagnostic(
     line: usize,
+    source_span: SourceSpan,
     expression: &str,
     column: &str,
     type_name: &str,
@@ -949,6 +1176,7 @@ fn table_predicate_type_diagnostic(
         ),
         Some(&format!("Use a {expected} for this table predicate.")),
     )
+    .with_source_span(source_span)
 }
 
 pub(crate) fn expression_columns(expression: &str) -> Vec<String> {
@@ -995,23 +1223,32 @@ fn split_logical_expression<'a>(expression: &'a str, keyword: &str) -> Vec<&'a s
     let mut parts = Vec::new();
     let mut depth = 0i32;
     let mut in_string = false;
-    let mut previous = '\0';
+    let mut escaped = false;
     let mut start = 0usize;
     for (index, character) in expression.char_indices() {
-        if character == '"' && previous != '\\' {
-            in_string = !in_string;
-        } else if !in_string {
-            match character {
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth -= 1,
-                _ if depth == 0 && logical_keyword_at(expression, index, keyword) => {
-                    parts.push(expression[start..index].trim());
-                    start = index + keyword.len();
-                }
-                _ => {}
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '"' {
+                in_string = false;
             }
+            continue;
         }
-        previous = character;
+        if character == '"' {
+            in_string = true;
+            continue;
+        }
+        match character {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            _ if depth == 0 && logical_keyword_at(expression, index, keyword) => {
+                parts.push(expression[start..index].trim());
+                start = index + keyword.len();
+            }
+            _ => {}
+        }
     }
     let tail = expression[start..].trim();
     if !tail.is_empty() {

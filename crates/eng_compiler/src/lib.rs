@@ -119,7 +119,7 @@ pub use stats::{
 };
 pub use table::{
     TableColumnInfo, TableDerivedColumnInfo, TableJoinKeyInfo, TablePredicateInfo,
-    TableSortKeyInfo, TableTransformInfo,
+    TablePredicatePlan, TableSortKeyInfo, TableTransformInfo,
 };
 pub use temporal::{
     format_gregorian_date, gregorian_month_length, GregorianDateComponent, GregorianDateError,
@@ -29328,6 +29328,174 @@ schema SensorData {
             .predicates
             .iter()
             .all(|predicate| predicate.status == "type_mismatch"));
+    }
+
+    #[test]
+    fn plans_nested_table_predicates_and_rejects_non_executable_conditions() {
+        let root = env::temp_dir().join(format!(
+            "englang-table-predicate-plan-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("data")).expect("data dir");
+        fs::write(
+            root.join("data").join("rows.csv"),
+            concat!(
+                "id,active,score,region\n",
+                "one,true,10,demo\n",
+                "two,false,-1,blocked\n",
+            ),
+        )
+        .expect("predicate rows csv");
+        let source_path = root.join("main.eng");
+        fs::write(
+            &source_path,
+            concat!(
+                "schema FlaggedRow {\n",
+                "    id: String\n",
+                "    active: Bool\n",
+                "    score: DimensionlessNumber [1]\n",
+                "    region: String\n",
+                "}\n\n",
+                "args {\n",
+                "    rows_path: CsvFile = file(\"data/rows.csv\")\n",
+                "}\n\n",
+                "rows = promote csv args.rows_path as FlaggedRow\n",
+                "selected = filter rows\n",
+                "where {\n",
+                "    active and not (score < 0 or region == \"blocked\")\n",
+                "}\n",
+                "unsupported = filter rows\n",
+                "where {\n",
+                "    contains(region, \"demo\")\n",
+                "}\n",
+                "wrong_type = filter rows\n",
+                "where {\n",
+                "    region\n",
+                "}\n",
+                "string_words = filter rows\n",
+                "where {\n",
+                "    region == \"sand or island\"\n",
+                "}\n",
+                "malformed = filter rows\n",
+                "where {\n",
+                "    active and (score > 0\n",
+                "}\n",
+            ),
+        )
+        .expect("predicate source");
+
+        let report = check_file(&source_path, &CheckOptions::default()).expect("check file");
+        assert!(report.has_errors());
+
+        let selected = report
+            .semantic_program
+            .table_transforms
+            .iter()
+            .find(|transform| transform.binding == "selected")
+            .expect("nested predicate transform");
+        let [predicate] = selected.predicates.as_slice() else {
+            panic!("expected one nested predicate");
+        };
+        assert_eq!(predicate.status, "accepted");
+        assert_eq!(predicate.operator, "and");
+        let Some(TablePredicatePlan::All(items)) = predicate.plan.as_ref() else {
+            panic!("expected an all predicate plan: {:?}", predicate.plan);
+        };
+        assert!(matches!(
+            items.first(),
+            Some(TablePredicatePlan::BooleanColumn { column }) if column == "active"
+        ));
+        assert!(matches!(
+            items.get(1),
+            Some(TablePredicatePlan::Not(inner))
+                if matches!(inner.as_ref(), TablePredicatePlan::Any(parts) if parts.len() == 2)
+        ));
+
+        let unsupported = report
+            .semantic_program
+            .table_transforms
+            .iter()
+            .find(|transform| transform.binding == "unsupported")
+            .and_then(|transform| transform.predicates.first())
+            .expect("unsupported predicate");
+        assert_eq!(unsupported.status, "unsupported");
+        assert_eq!(unsupported.operator, "unsupported");
+        assert!(unsupported.plan.is_none());
+
+        let wrong_type = report
+            .semantic_program
+            .table_transforms
+            .iter()
+            .find(|transform| transform.binding == "wrong_type")
+            .and_then(|transform| transform.predicates.first())
+            .expect("wrong-type predicate");
+        assert_eq!(wrong_type.status, "type_mismatch");
+        assert!(matches!(
+            wrong_type.plan.as_ref(),
+            Some(TablePredicatePlan::BooleanColumn { column }) if column == "region"
+        ));
+
+        let string_words = report
+            .semantic_program
+            .table_transforms
+            .iter()
+            .find(|transform| transform.binding == "string_words")
+            .and_then(|transform| transform.predicates.first())
+            .expect("string logical-word predicate");
+        assert!(matches!(
+            string_words.plan.as_ref(),
+            Some(TablePredicatePlan::Comparison { column, value: Some(value), .. })
+                if column == "region" && value == "\"sand or island\""
+        ));
+
+        let malformed = report
+            .semantic_program
+            .table_transforms
+            .iter()
+            .find(|transform| transform.binding == "malformed")
+            .and_then(|transform| transform.predicates.first())
+            .expect("malformed predicate");
+        assert_eq!(malformed.status, "unsupported");
+        assert!(malformed.plan.is_none());
+
+        let source = fs::read_to_string(&source_path).expect("predicate source text");
+        for (code, expected) in [
+            (
+                "E-TABLE-PREDICATE-UNSUPPORTED",
+                "contains(region, \"demo\")",
+            ),
+            ("E-TABLE-PREDICATE-TYPE", "region"),
+        ] {
+            let diagnostic = report
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.code == code)
+                .unwrap_or_else(|| panic!("missing {code}: {:?}", report.diagnostics));
+            let span = diagnostic.source_span.expect("predicate diagnostic span");
+            assert_eq!(&source[span.start..span.end], expected);
+        }
+        assert!(report
+            .semantic_program
+            .table_transforms
+            .iter()
+            .flat_map(|transform| &transform.predicates)
+            .all(|predicate| predicate.status != "metadata_only"));
+
+        let parsed_binding = parse_source(concat!(
+            "result = integrate local over Time\n",
+            "where {\n",
+            "    local = score > 0\n",
+            "}\n",
+        ));
+        assert!(parsed_binding
+            .items
+            .iter()
+            .any(|item| matches!(item, AstItem::WhereBinding(binding) if binding.name == "local")));
+        assert!(!parsed_binding
+            .items
+            .iter()
+            .any(|item| matches!(item, AstItem::WherePredicate(_))));
     }
 
     #[test]

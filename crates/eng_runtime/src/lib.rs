@@ -23856,6 +23856,93 @@ print "mode={args.mode}"
     }
 
     #[test]
+    fn run_source_executes_nested_boolean_table_predicate_plan() {
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repo root");
+        let source_dir = repo_root.join("build").join("runtime-table-predicate-plan");
+        let build_root = repo_root
+            .join("build")
+            .join("runtime-table-predicate-plan-result");
+        let _ = fs::remove_dir_all(&source_dir);
+        let _ = fs::remove_dir_all(&build_root);
+        fs::create_dir_all(source_dir.join("data")).expect("source data dir");
+        fs::write(
+            source_dir.join("data").join("rows.csv"),
+            concat!(
+                "id,active,score,region\n",
+                "one,true,10,demo\n",
+                "two,true,-1,demo\n",
+                "three,false,10,demo\n",
+                "four,true,10,blocked\n",
+            ),
+        )
+        .expect("predicate rows csv");
+        let virtual_path = source_dir.join("__ide_terminal__.eng");
+
+        let output = run_source(
+            &virtual_path,
+            concat!(
+                "schema FlaggedRow {\n",
+                "    id: String\n",
+                "    active: Bool\n",
+                "    score: DimensionlessNumber [1]\n",
+                "    region: String\n",
+                "}\n\n",
+                "args {\n",
+                "    rows_path: CsvFile = file(\"data/rows.csv\")\n",
+                "}\n\n",
+                "rows = promote csv args.rows_path as FlaggedRow\n",
+                "selected = filter rows\n",
+                "where {\n",
+                "    active and not (score < 0 or region == \"blocked\")\n",
+                "}\n",
+                "report {\n",
+                "    show selected\n",
+                "}\n",
+            ),
+            &build_root,
+            &RunOptions::default(),
+        )
+        .expect("run nested predicate plan");
+
+        let result: serde_json::Value =
+            serde_json::from_str(&output.result_json).expect("result json");
+        let selected = result
+            .pointer("/typed_payload/table_transforms")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|transforms| {
+                transforms
+                    .iter()
+                    .find(|transform| transform["binding"] == "selected")
+            })
+            .expect("selected runtime transform");
+        assert_eq!(selected["input_row_count"], 4);
+        assert_eq!(selected["output_row_count"], 1, "{selected:#}");
+        assert_eq!(selected["matched_row_indices"], serde_json::json!([1]));
+        let predicate = selected["predicates"]
+            .as_array()
+            .and_then(|predicates| predicates.first())
+            .expect("runtime predicate evidence");
+        assert_eq!(predicate["operator"], "and");
+        assert_eq!(predicate["matched_count"], 1);
+        assert_eq!(predicate["status"], "accepted");
+        let row_statuses = selected["row_diagnostics"]
+            .as_array()
+            .expect("row diagnostics")
+            .iter()
+            .filter_map(|row| row["status"].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            row_statuses,
+            vec!["matched", "excluded", "excluded", "excluded"]
+        );
+        assert!(!output.result_json.contains("metadata_only"));
+        assert!(!virtual_path.exists());
+    }
+
+    #[test]
     fn run_source_materializes_table_datetime_comparison_transform_artifacts() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")

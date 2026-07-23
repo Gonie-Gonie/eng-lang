@@ -195,7 +195,8 @@ and next cleanup action.
 - Main internal: weather API to standard file, surrogate case, and uncertain
   sensor report examples define contracts for generic modules, including
   promoted table diagnostics, deterministic promoted-table row selection,
-  filter/select/derive/sort/require_one/join table transform records,
+  filter/select/derive/sort/require_one/join table transform records with
+  compiler-owned nested predicate execution,
   native sample-table summaries, template-rendered case input artifacts,
   time-axis coverage summaries, explicit generic TimeSeries coverage artifacts,
   generic output-manifest artifact registry records, typed model specs/cards
