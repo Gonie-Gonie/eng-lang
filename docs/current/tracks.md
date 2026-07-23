@@ -110,6 +110,10 @@ and next cleanup action.
   from parser-owned source records and the existing typed/schema environment;
   test/assert/golden ownership plus complete expectation bindings, plans, spans,
   and statuses must match the old report before new positions are accepted.
+  Unchanged root class/object tails are likewise reconstructed from source.
+  Complete class field/default/validation/method records, object literal/copy
+  fields and evaluated validations, plus each object's typed/hover/type metadata
+  must match the old report before the new-position records are accepted.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system

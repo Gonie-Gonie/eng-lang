@@ -13040,6 +13040,124 @@ mod tests {
     }
 
     #[test]
+    fn changed_sampling_blocks_before_class_object_tails_use_incremental_recheck() {
+        let root = std::env::temp_dir().join(format!(
+            "eng_lsp_sampling_class_object_tail_cache_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("sampling class object fixture should be created");
+        let path = root.join("current.eng");
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "class Construction {\n",
+            "    conductance: Conductance [W/K]\n",
+            "    validate {\n",
+            "        conductance > 0 W/K\n",
+            "    }\n",
+            "    method summary() -> Conductance [W/K] = self.conductance\n",
+            "}\n",
+            "wall = Construction {\n",
+            "    conductance = 120 W/K\n",
+            "}\n",
+            "better_wall = wall with {\n",
+            "    conductance = 100 W/K\n",
+            "}\n",
+            "wall_summary = better_wall.summary()\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "class Construction {\n",
+            "    conductance: Conductance [W/K]\n",
+            "    validate {\n",
+            "        conductance > 0 W/K\n",
+            "    }\n",
+            "    method summary() -> Conductance [W/K] = self.conductance\n",
+            "}\n",
+            "wall = Construction {\n",
+            "    conductance = 120 W/K\n",
+            "}\n",
+            "better_wall = wall with {\n",
+            "    conductance = 100 W/K\n",
+            "}\n",
+            "wall_summary = better_wall.summary()\n",
+        );
+        assert_eq!(initial_source.len() + 2, source.len());
+        std::fs::write(&path, initial_source)
+            .expect("sampling class object source should be written");
+        let path = path
+            .canonicalize()
+            .expect("sampling class object source should exist");
+        let uri = file_uri_from_path(&path);
+        let mut documents = Documents::new();
+        documents.insert(
+            uri.clone(),
+            DocumentState::new(initial_source.to_owned(), Some(1)),
+        );
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, initial_source, &documents),
+            snapshot_for_source(&path, initial_source)
+        );
+        let change = json!({
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 2 },
+                "contentChanges": [{ "text": source }]
+            }
+        });
+        let (changed_uri, changed_state) = document_state_from_notification(&change, &documents)
+            .expect("sampling class object edit should be accepted");
+        documents.insert(changed_uri.clone(), changed_state);
+        let affected = diagnostic_documents_after_change(&changed_uri, &documents);
+        invalidate_dependent_document_analyses(&changed_uri, &affected);
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, source, &documents),
+            snapshot_for_source(&path, source)
+        );
+        assert_eq!(
+            documents[&uri].sampling_block_reuse_count(),
+            1,
+            "unchanged class and object tails should use sampling-block reuse"
+        );
+        let cache = documents[&uri]
+            .analysis_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let report = &cache
+            .analysis
+            .as_ref()
+            .expect("sampling class object analysis should be cached")
+            .report;
+        assert_eq!(report.semantic_program.sample_generations[0].count, 12);
+        assert_eq!(report.semantic_program.classes[0].line, 8);
+        assert_eq!(report.semantic_program.classes[0].methods[0].line, 13);
+        assert_eq!(report.semantic_program.class_objects[0].line, 15);
+        assert_eq!(report.semantic_program.class_objects[1].line, 18);
+        assert_eq!(
+            report.semantic_program.class_objects[1].validations[0]
+                .rule_span
+                .line,
+            11
+        );
+        drop(cache);
+
+        std::fs::remove_dir_all(&root).expect("sampling class object fixture should be removed");
+    }
+
+    #[test]
     fn scalar_suffix_edits_after_rich_prefix_use_incremental_compiler_recheck() {
         let root = std::env::temp_dir().join(format!(
             "eng_lsp_rich_prefix_scalar_analysis_cache_{}",

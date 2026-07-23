@@ -38,7 +38,8 @@ embedding compiler logic in JavaScript.
   and stable-column schema policy edits can also retain a verified unchanged
   native workflow tail, including CSV/config promotions and native HTTP
   request/download, file-operation/process-run boundaries, and fully
-  revalidated uncertainty plus native test/expectation records
+  revalidated uncertainty, native test/expectation records, and rebuilt
+  class/class-object metadata
 - quote/escape-aware call and workflow-option diagnostics, so commas, semicolons,
   parentheses, and arithmetic symbols inside strings do not become arguments,
   process `env` entries, or scalar operators
@@ -326,6 +327,11 @@ Native `copy`/`move`/`delete`/`mkdir` operations and `run command` records are
   than span-shifted blindly. Complete test/assert/golden ownership, golden
   expected paths, expectation suite bindings, typed plans, spans, and statuses
   must reproduce from the old source before records at new positions are used.
+  Native root class and class-object tails are reconstructed under the same
+  strict contract. Complete field/default/validation/method records, literal and
+  copy-with object fields, evaluated validations, and each object's exact
+  typed/hover/type records must reproduce before new-position records are used.
+  Import-owned class/object tails retain full analysis.
 Invalid returns,
 side effects, additional root functions, changed imports or tail text, contract
 changes before a workflow tail, stale ownership, unsupported source-ranged tail

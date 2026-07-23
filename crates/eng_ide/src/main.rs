@@ -5408,6 +5408,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "native_ide_reuses_sampling_blocks_before_file_process_tails",
         "native_ide_reuses_sampling_blocks_before_uncertainty_tails",
         "native_ide_reuses_sampling_blocks_before_test_expectation_tails",
+        "native_ide_reuses_sampling_blocks_before_class_object_tails",
         "native_ide_incremental_analysis_rejects_stale_or_different_context",
         "native_ide_signature_help_uses_compiler_analysis_and_utf16_positions",
     ] {
@@ -6766,6 +6767,107 @@ mod tests {
                 .span
                 .line,
             15
+        );
+    }
+
+    #[test]
+    fn native_ide_reuses_sampling_blocks_before_class_object_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let state = IdeState::default();
+        let path = Path::new("native_ide_sampling_class_object_tail_cache.eng");
+        let documents = Vec::new();
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "class Construction {\n",
+            "    conductance: Conductance [W/K]\n",
+            "    validate {\n",
+            "        conductance > 0 W/K\n",
+            "    }\n",
+            "    method summary() -> Conductance [W/K] = self.conductance\n",
+            "}\n",
+            "wall = Construction {\n",
+            "    conductance = 120 W/K\n",
+            "}\n",
+            "better_wall = wall with {\n",
+            "    conductance = 100 W/K\n",
+            "}\n",
+            "wall_summary = better_wall.summary()\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "class Construction {\n",
+            "    conductance: Conductance [W/K]\n",
+            "    validate {\n",
+            "        conductance > 0 W/K\n",
+            "    }\n",
+            "    method summary() -> Conductance [W/K] = self.conductance\n",
+            "}\n",
+            "wall = Construction {\n",
+            "    conductance = 120 W/K\n",
+            "}\n",
+            "better_wall = wall with {\n",
+            "    conductance = 100 W/K\n",
+            "}\n",
+            "wall_summary = better_wall.summary()\n",
+        );
+        assert_eq!(initial_source.len() + 2, source.len());
+
+        let initial = ide_analysis_report(&state, path, initial_source, &documents)
+            .expect("initial sampling class object analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached sampling class object analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, path, source, &documents)
+            .expect("changed sampling class object analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed sampling class object analysis")
+                .validated_at,
+            validated_at,
+            "class/object-tail reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.sample_generations[0].count, 12);
+        assert_eq!(reused.semantic_program.classes[0].line, 8);
+        assert_eq!(reused.semantic_program.classes[0].methods[0].line, 13);
+        assert_eq!(reused.semantic_program.class_objects[0].line, 15);
+        assert_eq!(reused.semantic_program.class_objects[1].line, 18);
+        assert_eq!(
+            reused.semantic_program.class_objects[1].validations[0]
+                .rule_span
+                .line,
+            11
         );
     }
 

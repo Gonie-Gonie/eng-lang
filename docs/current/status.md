@@ -187,7 +187,12 @@ review material. It is not a broad solver claim.
   expectation tails use a parser-only metadata rebuild: complete test names,
   assert operands/operators/tolerances, golden artifact/expected paths, suite
   ownership/bindings, and typed expectation plans/statuses must reproduce from
-  the old source before records are rebuilt at their new positions. A third
+  the old source before records are rebuilt at their new positions. Unchanged
+  root class and class-object tails use the same rebuild-before-reuse rule. Class
+  fields, defaults, validations, methods, object literals, copy-with fields,
+  evaluated validations, and each object's parallel typed/hover/type records
+  must exactly reproduce the previous report; only then are complete records
+  rebuilt from the new source positions and revalidated. A third
   strict path, `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and
@@ -210,9 +215,12 @@ review material. It is not a broad solver claim.
   runtime-dependent or invalid defaults, changed paths/import snapshots,
   schema column-contract changes before workflow tails, changed workflow-tail
   text after a function, schema, or sampling block, function contract changes
-  before a workflow tail, static file imports during function, schema, or sampling line movement,
+  before a workflow tail, static file imports during function, schema, or
+  sampling line movement,
   changed uncertainty tails, stale uncertainty spans or derived fields,
   changed test/expectation tails or stale rebuilt records,
+  changed class/object tails or stale class/object records,
+  import-owned class/object tails,
   remaining unsupported source-ranged tail families,
   sampling parameter-contract changes, nested sampling options, changed sample
   members embedded in larger suffix expressions, invalid

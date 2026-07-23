@@ -2545,6 +2545,7 @@ fn rebase_supported_workflow_tail_spans(
     rebaser: &IncrementalRootSpanRebaser<'_>,
 ) -> Option<()> {
     let semantic = &report.semantic_program;
+    let rebuild_class_tail = !semantic.classes.is_empty() || !semantic.class_objects.is_empty();
     if (rebaser.previous_tail_line != rebaser.source_tail_line && report.source_files.len() != 1)
         || semantic
             .imports
@@ -2575,10 +2576,26 @@ fn rebase_supported_workflow_tail_spans(
         || !semantic.component_instances.is_empty()
         || !semantic.connections.is_empty()
         || !semantic.component_assemblies.is_empty()
-        || !semantic.classes.is_empty()
-        || !semantic.class_objects.is_empty()
+        || semantic
+            .classes
+            .iter()
+            .any(|class| !class.span.is_root_source())
+        || semantic
+            .class_objects
+            .iter()
+            .any(|object| !object.span.is_root_source())
     {
         return None;
+    }
+    if rebuild_class_tail {
+        let parsed = parser::parse_source(rebaser.previous_source);
+        let (classes, class_objects) = semantic::rebuild_class_tail_metadata(&parsed, semantic)?;
+        if classes != semantic.classes
+            || class_objects != semantic.class_objects
+            || !semantic::class_object_metadata_matches_derived(semantic)
+        {
+            return None;
+        }
     }
 
     for declaration in &mut report.inferred_declarations {
@@ -2608,6 +2625,15 @@ fn rebase_supported_workflow_tail_spans(
     }
     for derivation in &mut semantic.unit_derivations {
         rebaser.rebase_line(&mut derivation.line)?;
+    }
+    if rebuild_class_tail {
+        let parsed = parser::parse_source(rebaser.source);
+        let (classes, class_objects) = semantic::rebuild_class_tail_metadata(&parsed, semantic)?;
+        semantic.classes = classes;
+        semantic.class_objects = class_objects;
+        if !semantic::class_object_metadata_matches_derived(semantic) {
+            return None;
+        }
     }
     for request in &mut semantic.net_requests {
         rebaser.rebase_matching_with_line(
@@ -19567,6 +19593,210 @@ factor = 0.5
         assert!(
             recheck_sampling_block_incrementally(&stale_plan, previous_source, source,).is_none(),
             "stale derived expectation plans must reject reuse"
+        );
+    }
+
+    #[test]
+    fn incrementally_rechecks_sampling_blocks_before_unchanged_class_object_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "class Construction {\n",
+            "    name: String\n",
+            "    conductance: Conductance [W/K]\n",
+            "    thickness: Length [m] = 0.2 m\n",
+            "    validate {\n",
+            "        conductance > 0 W/K\n",
+            "        thickness > 0 m\n",
+            "    }\n",
+            "    method summary() -> String = self.name\n",
+            "}\n",
+            "wall = Construction {\n",
+            "    name = \"South\"\n",
+            "    conductance = 120 W/K\n",
+            "}\n",
+            "better_wall = wall with {\n",
+            "    conductance = 100 W/K\n",
+            "}\n",
+            "wall_summary = better_wall.summary()\n",
+            "print \"{wall_summary}\"\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "class Construction {\n",
+            "    name: String\n",
+            "    conductance: Conductance [W/K]\n",
+            "    thickness: Length [m] = 0.2 m\n",
+            "    validate {\n",
+            "        conductance > 0 W/K\n",
+            "        thickness > 0 m\n",
+            "    }\n",
+            "    method summary() -> String = self.name\n",
+            "}\n",
+            "wall = Construction {\n",
+            "    name = \"South\"\n",
+            "    conductance = 120 W/K\n",
+            "}\n",
+            "better_wall = wall with {\n",
+            "    conductance = 100 W/K\n",
+            "}\n",
+            "wall_summary = better_wall.summary()\n",
+            "print \"{wall_summary}\"\n",
+        );
+        let previous = check_source(
+            "incremental-sampling-class-object-tail.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        assert_eq!(previous.semantic_program.classes.len(), 1);
+        assert_eq!(previous.semantic_program.class_objects.len(), 2);
+        assert_eq!(previous.semantic_program.classes[0].validations.len(), 2);
+        assert_eq!(previous.semantic_program.classes[0].methods.len(), 1);
+        assert_eq!(
+            previous.semantic_program.class_objects[1].construction,
+            "copy_with"
+        );
+
+        let reused = recheck_sampling_block_incrementally(&previous, previous_source, source)
+            .expect("unchanged class and object tails should support checked rebuilding");
+        let fresh = check_source(
+            "incremental-sampling-class-object-tail.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            fresh.diagnostics.is_empty(),
+            "unexpected changed diagnostics: {:#?}",
+            fresh.diagnostics
+        );
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(
+            reused.semantic_program.classes[0].line,
+            previous.semantic_program.classes[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.classes[0].fields[2].line,
+            previous.semantic_program.classes[0].fields[2].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.classes[0].validations[0].line,
+            previous.semantic_program.classes[0].validations[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.classes[0].methods[0].line,
+            previous.semantic_program.classes[0].methods[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.class_objects[0].line,
+            previous.semantic_program.class_objects[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.class_objects[1].fields[0].line,
+            previous.semantic_program.class_objects[1].fields[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.class_objects[1].validations[0]
+                .rule_span
+                .line,
+            previous.semantic_program.class_objects[1].validations[0]
+                .rule_span
+                .line
+                + 1
+        );
+
+        let same_width_source = previous_source.replacen("seed = 42", "seed = 84", 1);
+        let same_width_reused =
+            recheck_sampling_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("same-width sampling edits should preserve class and object tails");
+        let same_width_fresh = check_source(
+            "incremental-sampling-class-object-tail.eng",
+            &same_width_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_tail = source.replacen("conductance = 100 W/K", "conductance = 90 W/K", 1);
+        assert!(
+            recheck_sampling_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "a changed class object tail must use full analysis"
+        );
+        let mut stale_class_span = previous.clone();
+        stale_class_span.semantic_program.classes[0].fields[0]
+            .type_span
+            .start += 1;
+        assert!(
+            recheck_sampling_block_incrementally(&stale_class_span, previous_source, source,)
+                .is_none(),
+            "stale class spans must reject reuse"
+        );
+        let mut stale_class_type = previous.clone();
+        stale_class_type.semantic_program.classes[0].fields[2].canonical_unit = "cm".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_class_type, previous_source, source,)
+                .is_none(),
+            "stale derived class field types must reject reuse"
+        );
+        let mut stale_object_field = previous.clone();
+        stale_object_field.semantic_program.class_objects[0].fields[1].quantity_kind =
+            "HeatRate".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_object_field, previous_source, source,)
+                .is_none(),
+            "stale derived object field types must reject reuse"
+        );
+        let mut stale_validation = previous.clone();
+        stale_validation.semantic_program.class_objects[1].validations[0].left_value =
+            Some("999 W/K".to_owned());
+        assert!(
+            recheck_sampling_block_incrementally(&stale_validation, previous_source, source,)
+                .is_none(),
+            "stale object validation values must reject reuse"
+        );
+        let mut import_owned_class = previous.clone();
+        import_owned_class.semantic_program.classes[0]
+            .span
+            .source_id = SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(&import_owned_class, previous_source, source,)
+                .is_none(),
+            "import-owned class tails must retain full analysis"
         );
     }
 

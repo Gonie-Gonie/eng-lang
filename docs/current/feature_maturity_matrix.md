@@ -340,11 +340,18 @@ separate.
   reproduce complete `TestInfo` and schema-validated `ExpectationSuiteInfo`
   records, including golden expected paths, suite ownership/bindings, plan
   values/spans, and statuses, before the new-position records replace them.
-  Invalid returns, side
-  effects, additional root functions, changed imports, changed workflow-tail
+  Unchanged root class and class-object tails are also reconstructed instead of
+  blindly shifted. The old source must reproduce complete class fields,
+  defaults, validations, methods, object literals, copy-with fields, evaluated
+  validations, and exact object typed/hover/type records. The same records are
+  then rebuilt at new source positions and class contracts are revalidated.
+  Invalid returns, side effects, additional root functions, changed imports,
+  changed workflow-tail
   text, contract changes before a workflow tail, stale ownership, unsupported
   source-ranged tail families, stale uncertainty spans or derived fields, stale
-  test/expectation records, and unsupported block shapes reject the relevant path.
+  test/expectation records, stale class/object records, and unsupported block
+  shapes reject the relevant path. Import-owned class/object tails retain full
+  analysis.
   A third `recheck_schema_block_incrementally` entry point first uses the
   compatibility `recheck_schema_block_and_scalar_suffix_incrementally` path for
   unchanged supported imports, exactly one root schema block, and only scalar

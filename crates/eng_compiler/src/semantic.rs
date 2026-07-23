@@ -1182,6 +1182,169 @@ impl SemanticProgram {
     }
 }
 
+fn unique_semantic_record_index<T: PartialEq>(records: &[T], expected: &T) -> Option<usize> {
+    let mut matches = records
+        .iter()
+        .enumerate()
+        .filter_map(|(index, record)| (record == expected).then_some(index));
+    let index = matches.next()?;
+    matches.next().is_none().then_some(index)
+}
+
+pub(crate) fn rebuild_class_tail_metadata(
+    parsed: &ParsedProgram,
+    program: &SemanticProgram,
+) -> Option<(Vec<ClassInfo>, Vec<ClassObjectInfo>)> {
+    let mut classes = Vec::new();
+    let mut class_objects = Vec::new();
+    let mut current_class_index = None;
+    let mut root_object_binding_indices = HashMap::new();
+    let mut object_bindings = Vec::new();
+    let mut object_hovers = Vec::new();
+    let mut object_types = Vec::new();
+    let mut diagnostics = Vec::new();
+
+    for item in &parsed.items {
+        match item {
+            AstItem::Class(class_decl) => {
+                classes.push(ClassInfo {
+                    name: class_decl.name.clone(),
+                    span: class_decl.name_span,
+                    fields: Vec::new(),
+                    validations: Vec::new(),
+                    methods: Vec::new(),
+                    status: "native_runtime".to_owned(),
+                    line: class_decl.span.line,
+                });
+                current_class_index = Some(classes.len() - 1);
+            }
+            AstItem::ClassField(field) => {
+                analyze_class_field(
+                    field,
+                    classes.get_mut(current_class_index?)?,
+                    &mut diagnostics,
+                );
+            }
+            AstItem::ClassValidation(validation) => {
+                analyze_class_validation(
+                    validation,
+                    classes.get_mut(current_class_index?)?,
+                    &mut diagnostics,
+                );
+            }
+            AstItem::ClassMethod(method) => {
+                analyze_class_method(
+                    method,
+                    classes.get_mut(current_class_index?)?,
+                    &mut diagnostics,
+                );
+            }
+            AstItem::ClassObject(object) => {
+                let previous_object_count = class_objects.len();
+                let previous_binding_count = object_bindings.len();
+                let previous_hover_count = object_hovers.len();
+                let previous_type_count = object_types.len();
+                analyze_class_object_decl(
+                    object,
+                    &classes,
+                    &mut class_objects,
+                    &mut diagnostics,
+                    &mut object_bindings,
+                    &mut object_hovers,
+                    &mut object_types,
+                );
+                if class_objects.len() != previous_object_count + 1
+                    || object_bindings.len() != previous_binding_count + 1
+                    || object_hovers.len() != previous_hover_count + 1
+                    || object_types.len() != previous_type_count + 1
+                {
+                    return None;
+                }
+                let binding_index = unique_semantic_record_index(
+                    &program.typed_bindings,
+                    &object_bindings[previous_binding_count],
+                )?;
+                unique_semantic_record_index(
+                    &program.hover_hints,
+                    &object_hovers[previous_hover_count],
+                )?;
+                unique_semantic_record_index(
+                    &program.type_infos,
+                    &object_types[previous_type_count],
+                )?;
+                if root_object_binding_indices
+                    .insert(object.line, binding_index)
+                    .is_some()
+                {
+                    return None;
+                }
+            }
+            AstItem::ClassObjectCopy(object) => {
+                let previous_object_count = class_objects.len();
+                let previous_binding_count = object_bindings.len();
+                let previous_hover_count = object_hovers.len();
+                let previous_type_count = object_types.len();
+                analyze_class_object_copy_decl(
+                    object,
+                    &classes,
+                    &mut class_objects,
+                    &mut diagnostics,
+                    &mut object_bindings,
+                    &mut object_hovers,
+                    &mut object_types,
+                );
+                if class_objects.len() != previous_object_count + 1
+                    || object_bindings.len() != previous_binding_count + 1
+                    || object_hovers.len() != previous_hover_count + 1
+                    || object_types.len() != previous_type_count + 1
+                {
+                    return None;
+                }
+                let binding_index = unique_semantic_record_index(
+                    &program.typed_bindings,
+                    &object_bindings[previous_binding_count],
+                )?;
+                unique_semantic_record_index(
+                    &program.hover_hints,
+                    &object_hovers[previous_hover_count],
+                )?;
+                unique_semantic_record_index(
+                    &program.type_infos,
+                    &object_types[previous_type_count],
+                )?;
+                if root_object_binding_indices
+                    .insert(object.line, binding_index)
+                    .is_some()
+                {
+                    return None;
+                }
+            }
+            AstItem::ClassObjectField(field) => {
+                let owner_line = field.owner_line?;
+                let binding_index = *root_object_binding_indices.get(&owner_line)?;
+                let target_index = class_objects
+                    .iter()
+                    .position(|object| object.span.is_root_source() && object.line == owner_line)?;
+                class_objects.swap(0, target_index);
+                analyze_class_object_field(
+                    field,
+                    &classes,
+                    &mut class_objects,
+                    program.typed_bindings.get(..=binding_index)?,
+                    &program.functions,
+                    &mut diagnostics,
+                );
+                class_objects.swap(0, target_index);
+            }
+            _ => {}
+        }
+    }
+
+    validate_deferred_class_methods(&mut classes, &mut diagnostics);
+    validate_class_contracts(&classes, &mut class_objects, &mut diagnostics);
+    diagnostics.is_empty().then_some((classes, class_objects))
+}
+
 pub(crate) fn class_object_metadata_matches_derived(program: &SemanticProgram) -> bool {
     let mut object_names = HashSet::new();
     let mut rebuilt_objects = Vec::with_capacity(program.class_objects.len());

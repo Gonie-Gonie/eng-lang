@@ -816,8 +816,14 @@ operations and process runs are also eligible after their operation/source/
   expectation plans and statuses are revalidated with the existing schema
   environment. Only exact matches are rebuilt at new positions, so stale golden
   expected paths, suite bindings, plan values, spans, or statuses retain full
-  analysis. Invalid
-returns, side effects, additional root functions, changed imports, changed tail
+  analysis. Native root class and class-object tails are reconstructed under the
+  same rule. Complete class field/default/validation/method records, object
+  literal and copy-with fields, evaluated validations, and exact object
+  typed/hover/type records must match the previous report before records from
+  the new source positions are accepted. Changed class/object text or stale
+  spans and derived values retain full analysis. Import-owned class/object
+  records also retain full analysis. Invalid returns, side effects, additional
+  root functions, changed imports, changed tail
 text, contract changes before a workflow tail, stale ownership, and unsupported
 source-ranged tail families retain full analysis. A third changed-block path
 accepts unchanged supported imports, exactly one root schema block, and only

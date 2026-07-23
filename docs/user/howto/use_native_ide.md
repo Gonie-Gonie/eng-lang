@@ -165,8 +165,12 @@ Editor
   `expect` blocks can also move after a supported edit. The editor reparses only
   their metadata and requires complete test/assert/golden and expectation
   ownership/plan/status equality before accepting the moved records; it does not
-  reuse a prior runtime test result. Sampling line movement uses full analysis
-  when static file imports are present.
+  reuse a prior runtime test result. Unchanged root class/object blocks can move
+  as well, but only after complete class fields, defaults, validations, methods,
+  object literals, copy-with fields, evaluated validations, and object
+  typed/hover/type records reproduce from the old source and rebuild at the new
+  positions. Import-owned class/object tails and sampling line movement with
+  static file imports use full analysis.
   Redacted CLI
   values, runtime-dependent or invalid defaults,
   invalid returns, side effects, policies or nested blocks, additional root
