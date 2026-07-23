@@ -795,7 +795,12 @@ call `recheck_function_block_incrementally`, which also admits a strict
 unchanged native workflow tail. That form requires an unchanged public function
 name, parameter contracts, return contract, and every outside source line. It
 replaces the function body and typed local metadata only after checking and
-rebasing all supported downstream root-source spans and line metadata. Invalid
+rebasing all supported downstream root-source spans and line metadata.
+Supported unchanged tails include native HTTP requests and downloads: request
+binding/URL spans and download URL/owner lines are validated against both
+sources and rebased with attached `with` and dependency metadata. Query/header
+values and download targets have no independent spans, so they remain eligible
+only under the byte-identical outside-line requirement. Invalid
 returns, side effects, additional root functions, changed imports, changed tail
 text, contract changes before a workflow tail, stale ownership, and unsupported
 source-ranged tail families retain full analysis. A third changed-block path
@@ -854,7 +859,7 @@ parses. Stable function contracts, stable schema column contracts for policy
 edits, and stable sampling parameter contracts can retain an unchanged supported
 workflow tail; schema column-contract changes before promotions, changed
 workflow-tail text, changed compound sample-member expressions, token-bearing
-parameter-shape changes, unsupported span families, static-import line rebasing,
+parameter-shape changes, remaining unsupported span families, static-import line rebasing,
 and downstream workflow block recomputation remain outside this contract.
 
 This JSON contract is not a replacement for full LSP editor validation.

@@ -131,7 +131,10 @@ Editor
   contract remain stable, function-body/local edits can also retain unchanged
   native workflow statements after the function. The compiler validates and
   moves supported downstream spans and line metadata before replacing the
-  function metadata. A strict document with one root schema can likewise reparse
+  function metadata. This includes unchanged native HTTP requests and
+  downloads: their request binding, URL, and owner line metadata moves only
+  after the old and new source slices match, and attached `with` options follow
+  the same checked tail. A strict document with one root schema can likewise reparse
   schema names, columns, types, units, defaults, constraints, missing policies,
   and shifted lines, rebuild column hover/type metadata, and recheck a following
   scalar suffix. When the schema name and complete column contract remain
@@ -157,7 +160,7 @@ Editor
   invalid returns, side effects, policies or nested blocks, additional root
   functions/schemas, schema column-contract changes before workflow tails,
   changed function/schema/sampling workflow-tail text, function contract changes
-  before a workflow tail, unsupported source-ranged tail families, static-import
+  before a workflow tail, remaining unsupported source-ranged tail families, static-import
   function/schema/sampling line shifts,
   sampling parameter-contract edits, nested sampling options,
   changed sample members embedded in larger expressions, and unsupported

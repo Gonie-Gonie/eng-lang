@@ -2455,8 +2455,6 @@ fn rebase_supported_workflow_tail_spans(
             .args_blocks
             .iter()
             .any(|item| item.line >= rebaser.previous_tail_line)
-        || !semantic.net_requests.is_empty()
-        || !semantic.net_downloads.is_empty()
         || !semantic.uncertainty_infos.is_empty()
         || !semantic.systems.is_empty()
         || !semantic.state_space_type_blocks.is_empty()
@@ -2504,6 +2502,20 @@ fn rebase_supported_workflow_tail_spans(
     }
     for derivation in &mut semantic.unit_derivations {
         rebaser.rebase_line(&mut derivation.line)?;
+    }
+    for request in &mut semantic.net_requests {
+        rebaser.rebase_matching_with_line(
+            &mut request.binding_span,
+            &request.binding,
+            &mut request.line,
+        )?;
+        rebaser.rebase(&mut request.url_span)?;
+        if request.url_span.line != request.line {
+            return None;
+        }
+    }
+    for download in &mut semantic.net_downloads {
+        rebaser.rebase_with_line(&mut download.url_span, &mut download.line)?;
     }
     for promotion in &mut semantic.csv_promotions {
         rebase_schema_promotion_spans(
@@ -17722,6 +17734,159 @@ factor = 0.5
                 .is_none(),
             "stale downstream spans must reject reuse even when byte offsets do not move"
         );
+    }
+
+    #[test]
+    fn incrementally_rechecks_function_bodies_before_unchanged_network_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "eng_compiler_incremental_network_tail_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data"))
+            .expect("incremental network fixture should be created");
+        std::fs::write(root.join("data/response.json"), "{\"ok\":true}\n")
+            .expect("request offline response should be written");
+        std::fs::write(root.join("data/file.csv"), "id,value\n1,42\n")
+            .expect("download offline response should be written");
+        let source_path = root.join("main.eng");
+        let previous_source = concat!(
+            "fn scale(value: Length [m]) -> Length [m] {\n",
+            "    result = value\n",
+            "    return result\n",
+            "}\n",
+            "\n",
+            "response = http get url(\"https://api.example.org/weather\")\n",
+            "with {\n",
+            "    offline_response = file(\"data/response.json\")\n",
+            "}\n",
+            "\n",
+            "download url(\"https://example.org/file.csv\") to file(\"build/raw/file.csv\")\n",
+            "with {\n",
+            "    offline_response = file(\"data/file.csv\")\n",
+            "}\n",
+            "print \"network ready\"\n",
+        );
+        let source = concat!(
+            "fn scale(value: Length [m]) -> Length [m] {\n",
+            "    adjusted = value\n",
+            "    result = adjusted\n",
+            "    return result\n",
+            "}\n",
+            "\n",
+            "response = http get url(\"https://api.example.org/weather\")\n",
+            "with {\n",
+            "    offline_response = file(\"data/response.json\")\n",
+            "}\n",
+            "\n",
+            "download url(\"https://example.org/file.csv\") to file(\"build/raw/file.csv\")\n",
+            "with {\n",
+            "    offline_response = file(\"data/file.csv\")\n",
+            "}\n",
+            "print \"network ready\"\n",
+        );
+        std::fs::write(&source_path, previous_source)
+            .expect("incremental network source should be written");
+        let previous = check_source(&source_path, previous_source, &CheckOptions::default());
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+
+        let reused = recheck_function_block_incrementally(&previous, previous_source, source)
+            .expect("a stable function contract should preserve an unchanged network tail");
+        let fresh = check_source(&source_path, source, &CheckOptions::default());
+        assert!(
+            fresh.diagnostics.is_empty(),
+            "unexpected changed diagnostics: {:#?}",
+            fresh.diagnostics
+        );
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(reused.semantic_program.functions[0].locals.len(), 2);
+        assert_eq!(
+            reused.semantic_program.net_requests[0].line,
+            previous.semantic_program.net_requests[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.net_downloads[0].line,
+            previous.semantic_program.net_downloads[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.with_blocks[0].line,
+            previous.semantic_program.with_blocks[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.prints[0].line,
+            previous.semantic_program.prints[0].line + 1
+        );
+
+        let same_width_source = previous_source
+            .replacen("result = value", "scaled = value", 1)
+            .replacen("return result", "return scaled", 1);
+        assert_eq!(same_width_source.len(), previous_source.len());
+        let same_width_reused =
+            recheck_function_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("a same-width function edit should preserve the network tail");
+        let same_width_fresh =
+            check_source(&source_path, &same_width_source, &CheckOptions::default());
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_tail = source.replacen("weather\")", "forecast\")", 1);
+        assert!(
+            recheck_function_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "a changed network tail must use full analysis"
+        );
+        let mut stale_request = previous.clone();
+        stale_request.semantic_program.net_requests[0]
+            .url_span
+            .start += 1;
+        assert!(
+            recheck_function_block_incrementally(
+                &stale_request,
+                previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "stale request spans must reject network-tail reuse"
+        );
+        let mut stale_download = previous.clone();
+        stale_download.semantic_program.net_downloads[0]
+            .url_span
+            .start += 1;
+        assert!(
+            recheck_function_block_incrementally(
+                &stale_download,
+                previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "stale download spans must reject network-tail reuse"
+        );
+
+        std::fs::remove_dir_all(&root).expect("incremental network fixture should be removed");
     }
 
     #[test]

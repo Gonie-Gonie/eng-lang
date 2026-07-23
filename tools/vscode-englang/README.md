@@ -36,7 +36,8 @@ embedding compiler logic in JavaScript.
   field/default/unit, function signature/unit/local/line-count, or schema
   column/constraint/missing-policy changes; stable-contract function body edits
   and stable-column schema policy edits can also retain a verified unchanged
-  native workflow tail, including CSV/config promotions
+  native workflow tail, including CSV/config promotions and native HTTP
+  request/download boundaries
 - quote/escape-aware call and workflow-option diagnostics, so commas, semicolons,
   parentheses, and arithmetic symbols inside strings do not become arguments,
   process `env` entries, or scalar operators
@@ -309,7 +310,11 @@ function-only documents, and line shifts. When the public function name,
 parameter contracts, and return contract remain stable, it can instead retain
 an unchanged native workflow tail. Function-body/local edits may change width
 or line count; supported downstream root-source spans and line metadata are
-validated against unchanged text and rebased before reuse. Invalid returns,
+validated against unchanged text and rebased before reuse. Unchanged native
+HTTP request binding/URL spans and download URL/owner lines are included, with
+attached `with` and dependency metadata; unspanned query/header values and
+download targets remain eligible only while every outside line is byte-exact.
+Invalid returns,
 side effects, additional root functions, changed imports or tail text, contract
 changes before a workflow tail, stale ownership, unsupported source-ranged tail
 families, and unsupported shapes select full analysis.
@@ -348,7 +353,7 @@ stable. It replaces only the verified sampling records, retaining later
 case/model/prediction/write/DB ownership. Variable-width method/count/seed/bound
 edits and token-free blank/comment insertion or removal inside the block
 validate and rebase supported root-source tail spans and line metadata.
-Sampling line movement requires a root-only source registry. Unsupported
+Sampling line movement requires a root-only source registry. Remaining unsupported
 source-ranged tail families, static file imports during line movement,
 parameter-contract edits, changed workflow statements, diagnostics, or
 ambiguous records select full analysis.

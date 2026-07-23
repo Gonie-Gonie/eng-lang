@@ -171,7 +171,11 @@ review material. It is not a broad solver claim.
   parameter contracts, and return contract remain stable, the same entry point
   can instead preserve an unchanged native workflow tail while replacing the
   function body and its typed local metadata. It validates and rebases every
-  supported downstream root-source span and line before reuse. A third strict
+  supported downstream root-source span and line before reuse. Supported tails
+  now include unchanged native HTTP request and download boundaries: request
+  binding/URL spans and download URL/owner lines are checked against the exact
+  old and new source before they move, while attached `with` and dependency
+  metadata follows the same checked tail. A third strict
   path, `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and
@@ -195,7 +199,7 @@ review material. It is not a broad solver claim.
   schema column-contract changes before workflow tails, changed workflow-tail
   text after a function, schema, or sampling block, function contract changes
   before a workflow tail, static file imports during function, schema, or sampling line movement,
-  unsupported source-ranged tail families,
+  remaining unsupported source-ranged tail families,
   sampling parameter-contract changes, nested sampling options, changed sample
   members embedded in larger suffix expressions, invalid
   function/schema bodies, and expired entries use full analysis.

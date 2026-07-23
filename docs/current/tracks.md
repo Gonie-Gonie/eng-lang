@@ -97,7 +97,10 @@ and next cleanup action.
   name/column/type/unit/default/constraint/missing-policy changes; and canonical
   sampling method/count/seed/distribution/unit/line-count changes, plus
   variable-width method/count/seed/bound and token-free block line changes before native
-  case/model/prediction/write/DB workflow tails.
+  case/model/prediction/write/DB workflow tails. Unchanged native HTTP request
+  and download tails now participate in the same checked span/line rebasing,
+  including request binding/URL ownership, download URL ownership, and attached
+  `with` metadata.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system
@@ -105,7 +108,7 @@ and next cleanup action.
   Args/function/schema/native-sampling + supported suffixes to schema
   column-contract edits before promotions, changed sample metadata embedded in
   compound expressions,
-  unsupported source-ranged tail families, token-bearing line-count and
+  remaining unsupported source-ranged tail families, token-bearing line-count and
   parameter-shape changes, static-import line rebasing, and changed downstream
   workflow blocks while keeping module API contracts and runtime behavior
   aligned.

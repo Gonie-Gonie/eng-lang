@@ -5401,6 +5401,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "native_ide_analysis_cache_reuses_exact_and_safe_incremental_inputs",
         "native_ide_reuses_changed_function_block_analysis",
         "native_ide_reuses_changed_function_body_before_workflow_tail",
+        "native_ide_reuses_changed_function_body_before_network_tail",
         "native_ide_reuses_changed_schema_block_analysis",
         "native_ide_reuses_changed_schema_policy_before_workflow_tail",
         "native_ide_reuses_changed_sampling_block_analysis",
@@ -5988,6 +5989,108 @@ mod tests {
                 .line,
             10
         );
+    }
+
+    #[test]
+    fn native_ide_reuses_changed_function_body_before_network_tail() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "eng_ide_function_network_tail_cache_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data"))
+            .expect("function network fixture should be created");
+        std::fs::write(root.join("data/response.json"), "{\"ok\":true}\n")
+            .expect("request offline response should be written");
+        std::fs::write(root.join("data/file.csv"), "id,value\n1,42\n")
+            .expect("download offline response should be written");
+        let path = root.join("main.eng");
+        let initial_source = concat!(
+            "fn scale(value: Length [m]) -> Length [m] {\n",
+            "    result = value\n",
+            "    return result\n",
+            "}\n",
+            "\n",
+            "response = http get url(\"https://api.example.org/weather\")\n",
+            "with {\n",
+            "    offline_response = file(\"data/response.json\")\n",
+            "}\n",
+            "\n",
+            "download url(\"https://example.org/file.csv\") to file(\"build/raw/file.csv\")\n",
+            "with {\n",
+            "    offline_response = file(\"data/file.csv\")\n",
+            "}\n",
+            "print \"network ready\"\n",
+        );
+        std::fs::write(&path, initial_source).expect("function network source should be written");
+        let path = path
+            .canonicalize()
+            .expect("function network source should exist");
+        let source = concat!(
+            "fn scale(value: Length [m]) -> Length [m] {\n",
+            "    adjusted = value\n",
+            "    result = adjusted\n",
+            "    return result\n",
+            "}\n",
+            "\n",
+            "response = http get url(\"https://api.example.org/weather\")\n",
+            "with {\n",
+            "    offline_response = file(\"data/response.json\")\n",
+            "}\n",
+            "\n",
+            "download url(\"https://example.org/file.csv\") to file(\"build/raw/file.csv\")\n",
+            "with {\n",
+            "    offline_response = file(\"data/file.csv\")\n",
+            "}\n",
+            "print \"network ready\"\n",
+        );
+        let state = IdeState::default();
+        let documents = Vec::new();
+
+        let initial = ide_analysis_report(&state, &path, initial_source, &documents)
+            .expect("initial function network analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached function network analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, &path, source, &documents)
+            .expect("changed function network analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(&path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed function network analysis")
+                .validated_at,
+            validated_at,
+            "function network reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.functions[0].locals.len(), 2);
+        assert_eq!(reused.semantic_program.net_requests[0].line, 7);
+        assert_eq!(reused.semantic_program.net_requests[0].url_span.line, 7);
+        assert_eq!(reused.semantic_program.net_downloads[0].line, 12);
+        assert_eq!(reused.semantic_program.net_downloads[0].url_span.line, 12);
+        assert_eq!(reused.semantic_program.with_blocks[1].line, 13);
+
+        std::fs::remove_dir_all(&root).expect("function network fixture should be removed");
     }
 
     #[test]

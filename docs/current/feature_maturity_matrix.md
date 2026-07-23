@@ -323,7 +323,12 @@ separate.
   name, parameter contracts, and return contract remain stable. Function-body
   and local edits may change width or line count; all supported downstream
   root-source spans and line metadata are checked against unchanged text and
-  rebased before the function metadata is replaced. Invalid returns, side
+  rebased before the function metadata is replaced. This includes unchanged
+  native HTTP requests and downloads: request binding/URL spans and download
+  URL/owner lines are verified and rebased together with their attached
+  `with`/dependency metadata. Unspanned request options and download targets
+  remain reusable only because every outside source line is byte-identical.
+  Invalid returns, side
   effects, additional root functions, changed imports, changed workflow-tail
   text, contract changes before a workflow tail, stale ownership, unsupported
   source-ranged tail families, and unsupported block shapes reject the relevant
