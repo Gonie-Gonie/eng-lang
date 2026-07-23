@@ -626,7 +626,11 @@ function timeAlignmentWarning(record) {
   const materializationStatus = String(
     reviewValue(record, "materialization_status", "materializationStatus", "")
   ).toLowerCase();
-  if (strategy === "auto_pairwise" || materializationStatus === "not_requested") {
+  if (
+    strategy === "rmse_comparison"
+    || strategy === "auto_pairwise"
+    || materializationStatus === "not_requested"
+  ) {
     return undefined;
   }
   if (materializationStatus === "materialized") {

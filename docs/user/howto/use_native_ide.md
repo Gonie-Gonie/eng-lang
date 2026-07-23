@@ -257,7 +257,9 @@ Advanced panels
   operators, and equation dependencies; selecting system, state-space, or
   solver-colored checked code offers a direct jump to it. The Workflow panel
   shows run graph counts, process-results status, zero external process evidence,
-  and graph hashes after a run. The Model panel shows detailed model cards and
+  and graph hashes after a run. Component and DAE TimeSeries input bindings
+  appear as `target <- source` rows in the Assembly table and the TimeSeries
+  Solver Results table. The Model panel shows detailed model cards and
   prediction manifests together with normalized ReviewDocument model, metric,
   card, and prediction results. It labels those rows as trained models,
   held-out evaluations, model cards, or prediction tables; distinguishes the

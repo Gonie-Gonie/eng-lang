@@ -14997,6 +14997,47 @@ fn component_solutions_json(runtime_data: &RuntimeData) -> String {
                 .map(|failure| failure.message.as_str()),
             8,
         );
+        json.push_str("        \"input_sources\": [\n");
+        for (source_index, source) in solution.input_sources.iter().enumerate() {
+            if source_index > 0 {
+                json.push_str(",\n");
+            }
+            json.push_str("          {\n");
+            json.push_str(&format!(
+                "            \"input_name\": \"{}\",\n",
+                json_escape(&source.input_name)
+            ));
+            json.push_str(&format!(
+                "            \"source_series\": \"{}\",\n",
+                json_escape(&source.source_series)
+            ));
+            json.push_str(&format!(
+                "            \"source_table\": \"{}\",\n",
+                json_escape(&source.source_table)
+            ));
+            json.push_str(&format!(
+                "            \"source_expression\": \"{}\",\n",
+                json_escape(&source.source_expression)
+            ));
+            json.push_str(&format!(
+                "            \"quantity_kind\": \"{}\",\n",
+                json_escape(&source.quantity_kind)
+            ));
+            json.push_str(&format!(
+                "            \"source_unit\": \"{}\",\n",
+                json_escape(&source.source_unit)
+            ));
+            json.push_str(&format!(
+                "            \"target_unit\": \"{}\",\n",
+                json_escape(&source.target_unit)
+            ));
+            json.push_str(&format!(
+                "            \"sampling_method\": \"{}\"\n",
+                json_escape(&source.sampling_method)
+            ));
+            json.push_str("          }");
+        }
+        json.push_str("\n        ],\n");
         json.push_str("        \"variables\": [\n");
         for (variable_index, variable) in solution.variables.iter().enumerate() {
             if variable_index > 0 {
@@ -20035,6 +20076,16 @@ mod tests {
             .result_json
             .contains("{ \"key\": \"station\", \"value\": \"STN001\", \"redacted\": false }"));
         assert!(!weather_output.result_json.contains("station.station_id"));
+        let weather_result_json =
+            serde_json::from_str::<Value>(&weather_output.result_json).expect("weather result");
+        assert_eq!(
+            weather_result_json
+                .pointer("/typed_payload/time_alignments")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(0),
+            "weather tables must not create unrelated TimeSeries comparisons"
+        );
         let weather_review_json =
             serde_json::from_str::<Value>(&weather_output.review_json).expect("weather review");
         assert_eq!(
@@ -20109,6 +20160,14 @@ mod tests {
             .contains("\"process_count\": 0"));
         let surrogate_result_json =
             serde_json::from_str::<Value>(&surrogate_output.result_json).expect("surrogate result");
+        assert_eq!(
+            surrogate_result_json
+                .pointer("/typed_payload/time_alignments")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(0),
+            "sample, case, model, and DB tables must not create TimeSeries comparisons"
+        );
         let training_sample = json_array_item_by_binding(
             &surrogate_result_json,
             "/typed_payload/sample_tables",
@@ -20631,6 +20690,16 @@ mod tests {
         assert!(uncertainty_output
             .result_json
             .contains("\"status\": \"complete\""));
+        let uncertainty_result = serde_json::from_str::<Value>(&uncertainty_output.result_json)
+            .expect("uncertain sensor result");
+        assert_eq!(
+            uncertainty_result
+                .pointer("/typed_payload/time_alignments")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(0),
+            "single-source statistics must not create unrelated TimeSeries comparisons"
+        );
         assert!(uncertainty_output
             .plot_spec_json
             .contains("\"confidence_band\""));
@@ -22731,6 +22800,14 @@ mod tests {
         )
         .expect("run file");
         let result: Value = serde_json::from_str(&output.result_json).expect("result json");
+        assert_eq!(
+            result
+                .pointer("/typed_payload/time_alignments")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(5),
+            "explicit alignment commands must not gain duplicate RMSE comparisons"
+        );
         let aligned =
             json_array_item_by_binding(&result, "/typed_payload/time_alignments", "aligned")
                 .expect("align hook");
@@ -22936,6 +23013,37 @@ mod tests {
         )
         .expect("run statistic value calls");
         let result: Value = serde_json::from_str(&output.result_json).expect("result json");
+        let rmse_alignment = result
+            .pointer("/typed_payload/time_alignments")
+            .and_then(Value::as_array)
+            .and_then(|alignments| alignments.first())
+            .expect("direct RMSE alignment evidence");
+        assert_eq!(
+            result
+                .pointer("/typed_payload/time_alignments")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(
+            rmse_alignment.get("binding").and_then(Value::as_str),
+            Some("data.Q vs data.R")
+        );
+        assert_eq!(
+            rmse_alignment.get("strategy").and_then(Value::as_str),
+            Some("rmse_comparison")
+        );
+        assert_eq!(
+            rmse_alignment
+                .get("materialization_status")
+                .and_then(Value::as_str),
+            Some("not_requested")
+        );
+        assert!(rmse_alignment
+            .get("materialization_reason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.contains("RMSE")));
+        assert_eq!(rmse_alignment.get("line").and_then(Value::as_u64), Some(11));
         let occupied =
             json_array_item_by_binding(&result, "/typed_payload/numeric_values", "occupied")
                 .expect("duration numeric value");

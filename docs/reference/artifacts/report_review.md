@@ -507,7 +507,12 @@ Targeted source `solve` requests record separate
 Newton, implicit-Euler DAE, dynamic-component, behavior-node, and constrained
 component/domain residual paths. These entries expose solved values, residual
 and convergence evidence, or explicit failure artifacts without claiming broad
-production solver support.
+production solver support. When a component or DAE solve binds a TimeSeries to
+an input, `input_sources[]` records the target input, source series/table and
+expression, quantity and units, and the actual
+`linear_interpolation_endpoint_hold` sampling method. This relation belongs to
+the solver result; unrelated `time_alignments[]` rows are not used as input
+provenance.
 
 If a `simulate` command targets a system outside supported runner shapes,
 runtime artifacts keep `solver_result.status = skipped_unsupported_shape` with
@@ -940,9 +945,11 @@ line. Explicit fill records set `fallback_required` when materialization is
 partial or deferred. Separate fallback records are emitted when coverage is
 gapped or irregular, so review tooling can surface the need for a resolved
 fill/imputation policy.
-Time alignment records distinguish comparison-only automatic pairwise metadata
-from bound native `align`/`resample` operations. Explicit operations materialize
-a TimeSeries in the object store and record strategy, exact/nearest/linear
+Time alignment records distinguish comparison-only RMSE relationship metadata
+from bound native `align`/`resample` operations. Runtime emits at most one
+automatic record per distinct direct RMSE operand pair, reuses a matching
+explicit alignment, and never pairs unrelated table columns. Explicit operations
+materialize a TimeSeries in the object store and record strategy, exact/nearest/linear
 method, optional resample step and tolerance, source/reference/target/output
 counts, `materialization_status`, `materialization_reason`, overlap, nominal-step
 status, and source line. Partial outputs omit target timestamps that cannot be

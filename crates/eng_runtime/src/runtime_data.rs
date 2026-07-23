@@ -16,13 +16,13 @@ use eng_compiler::{
 use eng_report::{
     PlotAxis, PlotBin, PlotConfidenceBand, PlotPoint, PlotSeries, PlotSpec, ReportAssemblyBoundary,
     ReportAssemblyEquation, ReportAssemblySummary, ReportAssemblyVariable,
-    ReportComponentSolverPreview, ReportComponentSolverResidual, ReportComponentSolverResult,
-    ReportComponentSolverStepDiagnostic, ReportComponentSolverTrajectory,
-    ReportComponentSolverVariable, ReportComputedIntegration, ReportComputedMetric,
-    ReportComputedStatisticValue, ReportComputedStatistics, ReportMlCoefficient, ReportMlInfo,
-    ReportPolicyResult, ReportPolicyViolation, ReportQualityFailure, ReportQualityReport,
-    ReportQualityResult, ReportResidualDependency, ReportResidualGraph,
-    ReportResidualGraphResidual, ReportSolverFailureArtifact, ReportSpec,
+    ReportComponentSolverInputSource, ReportComponentSolverPreview, ReportComponentSolverResidual,
+    ReportComponentSolverResult, ReportComponentSolverStepDiagnostic,
+    ReportComponentSolverTrajectory, ReportComponentSolverVariable, ReportComputedIntegration,
+    ReportComputedMetric, ReportComputedStatisticValue, ReportComputedStatistics,
+    ReportMlCoefficient, ReportMlInfo, ReportPolicyResult, ReportPolicyViolation,
+    ReportQualityFailure, ReportQualityReport, ReportQualityResult, ReportResidualDependency,
+    ReportResidualGraph, ReportResidualGraphResidual, ReportSolverFailureArtifact, ReportSpec,
     ReportSystemEquationMetadata, ReportSystemSolution, ReportSystemSolutionPoint,
     ReportSystemSolverStepDiagnostic, ReportTimeAlignment, ReportTimeAxis, ReportUncertaintyInfo,
     ReportUncertaintyPropagationTerm, ReportValidationResult,
@@ -2156,6 +2156,7 @@ pub struct RuntimeComponentSolution {
     pub max_iterations: usize,
     pub iteration_count: usize,
     pub convergence_status: String,
+    pub input_sources: Vec<RuntimeComponentInputSource>,
     pub variables: Vec<RuntimeComponentVariableSolution>,
     pub trajectories: Vec<RuntimeComponentTrajectory>,
     pub step_diagnostics: Vec<RuntimeComponentStepDiagnostic>,
@@ -2339,6 +2340,7 @@ impl RuntimeComponentSolution {
             max_iterations: 1,
             iteration_count,
             convergence_status,
+            input_sources: Vec::new(),
             variables,
             trajectories: Vec::new(),
             step_diagnostics: Vec::new(),
@@ -2572,6 +2574,7 @@ impl RuntimeComponentSolution {
             max_iterations: options.max_iterations,
             iteration_count,
             convergence_status,
+            input_sources: Vec::new(),
             variables,
             trajectories: Vec::new(),
             step_diagnostics,
@@ -2717,6 +2720,7 @@ impl RuntimeComponentSolution {
             max_iterations: solver_result.diagnostics.max_iterations,
             iteration_count: solver_result.diagnostics.iteration_count,
             convergence_status: solver_result.diagnostics.convergence_status.clone(),
+            input_sources: Vec::new(),
             variables,
             trajectories,
             step_diagnostics: Vec::new(),
@@ -2747,6 +2751,20 @@ impl RuntimeComponentSolution {
             max_iterations: self.max_iterations,
             iteration_count: self.iteration_count,
             convergence_status: self.convergence_status.clone(),
+            input_sources: self
+                .input_sources
+                .iter()
+                .map(|source| ReportComponentSolverInputSource {
+                    input_name: source.input_name.clone(),
+                    source_series: source.source_series.clone(),
+                    source_table: source.source_table.clone(),
+                    source_expression: source.source_expression.clone(),
+                    quantity_kind: source.quantity_kind.clone(),
+                    source_unit: source.source_unit.clone(),
+                    target_unit: source.target_unit.clone(),
+                    sampling_method: source.sampling_method.clone(),
+                })
+                .collect(),
             variables: self
                 .variables
                 .iter()
@@ -2964,6 +2982,18 @@ fn component_residual_evaluations_from_graph_with_scale_overrides(
             }
         })
         .collect()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeComponentInputSource {
+    pub input_name: String,
+    pub source_series: String,
+    pub source_table: String,
+    pub source_expression: String,
+    pub quantity_kind: String,
+    pub source_unit: String,
+    pub target_unit: String,
+    pub sampling_method: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -10104,30 +10134,6 @@ fn materialize_time_alignments(
     series: &mut Vec<RuntimeTimeSeries>,
 ) -> Vec<RuntimeTimeAlignment> {
     let mut alignments = Vec::new();
-    let table_series = series
-        .iter()
-        .filter(|series| !series.source_table.is_empty())
-        .cloned()
-        .collect::<Vec<_>>();
-    for left_index in 0..table_series.len() {
-        for right_index in (left_index + 1)..table_series.len() {
-            let left = &table_series[left_index];
-            let right = &table_series[right_index];
-            if left.source_table == right.source_table || left.axis != right.axis {
-                continue;
-            }
-            alignments.push(runtime_time_alignment_record(
-                &format!("{} vs {}", left.name, right.name),
-                left,
-                right,
-                "auto_pairwise",
-                "comparison",
-                None,
-                None,
-                0,
-            ));
-        }
-    }
     for command in report
         .semantic_program
         .command_styles
@@ -10140,6 +10146,40 @@ fn materialize_time_alignments(
         if let Some(output) = output {
             series.push(output);
         }
+        alignments.push(alignment);
+    }
+    for declaration in &report.inferred_declarations {
+        let Some((left_name, right_name)) = rmse_operands(&declaration.expression) else {
+            continue;
+        };
+        if metric_alignment_reference(&left_name, &right_name, &alignments)
+            .0
+            .is_some()
+        {
+            continue;
+        }
+        let (Some(left), Some(right)) = (
+            find_runtime_series(series, &left_name),
+            find_runtime_series(series, &right_name),
+        ) else {
+            continue;
+        };
+        if left.axis != right.axis {
+            continue;
+        }
+        let mut alignment = runtime_time_alignment_record(
+            &format!("{} vs {}", left.name, right.name),
+            left,
+            right,
+            "rmse_comparison",
+            "comparison",
+            None,
+            None,
+            declaration.line,
+        );
+        alignment.materialization_reason =
+            "RMSE comparison records alignment evidence without creating a new TimeSeries"
+                .to_owned();
         alignments.push(alignment);
     }
     alignments
@@ -12716,6 +12756,20 @@ fn materialize_component_solutions(
                     RuntimeComponentSolution::from_solver_assembly(&assembly.name, &solver_assembly)
                 }
             };
+            if matches!(
+                solver.trim(),
+                "implicit_euler_dae"
+                    | "dae_implicit_euler"
+                    | "dynamic_component_explicit_euler"
+                    | "dynamic_component_semi_implicit_euler"
+                    | "dynamic_component_adaptive_heun"
+            ) {
+                solution.input_sources = component_input_sources_from_options(
+                    &request.options,
+                    &solver_assembly.inputs,
+                    series,
+                );
+            }
             append_component_solution_reason(
                 &mut solution,
                 &format!("source solve binding `{}`", request.binding),
@@ -13226,6 +13280,7 @@ fn nonlinear_component_solution_from_solve_request(
         max_iterations: options.max_iterations,
         iteration_count: newton.iteration_count,
         convergence_status: newton.convergence_status,
+        input_sources: Vec::new(),
         variables,
         trajectories: Vec::new(),
         step_diagnostics,
@@ -16764,6 +16819,48 @@ fn parse_component_input_option_item(
     Some(ComponentInputOptionValue::TimeSeries(series_index))
 }
 
+fn component_input_sources_from_options(
+    options: &[eng_compiler::WithOptionInfo],
+    variables: &[UnknownVariable],
+    series: &[RuntimeTimeSeries],
+) -> Vec<RuntimeComponentInputSource> {
+    let Some(raw_inputs) = option_value(options, "inputs") else {
+        return Vec::new();
+    };
+    let Some((is_vector, parsed_inputs)) = parse_component_input_option(raw_inputs, series) else {
+        return Vec::new();
+    };
+    if is_vector && parsed_inputs.len() != variables.len() {
+        return Vec::new();
+    }
+
+    variables
+        .iter()
+        .enumerate()
+        .filter_map(|(index, variable)| {
+            let input = if is_vector {
+                parsed_inputs.get(index)
+            } else {
+                parsed_inputs.first()
+            };
+            let ComponentInputOptionValue::TimeSeries(series_index) = input? else {
+                return None;
+            };
+            let source = series.get(*series_index)?;
+            Some(RuntimeComponentInputSource {
+                input_name: variable.name.clone(),
+                source_series: source.name.clone(),
+                source_table: source.source_table.clone(),
+                source_expression: source.source_expression.clone(),
+                quantity_kind: source.quantity_kind.clone(),
+                source_unit: source.display_unit.clone(),
+                target_unit: variable.unit.clone(),
+                sampling_method: "linear_interpolation_endpoint_hold".to_owned(),
+            })
+        })
+        .collect()
+}
+
 fn sampled_dynamic_component_inputs(
     static_inputs: &[SolverScalar],
     input_series: &[Option<usize>],
@@ -17135,6 +17232,7 @@ fn failed_dynamic_component_source_solution(
         max_iterations: options.algebraic.max_iterations,
         iteration_count: 0,
         convergence_status: "dynamic_component_source_failed".to_owned(),
+        input_sources: Vec::new(),
         variables,
         trajectories: Vec::new(),
         step_diagnostics: Vec::new(),
@@ -18325,6 +18423,7 @@ fn failed_source_component_solution(
         max_iterations,
         iteration_count: 0,
         convergence_status: convergence_status.to_owned(),
+        input_sources: Vec::new(),
         variables,
         trajectories: Vec::new(),
         step_diagnostics: Vec::new(),
@@ -26615,6 +26714,47 @@ with {
     }
 
     #[test]
+    fn records_dynamic_component_timeseries_input_provenance_without_alignment_noise() {
+        let source_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("tests/runtime/dynamic_component_nonlinear_derivative_timeseries_input_explicit.eng");
+        let source = std::fs::read_to_string(&source_path).unwrap();
+        let report = check_file(&source_path, &CheckOptions::default()).unwrap();
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+
+        let runtime = materialize_runtime_data(&report, &source);
+
+        assert!(runtime.time_alignments.is_empty());
+        assert_eq!(runtime.component_solutions.len(), 1);
+        let solution = &runtime.component_solutions[0];
+        assert_eq!(solution.input_sources.len(), 1);
+        assert_eq!(
+            solution.input_sources[0],
+            RuntimeComponentInputSource {
+                input_name: "node.drive".to_owned(),
+                source_series: "drive_data.drive".to_owned(),
+                source_table: "drive_data".to_owned(),
+                source_expression: "drive_data.drive".to_owned(),
+                quantity_kind: "DimensionlessNumber".to_owned(),
+                source_unit: "1".to_owned(),
+                target_unit: "1".to_owned(),
+                sampling_method: "linear_interpolation_endpoint_hold".to_owned(),
+            }
+        );
+
+        let mut spec =
+            eng_report::report_spec_from_report(&report, "plots/plot_manifest.json", "abc123");
+        runtime.apply_component_solutions(&mut spec);
+        let report_source = &spec.assemblies[0]
+            .solver_result
+            .as_ref()
+            .unwrap()
+            .input_sources[0];
+        assert_eq!(report_source.input_name, "node.drive");
+        assert_eq!(report_source.source_series, "drive_data.drive");
+    }
+
+    #[test]
     fn materializes_dynamic_component_semi_implicit_source_solve_request() {
         let source = r#"
 domain Thermal {
@@ -26913,6 +27053,7 @@ with {
             max_iterations: 1,
             iteration_count: 1,
             convergence_status: "newton_not_converged".to_owned(),
+            input_sources: Vec::new(),
             variables: Vec::new(),
             trajectories: Vec::new(),
             step_diagnostics: diagnostics,
@@ -29558,38 +29699,45 @@ with {
     }
 
     #[test]
-    fn materializes_time_alignment_step_metadata() {
+    fn materializes_only_rmse_referenced_time_alignment_metadata() {
+        let report = check_source(
+            "ok.eng",
+            concat!(
+                "left: TimeSeries[Time] of AbsoluteTemperature [degC] = 20 degC\n",
+                "right: TimeSeries[Time] of AbsoluteTemperature [degC] = 20 degC\n",
+                "unrelated: TimeSeries[Time] of AbsoluteTemperature [degC] = 20 degC\n",
+                "error = rmse(left, right)\n",
+            ),
+            &CheckOptions::default(),
+        );
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
         let mut series = vec![
             time_series_for_alignment("left", "table_a", &[0.0, 60.0, 120.0, 180.0]),
             time_series_for_alignment("right", "table_b", &[0.0, 120.0, 240.0, 360.0]),
-            time_series_for_alignment("irregular", "table_c", &[0.0, 60.0, 150.0, 210.0]),
+            time_series_for_alignment("unrelated", "table_c", &[0.0, 60.0, 150.0, 210.0]),
         ];
 
-        let report = check_source("ok.eng", "", &CheckOptions::default());
         let alignments = materialize_time_alignments(&report, &mut series);
 
-        assert_eq!(alignments.len(), 3);
+        assert_eq!(alignments.len(), 1);
         let step_mismatch = alignments
             .iter()
             .find(|alignment| alignment.left == "left" && alignment.right == "right")
             .unwrap();
         assert_eq!(step_mismatch.binding, "left vs right");
-        assert_eq!(step_mismatch.strategy, "auto_pairwise");
+        assert_eq!(step_mismatch.strategy, "rmse_comparison");
         assert_eq!(step_mismatch.method, "comparison");
         assert_eq!(step_mismatch.materialization_status, "not_requested");
+        assert!(step_mismatch.materialization_reason.contains("RMSE"));
+        assert_eq!(step_mismatch.line, 4);
         assert_eq!(step_mismatch.left_nominal_step, Some(60.0));
         assert_eq!(step_mismatch.right_nominal_step, Some(120.0));
         assert!(!step_mismatch.left_irregular);
         assert!(!step_mismatch.right_irregular);
         assert_eq!(step_mismatch.step_status, "mismatch");
-
-        let irregular = alignments
+        assert!(alignments
             .iter()
-            .find(|alignment| alignment.left == "left" && alignment.right == "irregular")
-            .unwrap();
-        assert_eq!(irregular.right_nominal_step, Some(60.0));
-        assert!(irregular.right_irregular);
-        assert_eq!(irregular.step_status, "mismatch");
+            .all(|alignment| { alignment.left != "unrelated" && alignment.right != "unrelated" }));
     }
 
     #[test]
@@ -29607,6 +29755,7 @@ with {
 
         let alignments = materialize_time_alignments(&report, &mut series);
 
+        assert_eq!(alignments.len(), 3);
         let aligned = alignments
             .iter()
             .find(|alignment| alignment.binding == "aligned")
@@ -29807,6 +29956,7 @@ with {
             .iter()
             .find(|alignment| alignment.binding == "measured_on_sim")
             .expect("native resampling record");
+        assert_eq!(runtime.time_alignments.len(), 1);
         assert_eq!(resampling.materialization_status, "materialized");
         assert_eq!(resampling.output_count, 7);
 

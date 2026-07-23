@@ -28,6 +28,9 @@ and next cleanup action.
 - Purpose: turn engineering calculations into inspectable artifacts.
 - Public scope: TimeSeries statistics, integration, PlotSpec/SVG, report HTML,
   review JSON, report spec, and result artifacts.
+- Runtime alignment evidence is relation-scoped: explicit `align`/`resample`
+  outputs and direct RMSE operand pairs are recorded, while unrelated numeric
+  table columns do not generate comparison rows.
 - Main internal: bar/histogram variants, richer report metadata, and specialized
   normalized `review_document` projection beyond the current core rows.
   Runtime report HTML now reads its fingerprint, table/TimeSeries/coverage and
@@ -46,6 +49,8 @@ and next cleanup action.
   system/equation examples.
 - Main internal: dense linear, fixed-point, Newton, DAE, adaptive ODE,
   state-space, dynamic component, and behavior-node solver paths.
+- Component and DAE solver results retain structured TimeSeries input lineage
+  in `input_sources[]`, including the target input and sampling method.
 - Next cleanup: keep detailed solver ledgers in [solver docs](../internal/solver/README.md)
   and out of first-user docs.
 

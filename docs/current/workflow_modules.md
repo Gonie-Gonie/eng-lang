@@ -14,8 +14,8 @@ suite records, `typed_payload.quality_results[]` common quality records for
 TimeSeries, validation, schema-constraint, and expectation-suite results,
 row/field failure details, `report_spec.quality_report`, HTML Quality Report
 tables, and IDE Quality inspector payloads,
-native alignment/resampling outputs in
-`typed_payload.time_alignments[]`, plus
+native alignment/resampling outputs and RMSE-referenced comparison evidence in
+`typed_payload.time_alignments[]` without unrelated table-column pair expansion, plus
 deterministic row-selection records in `typed_payload.table_selections[]`. Promoted
 table filter/select/derive/sort/require_one/join operations now emit static
 `review_document.table_transforms[]` and runtime `typed_payload.table_transforms[]` records with predicates, join
@@ -201,6 +201,11 @@ pattern.
 The workflow programs under `examples/workflows/` are executable native
 workflows. They declare native data, network/cache, model, DB, artifact, and
 review records directly; they are not domain-adapter claims.
+
+These workflows also enforce relation-scoped TimeSeries evidence. Numeric
+columns are not compared merely because they belong to different tables;
+`typed_payload.time_alignments[]` is populated only by explicit
+`align`/`resample` commands or direct RMSE operand relationships.
 
 `examples/workflows/01_weather_api_to_standard_file` records:
 

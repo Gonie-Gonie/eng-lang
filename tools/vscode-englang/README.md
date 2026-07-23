@@ -699,7 +699,7 @@ After `EngLang: Run Current File`, explicit `align` and `resample` commands whos
 latest source-matched native run produced `partial` or `unavailable` output get
 one compact warning at the end of the command line and an overview-ruler mark.
 Hovering the warning shows the source/target series, strategy, method, output
-count, and runtime reason. Fully materialized output and automatic pairwise
+count, and runtime reason. Fully materialized output and RMSE-scoped automatic
 comparison metadata are intentionally not marked. The extension verifies both
 `source_path` and `source_hash` from `build/result/report_spec.json`, and clears
 the marker as soon as any EngLang source in the workspace changes. Set

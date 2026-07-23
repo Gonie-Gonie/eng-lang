@@ -157,6 +157,15 @@ syntax:
   normalization, UTC-equivalent DateTime equality, missing-key exclusion,
   deterministic right-column collision names, materialized joined object-store
   tables, and downstream derive execution.
+- Runtime TimeSeries alignment regressions require explicit `align`/`resample`
+  materialization and one comparison-only record per direct RMSE operand pair.
+  The native workflow 01/02/03 artifact contract rejects unrelated table-column
+  pair expansion; workflows without RMSE or alignment commands emit zero
+  `typed_payload.time_alignments[]` rows.
+- Component TimeSeries-input regressions require the actual target/source
+  relation under `component_solutions[].input_sources[]`, including source
+  table/expression, units, and `linear_interpolation_endpoint_hold`; they must
+  not depend on a synthetic alignment record for provenance.
 - Focused `native_date` compiler/runtime/LSP tests cover Gregorian leap
   rules, fast/explicit/`const`/alias typing, Date/DateTime Args normalization,
   Args override validation,

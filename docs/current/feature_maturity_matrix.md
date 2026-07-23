@@ -190,6 +190,9 @@ separate.
   exposes a `ready` `source_order_residual_plan`, and marks its runner
   `not_executed`. Supported runtime execution upgrades the matching plan and
   boundary with the actual solver status, method, and evidence.
+  Component/DAE TimeSeries input bindings are retained as structured
+  `input_sources[]` lineage with the sampling method instead of being inferred
+  from unrelated alignment metadata.
 - Not included: a general nonlinear/DAE solver product, production multi-domain
   simulation, broad component coupling, event handling, or broad behavior graph
   solving. Dense linear, fixed-point, Newton, implicit-Euler DAE, dynamic
@@ -494,7 +497,7 @@ separate.
   specs/cards in `typed_payload.model_specs[]` and `typed_payload.model_cards[]`,
   prediction manifests in `typed_payload.prediction_manifests[]`, model diagnostics
   in `typed_payload.model_diagnostics[]`, DateTime-indexed
-  `typed_payload.timeseries_coverage[]` records including explicit Gregorian-year coverage checks, native interpolation outputs and explicit non-mutating fill policies in `typed_payload.timeseries_fill[]`, `typed_payload.timeseries_quality[]` coverage/fill summaries, `typed_payload.expectation_suites[]` lightweight expectation-suite records, `typed_payload.quality_results[]` common quality records for TimeSeries, validation, schema-constraint, and expectation-suite results with row/field failure details, report-facing `report_spec.quality_report`, HTML Quality Report tables, IDE Quality inspector payloads, native exact/nearest/linear TimeSeries outputs with `typed_payload.time_alignments[]` materialization records, and time-axis coverage artifacts;
+  `typed_payload.timeseries_coverage[]` records including explicit Gregorian-year coverage checks, native interpolation outputs and explicit non-mutating fill policies in `typed_payload.timeseries_fill[]`, `typed_payload.timeseries_quality[]` coverage/fill summaries, `typed_payload.expectation_suites[]` lightweight expectation-suite records, `typed_payload.quality_results[]` common quality records for TimeSeries, validation, schema-constraint, and expectation-suite results with row/field failure details, report-facing `report_spec.quality_report`, HTML Quality Report tables, IDE Quality inspector payloads, native exact/nearest/linear TimeSeries outputs plus RMSE-referenced comparison evidence in `typed_payload.time_alignments[]` without unrelated table-column pairs, and time-axis coverage artifacts;
   native workflow examples now emit weather, template-rendered case input,
   model-card, prediction-manifest, and DB side-effect artifacts without external
   process adapters; deterministic grid/random/LHS sampling materializes

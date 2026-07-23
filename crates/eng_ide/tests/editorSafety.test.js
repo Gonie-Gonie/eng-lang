@@ -2780,9 +2780,38 @@ function systemPanelSeparatesSolverReviewFromChecks() {
         }]
       }]
     }];
+    state.inspectors.assemblies = [{
+      name: "component_graph",
+      component_count: 1,
+      port_count: 1,
+      connection_sets: [],
+      equations: [],
+      boundary: { unknown_count: 1 },
+      residual_graph: {},
+      solver_preview: {},
+      solver_result: {
+        status: "computed",
+        method: "dynamic_component_assembly_explicit_euler",
+        convergence_status: "dynamic_component_fixed_step_completed",
+        input_sources: [{
+          input_name: "node.drive",
+          source_series: "drive_data.drive"
+        }],
+        trajectories: [{
+          name: "node.node.x",
+          role: "state",
+          initial_value: 0.5,
+          final_value: 4.0,
+          unit: "1",
+          point_count: 5
+        }]
+      }
+    }];
     state.sideTab = "systems";
     globalThis.systemPanelHtml = renderSideBody();
     globalThis.checksWithoutSystemHtml = renderChecksPanel();
+    globalThis.componentSolverTrajectoriesHtml = renderSolverTrajectories();
+    globalThis.componentAssembliesHtml = renderAssemblies();
   `);
 
   const systemHtml = run("globalThis.systemPanelHtml");
@@ -2807,6 +2836,13 @@ function systemPanelSeparatesSolverReviewFromChecks() {
   for (const moved of ["System Results", "State-Space Operators", "Equation Dependencies"]) {
     assert.strictEqual(checksHtml.includes(moved), false, `Checks still exposes ${moved}`);
   }
+  for (const html of [
+    run("globalThis.componentSolverTrajectoriesHtml"),
+    run("globalThis.componentAssembliesHtml")
+  ]) {
+    assert.ok(html.includes("node.drive &lt;- drive_data.drive"), html);
+  }
+  assert.ok(run("globalThis.componentAssembliesHtml").includes("Input Sources"));
 
   assert.strictEqual(run(`SIDE_TABS.some((tab) => tab.key === "systems" && tab.label === "System")`), true);
   assert.deepStrictEqual(

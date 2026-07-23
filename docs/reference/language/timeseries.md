@@ -330,8 +330,11 @@ There is intentionally no ambiguous `.status` member; use
 `.materialization_status` or `.alignment_status`. Runtime artifacts include the
 new TimeSeries in `object_store.objects[]` and a detailed record in
 `typed_payload.time_alignments[]`, `report_spec.time_alignments[]`, and the HTML
-Time Alignment section. Automatic pairwise records remain comparison metadata
-with `strategy = auto_pairwise` and do not create output series.
+Time Alignment section. A direct `rmse(left, right)` also records one
+comparison-only entry with `strategy = rmse_comparison` when no explicit
+alignment already relates its operands. Runtime does not create a Cartesian
+product of unrelated table columns or TimeSeries. RMSE comparison records keep
+the metric declaration line and do not create output series.
 
 ## Deferred
 

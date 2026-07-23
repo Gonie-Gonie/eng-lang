@@ -2743,7 +2743,13 @@ pub(crate) fn command_test(_args: Vec<String>) -> ExitCode {
                     "parsed nonlinear derivative residual Newton solves with TimeSeries input materialization",
                 )
                 || !output.result_json.contains("\"final_value\": 4.01123078")
-                || !output.result_json.contains("drive_data.drive")
+                || !output.result_json.contains("\"input_name\": \"node.drive\"")
+                || !output
+                    .result_json
+                    .contains("\"source_series\": \"drive_data.drive\"")
+                || !output.result_json.contains(
+                    "\"sampling_method\": \"linear_interpolation_endpoint_hold\"",
+                )
                 || !output
                     .result_json
                     .contains("\"convergence_status\": \"newton_converged\"")
@@ -2756,8 +2762,16 @@ pub(crate) fn command_test(_args: Vec<String>) -> ExitCode {
                 || !output.report_spec_json.contains("\"name\": \"node.drive\"")
                 || !output.report_spec_json.contains("\"role\": \"input\"")
                 || !output.report_spec_json.contains("\"input_count\": 1")
-                || !output.report_spec_json.contains("drive_data.drive")
+                || !output
+                    .report_spec_json
+                    .contains("\"input_name\": \"node.drive\"")
+                || !output
+                    .report_spec_json
+                    .contains("\"source_series\": \"drive_data.drive\"")
                 || !output.report_html.contains("node.node.x=4.011231")
+                || !output
+                    .report_html
+                    .contains("node.drive &lt;- drive_data.drive")
             {
                 eprintln!(
                     "expected tests/runtime/dynamic_component_nonlinear_derivative_timeseries_input_explicit.eng to solve fixed-step explicit nonlinear derivative residuals with a TimeSeries component input"
@@ -5977,9 +5991,13 @@ pub(crate) fn command_test(_args: Vec<String>) -> ExitCode {
                 &report_spec,
                 "AdaptiveStateSpace",
                 Some("continuous state-space A/B operators"),
-            ) || !result.contains("\"state\": \"Q_total\"")
-                || !report_spec.contains("sim.Q_total")
-                || !report_html.contains("adaptive_heun")
+            ) || !system_solver_artifacts_include_binding_state(
+                &result,
+                &report_spec,
+                "AdaptiveStateSpace",
+                "sim",
+                "Q_total",
+            ) || !report_html.contains("adaptive_heun")
                 || !report_html.contains("substeps=")
             {
                 eprintln!(
@@ -8892,6 +8910,42 @@ fn adaptive_solver_artifacts_are_structured(
                 .find(|solver| adaptive_solver_result_is_complete(solver, expected_reason_fragment))
         })
         .is_some()
+}
+
+fn system_solver_artifacts_include_binding_state(
+    result_json: &str,
+    report_spec_json: &str,
+    expected_system: &str,
+    expected_binding: &str,
+    expected_state: &str,
+) -> bool {
+    let Ok(result) = serde_json::from_str::<Value>(result_json) else {
+        return false;
+    };
+    let Ok(report_spec) = serde_json::from_str::<Value>(report_spec_json) else {
+        return false;
+    };
+    let matches_solver =
+        |solver: &Value| solver["binding"] == expected_binding && solver["state"] == expected_state;
+    let result_has_state = result["typed_payload"]["systems"]
+        .as_array()
+        .and_then(|systems| {
+            systems
+                .iter()
+                .find(|system| system["name"] == expected_system)
+        })
+        .and_then(|system| system["solver_results"].as_array())
+        .is_some_and(|solvers| solvers.iter().any(&matches_solver));
+    let report_has_state = report_spec["system_ir"]
+        .as_array()
+        .and_then(|systems| {
+            systems
+                .iter()
+                .find(|system| system["name"] == expected_system)
+        })
+        .and_then(|system| system["solver_results"].as_array())
+        .is_some_and(|solvers| solvers.iter().any(matches_solver));
+    result_has_state && report_has_state
 }
 
 fn adaptive_solver_result_is_complete(

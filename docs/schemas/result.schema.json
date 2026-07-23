@@ -1715,7 +1715,7 @@
         "left": { "type": "string" },
         "right": { "type": "string" },
         "axis": { "type": "string" },
-        "strategy": { "enum": ["auto_pairwise", "align", "resample"] },
+        "strategy": { "enum": ["rmse_comparison", "align", "resample"] },
         "method": { "type": "string" },
         "resample_step": { "type": ["number", "null"] },
         "tolerance": { "type": ["number", "null"] },
@@ -1790,6 +1790,7 @@
         "convergence_status",
         "failure_code",
         "failure_reason",
+        "input_sources",
         "variables",
         "trajectories",
         "step_diagnostics",
@@ -1817,6 +1818,10 @@
         "convergence_status": { "type": "string" },
         "failure_code": { "type": ["string", "null"] },
         "failure_reason": { "type": ["string", "null"] },
+        "input_sources": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/componentSolutionInputSource" }
+        },
         "variables": {
           "type": "array",
           "items": { "$ref": "#/$defs/componentSolutionVariable" }
@@ -1846,6 +1851,29 @@
             "message": { "type": "string" }
           }
         }
+      }
+    },
+    "componentSolutionInputSource": {
+      "type": "object",
+      "required": [
+        "input_name",
+        "source_series",
+        "source_table",
+        "source_expression",
+        "quantity_kind",
+        "source_unit",
+        "target_unit",
+        "sampling_method"
+      ],
+      "properties": {
+        "input_name": { "type": "string" },
+        "source_series": { "type": "string" },
+        "source_table": { "type": "string" },
+        "source_expression": { "type": "string" },
+        "quantity_kind": { "type": "string" },
+        "source_unit": { "type": "string" },
+        "target_unit": { "type": "string" },
+        "sampling_method": { "const": "linear_interpolation_endpoint_hold" }
       }
     },
     "componentSolutionVariable": {

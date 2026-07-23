@@ -1681,7 +1681,9 @@ three-state non-thermal source-equation workflow. The RMSE result appears in
 `computed_metrics`, the validation appears in `validations`, and pairwise
 TimeSeries overlap/match status appears in `time_alignments`. Alignment artifacts
 also include nominal left/right time steps, irregular-axis flags, and a
-`step_status` of `matched`, `mismatch`, or `unavailable`. Explicit
+`step_status` of `matched`, `mismatch`, or `unavailable`. Comparison-only
+entries are limited to TimeSeries pairs referenced by direct RMSE declarations;
+unrelated columns are not paired. Explicit
 `align <series> with <series>`, `resample <series> to <series>`, and
 `resample <series> by <duration>` bindings materialize native TimeSeries values.
 The source remains unchanged; the output can be passed directly to RMSE,
@@ -1691,8 +1693,9 @@ never extrapolate; unsampled target points produce a `partial` result. Public
 members expose separate `materialization_status` and `alignment_status` values,
 counts, method/strategy, optional tolerance, and resample step. `align` also
 accepts `to`, and `resample` also accepts `with`; the target-series examples
-above are the preferred spellings. Automatic pairwise entries remain
-comparison-only metadata. Runtime report
+above are the preferred spellings. An RMSE pair reuses a matching explicit
+alignment record and otherwise gets one declaration-owned automatic comparison
+entry. Runtime report
 specs also include `time_axes` entries with source column, range, count, nominal
 step, missing count, and irregular-axis status per promoted table. RMSE metrics
 record their

@@ -706,12 +706,25 @@ pub struct ReportComponentSolverResult {
     pub max_iterations: usize,
     pub iteration_count: usize,
     pub convergence_status: String,
+    pub input_sources: Vec<ReportComponentSolverInputSource>,
     pub variables: Vec<ReportComponentSolverVariable>,
     pub trajectories: Vec<ReportComponentSolverTrajectory>,
     pub step_diagnostics: Vec<ReportComponentSolverStepDiagnostic>,
     pub residuals: Vec<ReportComponentSolverResidual>,
     pub largest_residuals: Vec<ReportComponentSolverResidual>,
     pub failure_artifact: Option<ReportSolverFailureArtifact>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReportComponentSolverInputSource {
+    pub input_name: String,
+    pub source_series: String,
+    pub source_table: String,
+    pub source_expression: String,
+    pub quantity_kind: String,
+    pub source_unit: String,
+    pub target_unit: String,
+    pub sampling_method: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -5515,6 +5528,47 @@ fn push_report_component_solver_result_json(
             .map(|failure| failure.message.as_str()),
         indent.len() + 2,
     );
+    json.push_str(&format!("{indent}  \"input_sources\": [\n"));
+    for (index, source) in result.input_sources.iter().enumerate() {
+        if index > 0 {
+            json.push_str(",\n");
+        }
+        json.push_str(&format!("{indent}    {{\n"));
+        json.push_str(&format!(
+            "{indent}      \"input_name\": \"{}\",\n",
+            json_escape(&source.input_name)
+        ));
+        json.push_str(&format!(
+            "{indent}      \"source_series\": \"{}\",\n",
+            json_escape(&source.source_series)
+        ));
+        json.push_str(&format!(
+            "{indent}      \"source_table\": \"{}\",\n",
+            json_escape(&source.source_table)
+        ));
+        json.push_str(&format!(
+            "{indent}      \"source_expression\": \"{}\",\n",
+            json_escape(&source.source_expression)
+        ));
+        json.push_str(&format!(
+            "{indent}      \"quantity_kind\": \"{}\",\n",
+            json_escape(&source.quantity_kind)
+        ));
+        json.push_str(&format!(
+            "{indent}      \"source_unit\": \"{}\",\n",
+            json_escape(&source.source_unit)
+        ));
+        json.push_str(&format!(
+            "{indent}      \"target_unit\": \"{}\",\n",
+            json_escape(&source.target_unit)
+        ));
+        json.push_str(&format!(
+            "{indent}      \"sampling_method\": \"{}\"\n",
+            json_escape(&source.sampling_method)
+        ));
+        json.push_str(&format!("{indent}    }}"));
+    }
+    json.push_str(&format!("\n{indent}  ],\n"));
     json.push_str(&format!("{indent}  \"variables\": [\n"));
     for (index, variable) in result.variables.iter().enumerate() {
         if index > 0 {
@@ -8222,6 +8276,9 @@ fn render_component_solver_section(spec: &ReportSpec) -> String {
             let variables = solver_result
                 .map(format_component_solver_variables_summary)
                 .unwrap_or_else(|| "-".to_owned());
+            let input_sources = solver_result
+                .map(format_component_solver_input_sources_summary)
+                .unwrap_or_else(|| "-".to_owned());
             let trajectories = solver_result
                 .map(format_component_solver_trajectory_summary)
                 .unwrap_or_else(|| "-".to_owned());
@@ -8236,7 +8293,7 @@ fn render_component_solver_section(spec: &ReportSpec) -> String {
                 .map(|failure| failure.code.clone())
                 .unwrap_or_else(|| "-".to_owned());
             format!(
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}/{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}/{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
                 assembly.line,
                 html_escape(&assembly.name),
                 html_escape(report_status_label(&assembly.status)),
@@ -8249,6 +8306,7 @@ fn render_component_solver_section(spec: &ReportSpec) -> String {
                 html_escape(&tolerance),
                 html_escape(&iteration_count),
                 html_escape(&variables),
+                html_escape(&input_sources),
                 html_escape(&trajectories),
                 html_escape(&step_diagnostics),
                 html_escape(&largest_residual),
@@ -8260,7 +8318,7 @@ fn render_component_solver_section(spec: &ReportSpec) -> String {
     format!(
         r#"<h2>Connection Constraint Check</h2>
     <table>
-      <thead><tr><th>Line</th><th>Assembly</th><th>Status</th><th>Eq/Unknowns</th><th>Convergence</th><th>Method</th><th>Residual Norm</th><th>Linear Conditioning</th><th>Tolerance</th><th>Iterations</th><th>Variables</th><th>Trajectories</th><th>Step Diagnostics</th><th>Largest Residual</th><th>Failure</th></tr></thead>
+      <thead><tr><th>Line</th><th>Assembly</th><th>Status</th><th>Eq/Unknowns</th><th>Convergence</th><th>Method</th><th>Residual Norm</th><th>Linear Conditioning</th><th>Tolerance</th><th>Iterations</th><th>Variables</th><th>Input Sources</th><th>Trajectories</th><th>Step Diagnostics</th><th>Largest Residual</th><th>Failure</th></tr></thead>
       <tbody>{rows}</tbody>
     </table>"#
     )
@@ -8305,6 +8363,25 @@ fn format_component_solver_variables_summary(result: &ReportComponentSolverResul
         .collect::<Vec<_>>();
     if result.variables.len() > values.len() {
         values.push(format!("+{} more", result.variables.len() - values.len()));
+    }
+    values.join(", ")
+}
+
+fn format_component_solver_input_sources_summary(result: &ReportComponentSolverResult) -> String {
+    if result.input_sources.is_empty() {
+        return "-".to_owned();
+    }
+    let mut values = result
+        .input_sources
+        .iter()
+        .take(4)
+        .map(|source| format!("{} <- {}", source.input_name, source.source_series))
+        .collect::<Vec<_>>();
+    if result.input_sources.len() > values.len() {
+        values.push(format!(
+            "+{} more",
+            result.input_sources.len() - values.len()
+        ));
     }
     values.join(", ")
 }

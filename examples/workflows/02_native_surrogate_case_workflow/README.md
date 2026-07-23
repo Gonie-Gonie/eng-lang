@@ -27,6 +27,7 @@ Expected saved-run properties:
 
 ```text
 process_results.json has process_count = 0
+typed_payload.time_alignments is empty because table/model columns are not implicit TimeSeries relationships
 typed_payload.sample_tables includes training_designs and designs with row previews
 standard_text artifacts expose both generated LHS sample tables as reviewable files
 report entries include native sample method, seed, count, parameter-count, and row-preview bindings

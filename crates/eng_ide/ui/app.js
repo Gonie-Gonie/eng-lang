@@ -5634,7 +5634,7 @@ function solverTrajectoryRows() {
       states: joinOrDash(stateTrajectories.map((trajectory) => trajectory.name || "state")),
       stateDetail: componentSolverTrajectorySummary(stateTrajectories),
       algebraic: joinOrDash(algebraicTrajectories.map((trajectory) => trajectory.name || "algebraic")),
-      inputs: "-",
+      inputs: componentSolverInputSourceSummary(result.input_sources || result.inputSources),
       outputs: "-",
       status: result.status || "-",
       method: result.method || "-",
@@ -6007,6 +6007,7 @@ function renderAssemblies() {
         <td>${escapeHtml(statusLabel(solverStatus))}<div class="muted">${escapeHtml(statusLabel(solverMethod))}</div><div class="muted">${escapeHtml(limitations)}</div></td>
         <td>${metricCell(solverResult.residual_norm ?? solverResult.residualNorm)}<div class="muted">tol ${escapeHtml(tolerance)}</div><div class="muted">iter ${escapeHtml(iterations)}</div></td>
         <td>${escapeHtml(componentSolverVariableSummary(solverResult.variables))}</td>
+        <td>${escapeHtml(componentSolverInputSourceSummary(solverResult.input_sources || solverResult.inputSources))}</td>
         <td>${escapeHtml(componentSolverTrajectorySummary(solverResult.trajectories))}</td>
         <td>${escapeHtml(componentSolverLargestResidual(largestResiduals))}<div class="muted">${escapeHtml(failure.code || "-")}</div><div class="muted">${escapeHtml(failureReason)}</div></td>
       </tr>
@@ -6014,8 +6015,8 @@ function renderAssemblies() {
   }).join("");
   return `
     <table class="var-table">
-      <thead><tr><th>Graph</th><th>Comp/Ports</th><th>Sets</th><th>Eq</th><th>Solver</th><th>Residual</th><th>Variables</th><th>Trajectories</th><th>Largest</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="9" class="muted">Run a domain/component workflow.</td></tr>`}</tbody>
+      <thead><tr><th>Graph</th><th>Comp/Ports</th><th>Sets</th><th>Eq</th><th>Solver</th><th>Residual</th><th>Variables</th><th>Input Sources</th><th>Trajectories</th><th>Largest</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="10" class="muted">Run a domain/component workflow.</td></tr>`}</tbody>
     </table>
   `;
 }
@@ -6106,6 +6107,17 @@ function componentSolverVariableSummary(variables) {
     return `${variable.name || "var"}=${metricCell(variable.value)}${unit}`;
   });
   if (variables.length > shown.length) shown.push(`+${variables.length - shown.length} more`);
+  return shown.join(", ");
+}
+
+function componentSolverInputSourceSummary(inputSources) {
+  if (!Array.isArray(inputSources) || !inputSources.length) return "-";
+  const shown = inputSources.slice(0, 4).map((source) => {
+    const input = source.input_name || source.inputName || "input";
+    const series = source.source_series || source.sourceSeries || "series";
+    return `${input} <- ${series}`;
+  });
+  if (inputSources.length > shown.length) shown.push(`+${inputSources.length - shown.length} more`);
   return shown.join(", ");
 }
 

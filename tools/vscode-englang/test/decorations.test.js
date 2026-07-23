@@ -289,7 +289,7 @@ const alignmentOptions = timeAlignmentDecorationOptions(document, {
       line: 9
     },
     {
-      strategy: "auto_pairwise",
+      strategy: "rmse_comparison",
       materialization_status: "not_requested",
       status: "mismatch",
       line: 7
