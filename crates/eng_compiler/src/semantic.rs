@@ -1853,6 +1853,124 @@ pub(crate) fn component_metadata_matches_derived(program: &SemanticProgram) -> b
     diagnostics.is_empty() && assemblies == program.component_assemblies
 }
 
+pub(crate) struct RebuiltComponentTailMetadata {
+    pub(crate) templates: Vec<ComponentInfo>,
+    pub(crate) instances: Vec<ComponentInfo>,
+    pub(crate) connections: Vec<ConnectionInfo>,
+    pub(crate) assemblies: Vec<ComponentAssemblyInfo>,
+}
+
+pub(crate) fn rebuild_component_tail_metadata(
+    parsed: &ParsedProgram,
+    program: &SemanticProgram,
+) -> Option<RebuiltComponentTailMetadata> {
+    let mut templates = Vec::new();
+    let mut instances = Vec::new();
+    let mut current_component_index = None;
+    let mut raw_connections = Vec::new();
+    let mut diagnostics = Vec::new();
+
+    for item in &parsed.items {
+        match item {
+            AstItem::Component(component) => {
+                templates.push(ComponentInfo {
+                    name: component.name.clone(),
+                    span: component.name_span,
+                    template_name: None,
+                    constructor_arguments: Vec::new(),
+                    parameters: Vec::new(),
+                    inputs: Vec::new(),
+                    ports: Vec::new(),
+                    local_expressions: Vec::new(),
+                    line: component.span.line,
+                });
+                current_component_index = Some(templates.len() - 1);
+            }
+            AstItem::Port(port) => {
+                analyze_port(port, templates.get_mut(current_component_index?)?);
+            }
+            AstItem::SystemVariable(variable) if variable.context == ParseContext::Component => {
+                let component = templates.get_mut(current_component_index?)?;
+                if variable.role == "input" {
+                    analyze_component_input(variable, component, &program.consts, &mut diagnostics);
+                } else {
+                    analyze_component_parameter(
+                        variable,
+                        component,
+                        &program.consts,
+                        &mut diagnostics,
+                    );
+                }
+            }
+            AstItem::FastBinding(binding) if binding.context == ParseContext::Component => {
+                analyze_component_local_expression(
+                    binding,
+                    templates.get_mut(current_component_index?)?,
+                    &program.domains,
+                );
+            }
+            AstItem::Equation(equation) if equation.context == ParseContext::Component => {
+                analyze_component_equation(equation, templates.get_mut(current_component_index?)?);
+            }
+            AstItem::FastBinding(binding) if binding.context == ParseContext::System => {
+                match analyze_component_instance_binding(
+                    binding,
+                    &templates,
+                    &instances,
+                    &program.consts,
+                    &mut diagnostics,
+                ) {
+                    ComponentInstanceBindingAnalysis::Instance(instance) => {
+                        instances.push(*instance);
+                    }
+                    ComponentInstanceBindingAnalysis::HandledInvalid
+                    | ComponentInstanceBindingAnalysis::NotComponentConstructor => {}
+                }
+            }
+            AstItem::Connect(connection) => raw_connections.push(connection.clone()),
+            _ => {}
+        }
+    }
+
+    validate_component_behavior_calls(&program.domains, &templates, &mut diagnostics);
+    let has_instances = !instances.is_empty();
+    let mut assembly_components = if has_instances {
+        instances
+    } else {
+        templates.clone()
+    };
+    let connections = analyze_connections(
+        &program.domains,
+        &mut assembly_components,
+        &raw_connections,
+        &mut diagnostics,
+    );
+    let assemblies = build_component_assembly_graphs(
+        &program.domains,
+        &assembly_components,
+        &connections,
+        &mut diagnostics,
+    );
+    emit_component_assembly_boundary_warnings(&assemblies, &mut diagnostics);
+    if !diagnostics.is_empty() {
+        return None;
+    }
+    let (templates, instances) = if has_instances {
+        let mut templates = templates;
+        resolve_component_port_domains(&program.domains, &mut templates, None);
+        (templates, assembly_components)
+    } else {
+        (assembly_components, Vec::new())
+    };
+
+    Some(RebuiltComponentTailMetadata {
+        templates,
+        instances,
+        connections,
+        assemblies,
+    })
+}
+
 fn rebuild_component_template_metadata(
     template: &ComponentInfo,
     domains: &[DomainInfo],

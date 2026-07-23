@@ -176,8 +176,11 @@ Editor
   blocks plus systems with scalar/generated boundaries, typed or direct vectors,
   linear operators, and physical equations can move after exact reconstruction.
   The check covers vector members/statuses, operator canonical/compatibility
-  data, residual/IR and solver plans, and parallel type metadata. Import-owned
-  class/object/domain/state-space definitions, systems with component metadata,
+  data, residual/IR and solver plans, and parallel type metadata. Root component
+  templates, parameters, inputs, ports, local expressions/equations, constructor
+  instances/arguments, connections, and complete assembly graph metadata can
+  move under the same exact reconstruction rule. Import-owned class/object/
+  domain/state-space/component definitions, changed or stale component tails,
   and sampling line movement with static file imports use full analysis.
   Redacted CLI
   values, runtime-dependent or invalid defaults,

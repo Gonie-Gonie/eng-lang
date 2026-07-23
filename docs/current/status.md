@@ -205,7 +205,12 @@ review material. It is not a broad solver claim.
   vector aliases/members/statuses, operator endpoints/shapes/canonical matrices/
   compatibility, equations, residuals, equation IR, solver plans, and unique
   expected/typed/hover/type/unit records must match the old report before the
-  compiler accepts complete new-position records. A third
+  compiler accepts complete new-position records. Root component tails follow
+  the same rebuild-before-reuse contract. Component templates, parameters,
+  inputs, ports, local expressions and equations, constructor instances and
+  arguments, resolved connections, and complete assembly domain/boundary/
+  equation/variable/solver/residual-graph metadata must reproduce from the old
+  source before the compiler accepts records rebuilt from the new positions. A third
   strict path, `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and
@@ -236,8 +241,9 @@ review material. It is not a broad solver claim.
   changed domain tails or stale domain records,
   changed or stale state-space type/system/vector/operator tails,
   changed system tails or stale system/vector/operator/parallel records,
-  import-owned class/object, domain, state-space type, system, vector, or
-  operator tails, and systems with component instances,
+  changed component tails or stale template/instance/connection/assembly
+  records, import-owned class/object, domain, state-space type, system, vector,
+  operator, or component tails,
   remaining unsupported source-ranged tail families,
   sampling parameter-contract changes, nested sampling options, changed sample
   members embedded in larger suffix expressions, invalid

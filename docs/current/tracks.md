@@ -124,8 +124,11 @@ and next cleanup action.
   comparison. Scalar boundaries, typed/direct vectors, linear operators, and
   physical equations are rebuilt across complete variable, vector, operator,
   equation, residual, equation-IR, solver-plan, and parallel expected/typed/
-  hover/type/unit metadata. Import-owned state-space definitions and systems with
-  component instances retain full analysis.
+  hover/type/unit metadata. Root component templates, parameters, inputs, ports,
+  local expressions/equations, constructor instances/arguments, connections,
+  and complete assembly domain/boundary/equation/variable/solver/residual-graph
+  metadata follow the same exact old-source comparison and new-source rebuild.
+  Import-owned state-space and component tails retain full analysis.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system

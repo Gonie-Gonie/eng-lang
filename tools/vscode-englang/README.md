@@ -40,7 +40,8 @@ embedding compiler logic in JavaScript.
   request/download, file-operation/process-run boundaries, and fully
   revalidated uncertainty, native test/expectation records, and rebuilt
   class/class-object, root-domain, standalone state-space type, plus pure
-  root-system metadata
+  root-system, complete state-space vector/operator, and root component
+  template/instance/connection/assembly metadata
 - quote/escape-aware call and workflow-option diagnostics, so commas, semicolons,
   parentheses, and arithmetic symbols inside strings do not become arguments,
   process `env` entries, or scalar operators

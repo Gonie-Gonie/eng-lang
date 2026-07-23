@@ -402,12 +402,18 @@ separate.
   the block start line, option keys, and parameter names/order/kinds/units
   remain stable. Variable-width block edits and token-free blank/comment line
   insertion or removal validate and rebase supported downstream root-source
-  spans and line metadata. Line movement requires a root-only source registry.
+  spans and line metadata. Root component tails are reconstructed rather than
+  shifted: templates, parameters, inputs, ports, local expressions/equations,
+  constructor instances/arguments, connections, and the complete assembly
+  domain, boundary, equation, variable, solver, and residual-graph records must
+  match the old parser-owned source before records from the new positions are
+  accepted. Line movement requires a root-only source registry.
   Invalid sampling specifications, warning-producing
   compatibility aliases, nested option objects, changed compound sample-member
-  expressions, static file imports during line movement, unsupported source-ranged
-  tail families, parameter-contract edits, and changed workflow statements use
-  full analysis.
+  expressions, static file imports during line movement, changed or stale
+  component tails, import-owned component tails, unsupported source-ranged tail
+  families, parameter-contract edits, and changed workflow statements use full
+  analysis.
   Axis metadata is rebuilt and cache records are rekeyed
   with the new source hash after a successful patch. The richer root-edit
   contract may retain unchanged supported `eng.*` module and static file

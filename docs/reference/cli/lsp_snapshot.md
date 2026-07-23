@@ -869,22 +869,28 @@ replaces the sampling records at their verified indices and preserves later
 case-run, model, prediction, write, and database records. Variable-width edits
 and token-free blank/comment insertion or removal inside the block validate and
 rebase supported downstream root-source spans and line metadata. Sampling line
-movement requires a root-only source registry. Unsupported source-ranged tail
-families, static file imports during line movement, parameter-contract edits,
-changed workflow statements, diagnostics, and stale or ambiguous records retain
-full analysis. This richer root-edit contract may retain unchanged supported
+movement requires a root-only source registry. Root component tails are rebuilt
+from parser-owned source instead of shifted: templates, parameters, inputs,
+ports, local expressions/equations, constructor instances/arguments,
+connections, and complete assembly domain/boundary/equation/variable/solver/
+residual-graph records must match the old report before new-position records are
+accepted. Changed, stale, or import-owned component tails, unsupported
+source-ranged tail families, static file imports during line movement,
+parameter-contract edits, changed workflow statements, diagnostics, and stale or
+ambiguous records retain full analysis. This richer root-edit contract may retain unchanged supported
 `eng.*` module and static file imports after exact root line, span, kind, and
 status verification. Static imports additionally require the complete recursive
 path-to-source-ID registry to reproduce exactly. Preserved imported semantic
-definitions are limited to schemas, constants, functions, basic systems,
-domains, and classes whose internal spans retain registered source ownership.
-Basic system headers, variables and parallel expected/typed/hover/type/unit
-records, equations, residual IR, and `ready` solver plans with sparsity
-metadata are verified together. Domain headers, type parameters, across/through
-variables, and conservation expressions are verified together. Class headers,
-fields and defaults, validation expressions, and method return/expression
-metadata are verified together; imported state-space structures, components,
-and class objects use full analysis. Only root import declaration lines are
+definitions are limited to schemas, constants, functions, basic and state-space
+systems, state-space type blocks/vectors/operators, domains, classes, immutable
+class objects, component templates, and system-owned component graphs whose
+internal spans retain registered source ownership. System headers, variables and
+parallel expected/typed/hover/type/unit records, equations, residual IR, and
+`ready` solver plans with sparsity metadata are verified together. State-space
+members, vector layouts, operator shapes/compatibility/canonical matrices,
+domain variables/conservations, class/object contracts, and complete component
+template/instance/connection/assembly derivations must also reproduce exactly.
+Only root import declaration lines are
 reparsed for verification; supported imported definitions and other
 richer-prefix constructs are preserved without reparsing or semantic reanalysis.
 Open or watched import changes invalidate cached dependent reports before these

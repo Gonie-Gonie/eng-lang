@@ -1370,8 +1370,9 @@ fn recheck_schema_block_with_unchanged_workflow_tail_incrementally(
 /// and bound values may change width. Token-free blank or comment lines may also be inserted or
 /// removed inside the block when the report has no static file imports. Exact root-source spans and
 /// line metadata in the supported unchanged workflow tail are rebased by the resulting deltas. Root
-/// state-space type blocks, scalar systems, state-space vectors, and linear operators are rebuilt
-/// from parser-owned source and derived metadata instead of being shifted blindly.
+/// state-space type blocks, scalar systems, state-space vectors, linear operators, component
+/// templates, constructor instances, connections, and assembly graphs are rebuilt from
+/// parser-owned source and derived metadata instead of being shifted blindly.
 /// Unsupported source-ranged workflow families, any ownership, parameter-contract, source-span,
 /// diagnostic, or stale-report ambiguity return None for a normal full check.
 pub fn recheck_sampling_block_incrementally(
@@ -2553,6 +2554,10 @@ fn rebase_supported_workflow_tail_spans(
     let rebuild_system_tail = !semantic.systems.is_empty()
         || !semantic.state_space_vectors.is_empty()
         || !semantic.linear_operators.is_empty();
+    let rebuild_component_tail = !semantic.component_templates.is_empty()
+        || !semantic.component_instances.is_empty()
+        || !semantic.connections.is_empty()
+        || !semantic.component_assemblies.is_empty();
     if (rebaser.previous_tail_line != rebaser.source_tail_line && report.source_files.len() != 1)
         || semantic
             .imports
@@ -2574,10 +2579,6 @@ fn rebase_supported_workflow_tail_spans(
             .args_blocks
             .iter()
             .any(|item| item.line >= rebaser.previous_tail_line)
-        || !semantic.component_templates.is_empty()
-        || !semantic.component_instances.is_empty()
-        || !semantic.connections.is_empty()
-        || !semantic.component_assemblies.is_empty()
         || semantic
             .classes
             .iter()
@@ -2606,13 +2607,29 @@ fn rebase_supported_workflow_tail_spans(
             .linear_operators
             .iter()
             .any(|operator| !operator.span.is_root_source())
+        || semantic
+            .component_templates
+            .iter()
+            .any(|component| !component.span.is_root_source())
+        || semantic
+            .component_instances
+            .iter()
+            .any(|component| !component.span.is_root_source())
+        || semantic.connections.iter().any(|connection| {
+            !connection.left_span.is_root_source() || !connection.right_span.is_root_source()
+        })
+        || semantic
+            .component_assemblies
+            .iter()
+            .any(|assembly| !assembly.span.is_root_source())
     {
         return None;
     }
     let previous_tail_program = (rebuild_class_tail
         || rebuild_domain_tail
         || rebuild_state_space_type_tail
-        || rebuild_system_tail)
+        || rebuild_system_tail
+        || rebuild_component_tail)
         .then(|| parser::parse_source(rebaser.previous_source));
     if rebuild_class_tail {
         let (classes, class_objects) =
@@ -2643,6 +2660,18 @@ fn rebase_supported_workflow_tail_spans(
             || state_space_vectors != semantic.state_space_vectors
             || linear_operators != semantic.linear_operators
             || !semantic::state_space_metadata_matches_derived(semantic)
+        {
+            return None;
+        }
+    }
+    if rebuild_component_tail {
+        let rebuilt =
+            semantic::rebuild_component_tail_metadata(previous_tail_program.as_ref()?, semantic)?;
+        if rebuilt.templates != semantic.component_templates
+            || rebuilt.instances != semantic.component_instances
+            || rebuilt.connections != semantic.connections
+            || rebuilt.assemblies != semantic.component_assemblies
+            || !semantic::component_metadata_matches_derived(semantic)
         {
             return None;
         }
@@ -2696,6 +2725,7 @@ fn rebase_supported_workflow_tail_spans(
         || rebuild_domain_tail
         || rebuild_state_space_type_tail
         || rebuild_system_tail
+        || rebuild_component_tail
     {
         let parsed = parser::parse_source(rebaser.source);
         if rebuild_class_tail {
@@ -2720,6 +2750,16 @@ fn rebase_supported_workflow_tail_spans(
             semantic.state_space_vectors = state_space_vectors;
             semantic.linear_operators = linear_operators;
             if !semantic::state_space_metadata_matches_derived(semantic) {
+                return None;
+            }
+        }
+        if rebuild_component_tail {
+            let rebuilt = semantic::rebuild_component_tail_metadata(&parsed, semantic)?;
+            semantic.component_templates = rebuilt.templates;
+            semantic.component_instances = rebuilt.instances;
+            semantic.connections = rebuilt.connections;
+            semantic.component_assemblies = rebuilt.assemblies;
+            if !semantic::component_metadata_matches_derived(semantic) {
                 return None;
             }
         }
@@ -20743,6 +20783,236 @@ factor = 0.5
             recheck_sampling_block_incrementally(&import_owned_vector, previous_source, source,)
                 .is_none(),
             "import-owned state-space vectors must retain full analysis"
+        );
+    }
+
+    #[test]
+    fn incrementally_rechecks_sampling_blocks_before_unchanged_component_assembly_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "domain ControlSignal {\n",
+            "    across level: Ratio [1]\n",
+            "    through flow: Ratio [1]\n",
+            "    conservation sum(flow) = 0\n",
+            "}\n",
+            "\n",
+            "component Controller {\n",
+            "    port signal: ControlSignal\n",
+            "    parameter gain: Ratio [1] = 0.5\n",
+            "    input setpoint: Ratio [1] = 1\n",
+            "    local_value = gain\n",
+            "    signal.level eq 0\n",
+            "}\n",
+            "\n",
+            "system ComponentWorkflow {\n",
+            "    controller = Controller(gain=0.75)\n",
+            "    connect controller.signal to controller.signal\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "domain ControlSignal {\n",
+            "    across level: Ratio [1]\n",
+            "    through flow: Ratio [1]\n",
+            "    conservation sum(flow) = 0\n",
+            "}\n",
+            "\n",
+            "component Controller {\n",
+            "    port signal: ControlSignal\n",
+            "    parameter gain: Ratio [1] = 0.5\n",
+            "    input setpoint: Ratio [1] = 1\n",
+            "    local_value = gain\n",
+            "    signal.level eq 0\n",
+            "}\n",
+            "\n",
+            "system ComponentWorkflow {\n",
+            "    controller = Controller(gain=0.75)\n",
+            "    connect controller.signal to controller.signal\n",
+            "}\n",
+        );
+        let previous = check_source(
+            "incremental-sampling-component-assembly-tail.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        assert_eq!(previous.semantic_program.domains.len(), 1);
+        assert_eq!(previous.semantic_program.systems.len(), 1);
+        assert_eq!(previous.semantic_program.component_templates.len(), 1);
+        assert_eq!(previous.semantic_program.component_instances.len(), 1);
+        assert_eq!(previous.semantic_program.connections.len(), 1);
+        assert_eq!(previous.semantic_program.component_assemblies.len(), 1);
+        assert!(semantic::component_metadata_matches_derived(
+            &previous.semantic_program
+        ));
+        let rebuilt = semantic::rebuild_component_tail_metadata(
+            &parser::parse_source(previous_source),
+            &previous.semantic_program,
+        )
+        .expect("old-source component metadata should rebuild exactly");
+        assert_eq!(
+            rebuilt.templates,
+            previous.semantic_program.component_templates
+        );
+        assert_eq!(
+            rebuilt.instances,
+            previous.semantic_program.component_instances
+        );
+        assert_eq!(rebuilt.connections, previous.semantic_program.connections);
+        assert_eq!(
+            rebuilt.assemblies,
+            previous.semantic_program.component_assemblies
+        );
+
+        let reused = recheck_sampling_block_incrementally(&previous, previous_source, source)
+            .expect("unchanged root component assembly tails should support checked rebuilding");
+        let fresh = check_source(
+            "incremental-sampling-component-assembly-tail.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(reused.semantic_program.domains[0].line, 8);
+        assert_eq!(reused.semantic_program.component_templates[0].line, 14);
+        assert_eq!(
+            reused.semantic_program.component_templates[0].local_expressions[0].line,
+            18
+        );
+        assert_eq!(reused.semantic_program.component_instances[0].line, 23);
+        assert_eq!(reused.semantic_program.connections[0].line, 24);
+        let assembly = &reused.semantic_program.component_assemblies[0];
+        assert_eq!(assembly.line, 23);
+        assert_eq!(assembly.local_expression_count, 2);
+        assert_eq!(assembly.connection_count, 1);
+        assert_eq!(
+            assembly.residual_graph.status,
+            "linear_residual_graph_candidate"
+        );
+
+        let same_width_source = previous_source.replacen("seed = 42", "seed = 84", 1);
+        let same_width_reused =
+            recheck_sampling_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("same-width sampling edits should preserve component assembly tails");
+        let same_width_fresh = check_source(
+            "incremental-sampling-component-assembly-tail.eng",
+            &same_width_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_tail = source.replacen("gain: Ratio [1] = 0.5", "gain: Ratio [1] = 0.6", 1);
+        assert!(
+            recheck_sampling_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "changed component tails must use full analysis"
+        );
+        let mut stale_template = previous.clone();
+        stale_template.semantic_program.component_templates[0].local_expressions[0].type_status =
+            "stale".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_template, previous_source, source)
+                .is_none(),
+            "stale component-local metadata must reject reuse"
+        );
+        let mut stale_instance = previous.clone();
+        stale_instance.semantic_program.component_instances[0].parameters[0].value =
+            Some("0.9".to_owned());
+        assert!(
+            recheck_sampling_block_incrementally(&stale_instance, previous_source, source)
+                .is_none(),
+            "stale component instance metadata must reject reuse"
+        );
+        let mut stale_connection = previous.clone();
+        stale_connection.semantic_program.connections[0].status = "stale".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_connection, previous_source, source)
+                .is_none(),
+            "stale connection metadata must reject reuse"
+        );
+        let mut stale_assembly = previous.clone();
+        stale_assembly.semantic_program.component_assemblies[0]
+            .residual_graph
+            .solver_plan = "stale".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_assembly, previous_source, source)
+                .is_none(),
+            "stale assembly graph metadata must reject reuse"
+        );
+        let mut import_owned_template = previous.clone();
+        import_owned_template.semantic_program.component_templates[0]
+            .span
+            .source_id = SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(&import_owned_template, previous_source, source,)
+                .is_none(),
+            "import-owned component templates must retain full analysis"
+        );
+        let mut import_owned_instance = previous.clone();
+        import_owned_instance.semantic_program.component_instances[0]
+            .span
+            .source_id = SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(&import_owned_instance, previous_source, source,)
+                .is_none(),
+            "import-owned component instances must retain full analysis"
+        );
+        let mut import_owned_connection = previous.clone();
+        import_owned_connection.semantic_program.connections[0]
+            .left_span
+            .source_id = SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(
+                &import_owned_connection,
+                previous_source,
+                source,
+            )
+            .is_none(),
+            "import-owned component connections must retain full analysis"
+        );
+        let mut import_owned_assembly = previous.clone();
+        import_owned_assembly.semantic_program.component_assemblies[0]
+            .span
+            .source_id = SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(&import_owned_assembly, previous_source, source,)
+                .is_none(),
+            "import-owned component assemblies must retain full analysis"
         );
     }
 
