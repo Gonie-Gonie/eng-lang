@@ -539,7 +539,9 @@ bare validation-field operands to their enclosing class, so duplicate field
 names in sibling classes do not mix hover, definition, highlight, or reference
 results. The same member identity follows compiler-resolved class-object types
 across initializer fields, `self` references, different object receivers, and
-workspace files. Cross-file matching also verifies the canonical declaration
+workspace files. Dotted receivers such as `campus.building.zone.name` resolve
+each intermediate class field's declared class type before selecting the final
+field or method. Cross-file matching also verifies the canonical declaration
 path and line; ordinary table/schema properties keep their existing receiver
 identity.
 

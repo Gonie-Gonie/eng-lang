@@ -7254,7 +7254,10 @@ function Assert-VscodeExtensionContract {
         "class_member_hover_for_semantic_symbol",
         "workspace_member_reference_identity",
         "member_owner",
-        "definition_target_for_hover"
+        "definition_target_for_hover",
+        "class_name_for_member_receiver",
+        "class_name_for_class_field_path",
+        "class_name_for_quantity_kind"
     )) {
         if (-not $LspCliSource.Contains($RequiredClassValidationNavigationToken)) {
             throw "eng-lsp class validation navigation missing token $RequiredClassValidationNavigationToken"
@@ -7264,8 +7267,9 @@ function Assert-VscodeExtensionContract {
     foreach ($RequiredClassValidationNavigationTest in @(
         "class_validation_field_navigation_stays_in_the_owning_class",
         "class_member_references_follow_the_declaring_class_across_receivers",
+        "nested_class_member_paths_follow_each_intermediate_field_type",
         "references_stdin_searches_workspace_by_static_import_and_member_identity",
-        "references_stdin_follows_bundled_stdlib_identity_without_enabling_rename"
+        "references_stdin_follows_bundled_stdlib_and_nested_member_identity_without_enabling_rename"
     )) {
         if (-not $LspClassNavigationTestSource.Contains($RequiredClassValidationNavigationTest)) {
             throw "eng-lsp class validation navigation missing regression $RequiredClassValidationNavigationTest"

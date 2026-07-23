@@ -9140,8 +9140,7 @@ fn semantic_member_identity(
     }
 
     let receiver = semantic_member_receiver(source, token);
-    let owner = if has_semantic_modifier(token, "validation") || receiver.as_deref() == Some("self")
-    {
+    let owner = if has_semantic_modifier(token, "validation") {
         enclosing_class_hover_and_scope(source, hovers, token.line)
             .map(|(hover, _scope)| hover.name.clone())?
     } else if let Some(object_field_receiver) = hovers.iter().find_map(|hover| {
@@ -9154,7 +9153,7 @@ fn semantic_member_identity(
     }) {
         class_name_for_object_receiver(hovers, object_field_receiver)?
     } else {
-        class_name_for_object_receiver(hovers, receiver.as_deref()?)?
+        class_name_for_member_receiver(source, hovers, token.line, receiver.as_deref()?)?
     };
     let identity = SemanticMemberIdentity {
         owner,
@@ -9199,15 +9198,69 @@ fn class_member_owner_from_hover(hover: &eng_lsp::LspHover) -> Option<&str> {
 }
 
 fn class_name_for_object_receiver(hovers: &[eng_lsp::LspHover], receiver: &str) -> Option<String> {
-    hovers
+    let (root, member_path) = receiver.split_once('.').unwrap_or((receiver, ""));
+    let owner = hovers
         .iter()
-        .find(|hover| {
-            hover.is_root_source() && hover.kind == "class_object" && hover.name == receiver
-        })?
+        .find(|hover| hover.is_root_source() && hover.kind == "class_object" && hover.name == root)?
         .quantity_kind
         .strip_prefix("Object[")?
         .strip_suffix(']')
-        .map(str::to_owned)
+        .map(str::to_owned)?;
+    class_name_for_class_field_path(hovers, owner, member_path)
+}
+
+fn class_name_for_member_receiver(
+    source: &str,
+    hovers: &[eng_lsp::LspHover],
+    line: usize,
+    receiver: &str,
+) -> Option<String> {
+    if receiver == "self" {
+        return enclosing_class_hover_and_scope(source, hovers, line)
+            .map(|(hover, _scope)| hover.name.clone());
+    }
+    if let Some(member_path) = receiver.strip_prefix("self.") {
+        let owner = enclosing_class_hover_and_scope(source, hovers, line)
+            .map(|(hover, _scope)| hover.name.clone())?;
+        return class_name_for_class_field_path(hovers, owner, member_path);
+    }
+    class_name_for_object_receiver(hovers, receiver)
+}
+
+fn class_name_for_class_field_path(
+    hovers: &[eng_lsp::LspHover],
+    mut owner: String,
+    member_path: &str,
+) -> Option<String> {
+    if member_path.is_empty() {
+        return Some(owner);
+    }
+    for member in member_path.split('.') {
+        if member.is_empty() {
+            return None;
+        }
+        let field = hovers.iter().find(|hover| {
+            hover.kind == "class_field"
+                && class_member_owner_from_hover(hover) == Some(owner.as_str())
+                && definition_label_for_hover_name(&hover.name) == member
+        })?;
+        owner = class_name_for_quantity_kind(hovers, &field.quantity_kind)?;
+    }
+    Some(owner)
+}
+
+fn class_name_for_quantity_kind(
+    hovers: &[eng_lsp::LspHover],
+    quantity_kind: &str,
+) -> Option<String> {
+    let candidate = quantity_kind
+        .strip_prefix("Object[")
+        .and_then(|name| name.strip_suffix(']'))
+        .unwrap_or(quantity_kind);
+    hovers
+        .iter()
+        .any(|hover| hover.kind == "class" && hover.name == candidate)
+        .then(|| candidate.to_owned())
 }
 
 fn semantic_symbol_scope(
@@ -13708,6 +13761,76 @@ total = double_length(double_length(adjusted)) + shared_length
     }
 
     #[test]
+    fn nested_class_member_paths_follow_each_intermediate_field_type() {
+        let source = concat!(
+            "class Zone {\n",
+            "    name: String\n",
+            "    method summary() -> String = self.name\n",
+            "}\n",
+            "class Building {\n",
+            "    zone: Zone\n",
+            "}\n",
+            "class Campus {\n",
+            "    building: Building\n",
+            "}\n",
+            "office = Zone {\n",
+            "    name = \"office\"\n",
+            "}\n",
+            "building = Building {\n",
+            "    zone = office\n",
+            "}\n",
+            "campus = Campus {\n",
+            "    building = building\n",
+            "}\n",
+            "nested_name = campus.building.zone.name\n",
+            "nested_summary = campus.building.zone.summary()\n",
+        );
+        let nested_name_line = source.lines().nth(19).expect("nested field access");
+        let nested_name_character = nested_name_line.rfind("name").expect("nested name member");
+
+        let hover = hover_request(source, 19, nested_name_character + 1)
+            .expect("nested class field should have hover");
+        assert_eq!(hover.name, "Zone.name");
+        assert_eq!(hover.quantity_kind, "String");
+        let definition = definition_request(source, 19, nested_name_character + 1)
+            .expect("nested class field should have a definition");
+        assert_eq!(definition["range"]["start"]["line"], 1);
+        let references = references_request(source, 19, nested_name_character + 1, true);
+        let references = references
+            .as_array()
+            .expect("nested class field references");
+        assert_eq!(
+            references
+                .iter()
+                .map(|location| location["range"]["start"]["line"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![1, 2, 11, 19]
+        );
+
+        let nested_summary_line = source.lines().nth(20).expect("nested method call");
+        let nested_summary_character = nested_summary_line
+            .rfind("summary")
+            .expect("nested summary member");
+        let method_hover = hover_request(source, 20, nested_summary_character + 1)
+            .expect("nested class method should have hover");
+        assert_eq!(method_hover.name, "Zone.summary()");
+        let method_definition = definition_request(source, 20, nested_summary_character + 1)
+            .expect("nested class method should have a definition");
+        assert_eq!(method_definition["range"]["start"]["line"], 2);
+        let method_references = references_request(source, 20, nested_summary_character + 1, true);
+        let method_references = method_references
+            .as_array()
+            .expect("nested class method references");
+        assert_eq!(
+            method_references
+                .iter()
+                .map(|location| location["range"]["start"]["line"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![2, 20]
+        );
+    }
+
+    #[test]
     fn state_space_type_references_and_rename_follow_typed_vector_arguments() {
         let source = concat!(
             "states RoomState {\n",
@@ -14013,6 +14136,30 @@ fn combine(x: Real) -> Real {
         assert_eq!(
             semantic_member_receiver(source, &beta).as_deref(),
             Some("beta")
+        );
+
+        let nested_source = "building.zone.name + self.zone.summary()";
+        let nested_name = eng_lsp::LspSemanticToken {
+            line: 0,
+            start: nested_source.rfind("name").expect("nested name"),
+            length: 4,
+            token_type: "property".to_owned(),
+            modifiers: Vec::new(),
+        };
+        let nested_summary = eng_lsp::LspSemanticToken {
+            line: 0,
+            start: nested_source.find("summary").expect("nested summary"),
+            length: 7,
+            token_type: "method".to_owned(),
+            modifiers: Vec::new(),
+        };
+        assert_eq!(
+            semantic_member_receiver(nested_source, &nested_name).as_deref(),
+            Some("building.zone")
+        );
+        assert_eq!(
+            semantic_member_receiver(nested_source, &nested_summary).as_deref(),
+            Some("self.zone")
         );
     }
 }

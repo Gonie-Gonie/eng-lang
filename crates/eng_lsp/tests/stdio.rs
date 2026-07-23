@@ -3668,7 +3668,7 @@ local_value = local_config.value
 }
 
 #[test]
-fn references_stdin_follows_bundled_stdlib_identity_without_enabling_rename() {
+fn references_stdin_follows_bundled_stdlib_and_nested_member_identity_without_enabling_rename() {
     let server = env!("CARGO_BIN_EXE_eng-lsp");
     let workspace_root = repo_root().join("build/editor-tests/stdlib_references_cli");
     if workspace_root.exists() {
@@ -3685,25 +3685,72 @@ wall = Construction {
     name = "south_wall"
     u_value = 0.30 W/m2/K
 }
+office = Zone {
+    name = "office"
+    thermal_capacity = 120000 J/K
+}
+weather = WeatherData {
+    source_file = "weather.csv"
+}
+building = Building {
+    name = "lab"
+    zone = office
+    envelope = wall
+    weather = weather
+}
 wall_u = wall.u_value
+zone_name = building.zone.name
+zone_summary = building.zone.summary()
 "#;
     let other_source = r#"use eng.building
 roof = Construction {
     name = "roof"
     u_value = 0.18 W/m2/K
 }
+studio = Zone {
+    name = "studio"
+    thermal_capacity = 90000 J/K
+}
+forecast = WeatherData {
+    source_file = "forecast.csv"
+}
+annex = Building {
+    name = "annex"
+    zone = studio
+    envelope = roof
+    weather = forecast
+}
 roof_u = roof.u_value
+studio_name = annex.zone.name
+studio_summary = annex.zone.summary()
 "#;
     let unrelated_source = r#"class Construction {
     name: String
     u_value: Ratio [1]
 }
 
+class Zone {
+    name: String
+    method summary() -> String = self.name
+}
+
+class Building {
+    zone: Zone
+}
+
 local = Construction {
     name = "local"
     u_value = 0.9
 }
+local_zone = Zone {
+    name = "local_zone"
+}
+local_building = Building {
+    zone = local_zone
+}
 local_u = local.u_value
+local_zone_name = local_building.zone.name
+local_zone_summary = local_building.zone.summary()
 "#;
     for (path, source) in [
         (&current_path, current_source),
@@ -4004,6 +4051,102 @@ local_u = local.u_value
     assert!(member_rename["error"]
         .as_str()
         .is_some_and(|error| error.contains("no editable declaration identity")));
+
+    let zone_class_line = stdlib_source
+        .lines()
+        .position(|line| line.trim_start().starts_with("class Zone"))
+        .expect("bundled Zone declaration should exist");
+    let zone_name_line = stdlib_source
+        .lines()
+        .enumerate()
+        .skip(zone_class_line + 1)
+        .find(|(_line, source)| source.trim_start().starts_with("name: String"))
+        .map(|(line, _source)| line)
+        .expect("bundled Zone.name declaration should exist");
+    let zone_summary_line = stdlib_source
+        .lines()
+        .enumerate()
+        .skip(zone_class_line + 1)
+        .find(|(_line, source)| source.trim_start().starts_with("method summary"))
+        .map(|(line, _source)| line)
+        .expect("bundled Zone.summary declaration should exist");
+    let assert_nested_member = |line_marker: &str,
+                                member_name: &str,
+                                declaration_line: usize,
+                                declaration_character: usize| {
+        let line = current_source
+            .lines()
+            .position(|source| source.contains(line_marker))
+            .expect("current source should contain nested member access");
+        let character = current_source
+            .lines()
+            .nth(line)
+            .expect("nested member line should exist")
+            .rfind(member_name)
+            .expect("nested member line should contain selected member");
+
+        let definition_output = run(
+            "--definition-stdin",
+            &current_path,
+            current_source,
+            line,
+            character,
+            &[],
+        );
+        assert!(
+            definition_output.status.success(),
+            "nested member definition failed: {}",
+            String::from_utf8_lossy(&definition_output.stderr)
+        );
+        let definition: Value = serde_json::from_slice(&definition_output.stdout)
+            .expect("nested member definition stdout should be JSON");
+        assert_eq!(definition["uri"], stdlib_uri);
+        assert_eq!(definition["range"]["start"]["line"], declaration_line);
+        assert_eq!(
+            definition["range"]["start"]["character"],
+            declaration_character
+        );
+
+        let references_output = run(
+            "--references-stdin",
+            &current_path,
+            current_source,
+            line,
+            character,
+            &["true", &workspace_root_arg],
+        );
+        assert!(
+            references_output.status.success(),
+            "nested member references failed: {}",
+            String::from_utf8_lossy(&references_output.stderr)
+        );
+        let references: Value = serde_json::from_slice(&references_output.stdout)
+            .expect("nested member references stdout should be JSON");
+        let references = references
+            .as_array()
+            .expect("nested member references should be an array");
+        for expected_uri in [&current_uri, &other_uri, &stdlib_uri] {
+            assert!(
+                references
+                    .iter()
+                    .any(|location| location["uri"] == expected_uri.as_str()),
+                "nested member references should include {expected_uri}: {references:?}"
+            );
+        }
+        assert!(references.iter().any(|location| {
+            location["uri"] == stdlib_uri
+                && location["range"]["start"]["line"] == declaration_line
+                && location["range"]["start"]["character"] == declaration_character
+        }));
+        assert!(
+            references
+                .iter()
+                .all(|location| location["uri"] != unrelated_uri),
+            "same-named nested members from a local class must be excluded: {references:?}"
+        );
+    };
+    assert_nested_member("building.zone.name", "name", zone_name_line, 4);
+    assert_nested_member("building.zone.summary", "summary", zone_summary_line, 11);
 }
 
 #[test]

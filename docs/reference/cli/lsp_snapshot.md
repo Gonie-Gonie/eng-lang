@@ -604,7 +604,11 @@ references, object initializer fields, and field/method access through every
 object whose compiler hover type resolves to that class. Workspace reference
 requests compare the canonical member declaration path and line, so static
 imports and bundled `eng.*` classes include their source declaration and exclude
-same-named members from unrelated classes. Member rename remains disabled.
+same-named members from unrelated classes. For a dotted class-object receiver,
+the LSP follows each intermediate class field's declared class type; for example,
+`building.zone.name` and `building.zone.summary()` navigate to `Zone`, not the
+first class that happens to declare `name` or `summary`. Member rename remains
+disabled.
 
 Command symbols select their target span. Assertion children select the exact
 comparison operator, with operand fallback for incomplete assertions, rather

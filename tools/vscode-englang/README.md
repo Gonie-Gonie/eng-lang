@@ -628,10 +628,12 @@ declaration identity also joins class declarations, validation operands,
 `self.field`, object initializer fields, and field or method access through
 different objects of that class. Static-import and bundled `eng.*` member
 searches include the source declaration while same-spelled members backed by a
-different class declaration stay separate. Class member rename remains disabled
-until edits across those object/member contracts can be proven safe. Outline
-selects exact class, field, validation, method, object, and explicit object-field
-occurrences;
+different class declaration stay separate. Dotted receivers follow each
+intermediate class field type, so `building.zone.name` and
+`building.zone.summary()` open the `Zone` field or method declaration instead of
+an earlier same-spelled member. Class member rename remains disabled until edits
+across those object/member contracts can be proven safe. Outline selects exact
+class, field, validation, method, object, and explicit object-field occurrences;
 inherited copy-with fields are not shown as links back to the source object, and
 evaluated object validation results stay in validation metadata rather than
 appearing as non-source Outline children.
