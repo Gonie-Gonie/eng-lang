@@ -5410,6 +5410,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "native_ide_reuses_sampling_blocks_before_test_expectation_tails",
         "native_ide_reuses_sampling_blocks_before_class_object_tails",
         "native_ide_reuses_sampling_blocks_before_domain_tails",
+        "native_ide_reuses_sampling_blocks_before_state_space_type_tails",
         "native_ide_incremental_analysis_rejects_stale_or_different_context",
         "native_ide_signature_help_uses_compiler_analysis_and_utf16_positions",
     ] {
@@ -6949,6 +6950,95 @@ mod tests {
         assert_eq!(domain.variables[0].line, 9);
         assert_eq!(domain.variables[1].line, 10);
         assert_eq!(domain.conservations[0].expression_span.line, 11);
+    }
+
+    #[test]
+    fn native_ide_reuses_sampling_blocks_before_state_space_type_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let state = IdeState::default();
+        let path = Path::new("native_ide_sampling_state_space_type_tail_cache.eng");
+        let documents = Vec::new();
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "states RoomState {\n",
+            "    T_air: AbsoluteTemperature [degC]\n",
+            "    T_wall: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "inputs RoomInput {\n",
+            "    Q_hvac: HeatRate [W]\n",
+            "}\n",
+            "outputs RoomOutput {\n",
+            "    cooling_load: HeatRate [kW]\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "states RoomState {\n",
+            "    T_air: AbsoluteTemperature [degC]\n",
+            "    T_wall: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "inputs RoomInput {\n",
+            "    Q_hvac: HeatRate [W]\n",
+            "}\n",
+            "outputs RoomOutput {\n",
+            "    cooling_load: HeatRate [kW]\n",
+            "}\n",
+        );
+        assert_eq!(initial_source.len() + 2, source.len());
+
+        let initial = ide_analysis_report(&state, path, initial_source, &documents)
+            .expect("initial sampling state-space type analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached sampling state-space type analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, path, source, &documents)
+            .expect("changed sampling state-space type analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed sampling state-space type analysis")
+                .validated_at,
+            validated_at,
+            "state-space type-tail reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.sample_generations[0].count, 12);
+        let blocks = &reused.semantic_program.state_space_type_blocks;
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0].line, 8);
+        assert_eq!(blocks[0].members[0].line, 9);
+        assert_eq!(blocks[1].line, 12);
+        assert_eq!(blocks[2].members[0].unit_span.expect("unit span").line, 16);
     }
 
     #[test]

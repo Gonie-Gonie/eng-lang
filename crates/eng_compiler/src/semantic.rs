@@ -15873,7 +15873,9 @@ fn domain_signature(name: &str, arguments: &[String]) -> String {
     }
 }
 
-fn collect_state_space_type_blocks(program: &ParsedProgram) -> Vec<StateSpaceTypeBlockInfo> {
+pub(crate) fn collect_state_space_type_blocks(
+    program: &ParsedProgram,
+) -> Vec<StateSpaceTypeBlockInfo> {
     let mut blocks = Vec::new();
     let mut current_block_index = None;
     for item in &program.items {

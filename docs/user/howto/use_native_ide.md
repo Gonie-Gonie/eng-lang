@@ -172,7 +172,10 @@ Editor
   positions. Unchanged root domain blocks can move only after complete generic,
   package/version, across/through variable, normalized unit/dimension, and
   conservation records reproduce from the old source and pass domain contract
-  validation at their new positions. Import-owned class/object/domain tails and
+  validation at their new positions. Standalone root `states`, `inputs`, and
+  `outputs` type blocks can move after exact block/member type and unit
+  reconstruction; files that also contain system/vector/operator metadata do
+  not use this path. Import-owned class/object/domain/state-space type tails and
   sampling line movement with static file imports use full analysis.
   Redacted CLI
   values, runtime-dependent or invalid defaults,

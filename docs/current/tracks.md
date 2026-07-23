@@ -119,6 +119,10 @@ and next cleanup action.
   dimensions, conservation records, spans, lines, and statuses; domain
   contracts are revalidated after reconstruction. Import-owned domain records
   retain full analysis.
+  Standalone root `states`/`inputs`/`outputs` type declarations can also be
+  reconstructed after exact block/member role, name, type, unit, span, and line
+  comparison. Files with system, state-space vector, or linear operator metadata
+  and import-owned type blocks retain full analysis.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system

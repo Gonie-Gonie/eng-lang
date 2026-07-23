@@ -351,13 +351,18 @@ separate.
   spans, lines, and statuses must reproduce from the old source. Complete
   domain records are rebuilt at new positions and domain contracts are
   revalidated before reuse.
+  Standalone root `states`/`inputs`/`outputs` type declaration tails can also be
+  reconstructed when no system, state-space vector, or linear operator metadata
+  is present. Complete block roles/names and member names/types/units/spans/lines
+  must reproduce before records at new positions replace them.
   Invalid returns, side effects, additional root functions, changed imports,
   changed workflow-tail
   text, contract changes before a workflow tail, stale ownership, unsupported
   source-ranged tail families, stale uncertainty spans or derived fields, stale
-  test/expectation records, stale class/object or domain records, and
-  unsupported block shapes reject the relevant path. Import-owned class/object
-  and domain tails retain full analysis.
+  test/expectation records, stale class/object, domain, or state-space type
+  records, and unsupported block shapes reject the relevant path. Import-owned
+  class/object, domain, and state-space type tails retain full analysis. Systems,
+  state-space vectors, and linear operators also retain full analysis.
   A third `recheck_schema_block_incrementally` entry point first uses the
   compatibility `recheck_schema_block_and_scalar_suffix_incrementally` path for
   unchanged supported imports, exactly one root schema block, and only scalar

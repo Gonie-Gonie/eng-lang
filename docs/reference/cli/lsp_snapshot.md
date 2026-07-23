@@ -828,7 +828,11 @@ operations and process runs are also eligible after their operation/source/
   units/dimensions, conservation records, spans, lines, and statuses must match
   the previous report before new-position records pass domain contract
   validation. Changed, stale, or import-owned domain records retain full
-  analysis. Invalid returns, side effects, additional
+  analysis. Standalone root `states`/`inputs`/`outputs` type declaration tails
+  can also move after exact reconstruction of block roles/names and member
+  names/types/units/spans/lines. Import-owned type blocks and files with system,
+  state-space vector, or linear operator metadata retain full analysis. Invalid
+  returns, side effects, additional
   root functions, changed imports, changed tail
 text, contract changes before a workflow tail, stale ownership, and unsupported
 source-ranged tail families retain full analysis. A third changed-block path

@@ -2547,6 +2547,7 @@ fn rebase_supported_workflow_tail_spans(
     let semantic = &report.semantic_program;
     let rebuild_class_tail = !semantic.classes.is_empty() || !semantic.class_objects.is_empty();
     let rebuild_domain_tail = !semantic.domains.is_empty();
+    let rebuild_state_space_type_tail = !semantic.state_space_type_blocks.is_empty();
     if (rebaser.previous_tail_line != rebaser.source_tail_line && report.source_files.len() != 1)
         || semantic
             .imports
@@ -2569,7 +2570,6 @@ fn rebase_supported_workflow_tail_spans(
             .iter()
             .any(|item| item.line >= rebaser.previous_tail_line)
         || !semantic.systems.is_empty()
-        || !semantic.state_space_type_blocks.is_empty()
         || !semantic.state_space_vectors.is_empty()
         || !semantic.linear_operators.is_empty()
         || !semantic.component_templates.is_empty()
@@ -2588,11 +2588,16 @@ fn rebase_supported_workflow_tail_spans(
             .domains
             .iter()
             .any(|domain| !domain.span.is_root_source())
+        || semantic
+            .state_space_type_blocks
+            .iter()
+            .any(|block| !block.span.is_root_source())
     {
         return None;
     }
-    let previous_tail_program = (rebuild_class_tail || rebuild_domain_tail)
-        .then(|| parser::parse_source(rebaser.previous_source));
+    let previous_tail_program =
+        (rebuild_class_tail || rebuild_domain_tail || rebuild_state_space_type_tail)
+            .then(|| parser::parse_source(rebaser.previous_source));
     if rebuild_class_tail {
         let (classes, class_objects) =
             semantic::rebuild_class_tail_metadata(previous_tail_program.as_ref()?, semantic)?;
@@ -2606,6 +2611,12 @@ fn rebase_supported_workflow_tail_spans(
     if rebuild_domain_tail {
         let domains = semantic::rebuild_domain_tail_metadata(previous_tail_program.as_ref()?)?;
         if domains != semantic.domains {
+            return None;
+        }
+    }
+    if rebuild_state_space_type_tail {
+        let blocks = semantic::collect_state_space_type_blocks(previous_tail_program.as_ref()?);
+        if blocks != semantic.state_space_type_blocks {
             return None;
         }
     }
@@ -2638,7 +2649,7 @@ fn rebase_supported_workflow_tail_spans(
     for derivation in &mut semantic.unit_derivations {
         rebaser.rebase_line(&mut derivation.line)?;
     }
-    if rebuild_class_tail || rebuild_domain_tail {
+    if rebuild_class_tail || rebuild_domain_tail || rebuild_state_space_type_tail {
         let parsed = parser::parse_source(rebaser.source);
         if rebuild_class_tail {
             let (classes, class_objects) =
@@ -2651,6 +2662,9 @@ fn rebase_supported_workflow_tail_spans(
         }
         if rebuild_domain_tail {
             semantic.domains = semantic::rebuild_domain_tail_metadata(&parsed)?;
+        }
+        if rebuild_state_space_type_tail {
+            semantic.state_space_type_blocks = semantic::collect_state_space_type_blocks(&parsed);
         }
     }
     for request in &mut semantic.net_requests {
@@ -19978,6 +19992,181 @@ factor = 0.5
             recheck_sampling_block_incrementally(&import_owned_domain, previous_source, source,)
                 .is_none(),
             "import-owned domain tails must retain full analysis"
+        );
+    }
+
+    #[test]
+    fn incrementally_rechecks_sampling_blocks_before_unchanged_state_space_type_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "states RoomState {\n",
+            "    T_air: AbsoluteTemperature [degC]\n",
+            "    T_wall: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "inputs RoomInput {\n",
+            "    Q_hvac: HeatRate [W]\n",
+            "}\n",
+            "outputs RoomOutput {\n",
+            "    cooling_load: HeatRate [kW]\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "states RoomState {\n",
+            "    T_air: AbsoluteTemperature [degC]\n",
+            "    T_wall: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "inputs RoomInput {\n",
+            "    Q_hvac: HeatRate [W]\n",
+            "}\n",
+            "outputs RoomOutput {\n",
+            "    cooling_load: HeatRate [kW]\n",
+            "}\n",
+        );
+        let previous = check_source(
+            "incremental-sampling-state-space-type-tail.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        assert_eq!(previous.semantic_program.state_space_type_blocks.len(), 3);
+        assert_eq!(
+            previous.semantic_program.state_space_type_blocks[0]
+                .members
+                .len(),
+            2
+        );
+        assert!(previous.semantic_program.systems.is_empty());
+        assert!(previous.semantic_program.state_space_vectors.is_empty());
+        assert!(previous.semantic_program.linear_operators.is_empty());
+
+        let reused = recheck_sampling_block_incrementally(&previous, previous_source, source)
+            .expect(
+                "unchanged standalone state-space type tails should support checked rebuilding",
+            );
+        let fresh = check_source(
+            "incremental-sampling-state-space-type-tail.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            fresh.diagnostics.is_empty(),
+            "unexpected changed diagnostics: {:#?}",
+            fresh.diagnostics
+        );
+        assert_fresh_equivalent(&reused, &fresh, source);
+        for (reused_block, previous_block) in reused
+            .semantic_program
+            .state_space_type_blocks
+            .iter()
+            .zip(&previous.semantic_program.state_space_type_blocks)
+        {
+            assert_eq!(reused_block.line, previous_block.line + 1);
+            for (reused_member, previous_member) in
+                reused_block.members.iter().zip(&previous_block.members)
+            {
+                assert_eq!(reused_member.line, previous_member.line + 1);
+                assert_eq!(
+                    reused_member.type_span.line,
+                    previous_member.type_span.line + 1
+                );
+                assert_eq!(
+                    reused_member.unit_span.expect("member unit span").line,
+                    previous_member
+                        .unit_span
+                        .expect("previous member unit span")
+                        .line
+                        + 1
+                );
+            }
+        }
+
+        let same_width_source = previous_source.replacen("seed = 42", "seed = 84", 1);
+        let same_width_reused =
+            recheck_sampling_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("same-width sampling edits should preserve state-space type tails");
+        let same_width_fresh = check_source(
+            "incremental-sampling-state-space-type-tail.eng",
+            &same_width_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_tail = source.replacen("cooling_load: HeatRate", "heat_load: HeatRate", 1);
+        assert!(
+            recheck_sampling_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "a changed state-space type tail must use full analysis"
+        );
+        let mut stale_member_span = previous.clone();
+        stale_member_span.semantic_program.state_space_type_blocks[0].members[0]
+            .type_span
+            .start += 1;
+        assert!(
+            recheck_sampling_block_incrementally(&stale_member_span, previous_source, source,)
+                .is_none(),
+            "stale state-space member spans must reject reuse"
+        );
+        let mut stale_member_type = previous.clone();
+        stale_member_type.semantic_program.state_space_type_blocks[1].members[0].type_name =
+            "Power".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_member_type, previous_source, source,)
+                .is_none(),
+            "stale state-space member types must reject reuse"
+        );
+        let mut stale_member_unit = previous.clone();
+        stale_member_unit.semantic_program.state_space_type_blocks[2].members[0].unit =
+            Some("W".to_owned());
+        assert!(
+            recheck_sampling_block_incrementally(&stale_member_unit, previous_source, source,)
+                .is_none(),
+            "stale state-space member units must reject reuse"
+        );
+        let mut import_owned_block = previous.clone();
+        import_owned_block.semantic_program.state_space_type_blocks[0]
+            .span
+            .source_id = SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(&import_owned_block, previous_source, source,)
+                .is_none(),
+            "import-owned state-space type tails must retain full analysis"
         );
     }
 
