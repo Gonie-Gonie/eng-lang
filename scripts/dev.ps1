@@ -7240,6 +7240,16 @@ function Assert-VscodeExtensionContract {
             throw "eng-lsp CLI missing semantic document highlight token $RequiredLspDocumentHighlightToken"
         }
     }
+    foreach ($RequiredClassValidationNavigationToken in @(
+        "class_field_semantic_scope",
+        "class_field_definition_target",
+        "class_field_hover_for_semantic_symbol",
+        "class_validation_field_navigation_stays_in_the_owning_class"
+    )) {
+        if (-not $LspCliSource.Contains($RequiredClassValidationNavigationToken)) {
+            throw "eng-lsp class validation navigation missing token $RequiredClassValidationNavigationToken"
+        }
+    }
     foreach ($RequiredLspSignatureHelpToken in @(
         '"signatureHelpProvider"',
         '"textDocument/signatureHelp"',

@@ -596,7 +596,9 @@ expression. Within that rule, declared class-field operands use exact
 `operator.validation`, and a numeric threshold unit uses
 `type.unit.validation`; unrelated bare identifiers are not promoted to class
 fields. TextMate provides the same field/operator/unit roles while semantic
-tokens load.
+tokens load. Hover, definition, document-highlight, and reference requests bind
+these operands to the declaration inside the enclosing class block. A
+same-spelled field in another class is a different identity and is not returned.
 
 Command symbols select their target span. Assertion children select the exact
 comparison operator, with operand fallback for incomplete assertions, rather

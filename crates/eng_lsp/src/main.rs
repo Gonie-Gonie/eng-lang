@@ -7433,6 +7433,18 @@ fn hover_for_request(request: &Value, documents: &Documents) -> Option<eng_lsp::
         .as_deref()
         .map(|text| snapshot_for_open_documents(&path, text, documents))
         .or_else(|| snapshot_for_path(&path).ok())?;
+    if let Some(hover) = text.as_deref().and_then(|text| {
+        semantic_symbol_occurrences(
+            text,
+            &snapshot.semantic_tokens.tokens,
+            &snapshot.hovers,
+            line_zero_based,
+            character,
+        )
+        .and_then(|symbol| class_field_hover_for_semantic_symbol(&snapshot.hovers, &symbol))
+    }) {
+        return Some(hover.clone());
+    }
     if let Some(symbol) = text
         .as_deref()
         .and_then(|text| symbol_at_position(text, line_zero_based, character))
@@ -7502,6 +7514,21 @@ fn definition_for_request(request: &Value, documents: &Documents) -> Option<Valu
     if let Some(target) = stdlib_module_definition_target(&symbol) {
         return Some(definition_location_json(&target));
     }
+    let semantic_symbol = workspace_semantic_symbol_occurrences(
+        &path,
+        &text,
+        documents,
+        &snapshot.semantic_tokens.tokens,
+        &snapshot.hovers,
+        line_zero_based,
+        character,
+    );
+    if let Some(target) = semantic_symbol
+        .as_ref()
+        .and_then(|symbol| class_field_definition_target(uri, symbol))
+    {
+        return Some(definition_location_json(&target));
+    }
     if let Some(hover) = class_member_hover_for_definition(&snapshot.hovers, &symbol)
         .or_else(|| hover_for_symbol(&snapshot.hovers, &symbol))
     {
@@ -7516,15 +7543,7 @@ fn definition_for_request(request: &Value, documents: &Documents) -> Option<Valu
         }
     }
 
-    let semantic_symbol = workspace_semantic_symbol_occurrences(
-        &path,
-        &text,
-        documents,
-        &snapshot.semantic_tokens.tokens,
-        &snapshot.hovers,
-        line_zero_based,
-        character,
-    )?;
+    let semantic_symbol = semantic_symbol?;
     let target = definition_target_for_family_in_source(
         uri,
         &text,
@@ -7566,6 +7585,44 @@ struct SemanticSymbolOccurrences {
     family: String,
     scope: Option<DocumentHighlightScope>,
     occurrences: Vec<eng_lsp::LspSemanticToken>,
+}
+
+fn class_field_declaration_token(
+    symbol: &SemanticSymbolOccurrences,
+) -> Option<&eng_lsp::LspSemanticToken> {
+    if symbol.family != "property" || symbol.scope.is_none() {
+        return None;
+    }
+    symbol
+        .occurrences
+        .iter()
+        .find(|token| semantic_token_is_declaration(token))
+}
+
+fn class_field_definition_target(
+    uri: &str,
+    symbol: &SemanticSymbolOccurrences,
+) -> Option<DefinitionTarget> {
+    let declaration = class_field_declaration_token(symbol)?;
+    Some(DefinitionTarget {
+        uri: uri.to_owned(),
+        line: declaration.line,
+        start_character: declaration.start,
+        end_character: declaration.start + declaration.length,
+    })
+}
+
+fn class_field_hover_for_semantic_symbol<'a>(
+    hovers: &'a [eng_lsp::LspHover],
+    symbol: &SemanticSymbolOccurrences,
+) -> Option<&'a eng_lsp::LspHover> {
+    let declaration = class_field_declaration_token(symbol)?;
+    hovers.iter().find(|hover| {
+        hover.is_root_source()
+            && hover.kind == "class_field"
+            && hover.line == declaration.line + 1
+            && definition_label_for_hover_name(&hover.name) == symbol.label
+    })
 }
 
 fn document_highlights_for_request(request: &Value, documents: &Documents) -> Value {
@@ -8904,6 +8961,9 @@ fn semantic_symbol_scope(
     selected: &eng_lsp::LspSemanticToken,
     label: &str,
 ) -> Option<DocumentHighlightScope> {
+    if let Some(scope) = class_field_semantic_scope(source, hovers, selected, label) {
+        return Some(scope);
+    }
     let is_local = has_semantic_modifier(selected, "local");
     if !is_local && selected.token_type != "parameter" {
         return None;
@@ -8951,6 +9011,44 @@ fn semantic_symbol_scope(
 
     scopes
         .into_iter()
+        .min_by_key(|scope| scope.end_line.saturating_sub(scope.start_line))
+}
+
+fn class_field_semantic_scope(
+    source: &str,
+    hovers: &[eng_lsp::LspHover],
+    selected: &eng_lsp::LspSemanticToken,
+    label: &str,
+) -> Option<DocumentHighlightScope> {
+    if selected.token_type != "property" || semantic_member_receiver(source, selected).is_some() {
+        return None;
+    }
+    let is_validation_operand = has_semantic_modifier(selected, "validation");
+    let is_field_declaration = semantic_token_is_declaration(selected)
+        && hovers.iter().any(|hover| {
+            hover.is_root_source()
+                && hover.kind == "class_field"
+                && hover.line == selected.line + 1
+                && definition_label_for_hover_name(&hover.name) == label
+        });
+    if !is_validation_operand && !is_field_declaration {
+        return None;
+    }
+
+    let lines = source.lines().collect::<Vec<_>>();
+    hovers
+        .iter()
+        .filter(|hover| hover.is_root_source() && hover.kind == "class" && hover.line > 0)
+        .filter_map(|hover| {
+            let start_line = hover.line - 1;
+            let end_line = matching_block_end_line(&lines, start_line)?;
+            (selected.line >= start_line && selected.line <= end_line).then_some(
+                DocumentHighlightScope {
+                    start_line,
+                    end_line,
+                },
+            )
+        })
         .min_by_key(|scope| scope.end_line.saturating_sub(scope.start_line))
 }
 
@@ -12946,6 +13044,32 @@ total = double_length(double_length(adjusted)) + shared_length
         document_highlights_for_request(&request, &documents)
     }
 
+    fn hover_request(source: &str, line: usize, character: usize) -> Option<eng_lsp::LspHover> {
+        let uri = "file:///C:/workspace/navigation.eng".to_owned();
+        let request = json!({
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character }
+            }
+        });
+        let mut documents = Documents::new();
+        documents.insert(uri, DocumentState::new(source.to_owned(), Some(1)));
+        hover_for_request(&request, &documents)
+    }
+
+    fn definition_request(source: &str, line: usize, character: usize) -> Option<Value> {
+        let uri = "file:///C:/workspace/navigation.eng".to_owned();
+        let request = json!({
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character }
+            }
+        });
+        let mut documents = Documents::new();
+        documents.insert(uri, DocumentState::new(source.to_owned(), Some(1)));
+        definition_for_request(&request, &documents)
+    }
+
     fn references_request(
         source: &str,
         line: usize,
@@ -13127,6 +13251,75 @@ total = double_length(double_length(adjusted)) + shared_length
         assert!(without_declaration
             .iter()
             .all(|location| location["range"]["start"]["line"] != 0));
+    }
+
+    #[test]
+    fn class_validation_field_navigation_stays_in_the_owning_class() {
+        let source = concat!(
+            "note = \"\u{1f600} value\"\r\n",
+            "class First {\r\n",
+            "    value: Length [m]\r\n",
+            "    validate {\r\n",
+            "        value > 0 m\r\n",
+            "    }\r\n",
+            "}\r\n",
+            "class Second {\r\n",
+            "    value: Time [s]\r\n",
+            "    validate {\r\n",
+            "        value < 10 s\r\n",
+            "    }\r\n",
+            "}\r\n",
+        );
+        let validation_line = source.lines().nth(10).expect("second validation line");
+        let character = utf16_len(&validation_line[..validation_line.find("value").unwrap()]);
+
+        let hover = hover_request(source, 10, character).expect("owned class field hover");
+        assert_eq!(hover.name, "Second.value");
+        assert_eq!(hover.quantity_kind, "Time");
+        assert_eq!(hover.display_unit, "s");
+
+        let definition =
+            definition_request(source, 10, character).expect("owned class field definition");
+        assert_eq!(definition["uri"], "file:///C:/workspace/navigation.eng");
+        assert_eq!(definition["range"]["start"]["line"], 8);
+        assert_eq!(definition["range"]["start"]["character"], 4);
+        assert_eq!(definition["range"]["end"]["character"], 9);
+
+        let references = references_request(source, 10, character, true);
+        let references = references.as_array().expect("owned class field references");
+        assert_eq!(references.len(), 2);
+        assert_eq!(
+            references
+                .iter()
+                .map(|location| location["range"]["start"]["line"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![8, 10]
+        );
+
+        let uses = references_request(source, 10, character, false);
+        let uses = uses.as_array().expect("owned class field uses");
+        assert_eq!(uses.len(), 1);
+        assert_eq!(uses[0]["range"]["start"]["line"], 10);
+
+        let highlights = document_highlight_request(source, 10, character);
+        let highlights = highlights.as_array().expect("owned class field highlights");
+        assert_eq!(highlights.len(), 2);
+        assert_eq!(highlights[0]["range"]["start"]["line"], 8);
+        assert_eq!(highlights[0]["kind"], 3);
+        assert_eq!(highlights[1]["range"]["start"]["line"], 10);
+        assert_eq!(highlights[1]["kind"], 2);
+
+        let first_references = references_request(source, 4, character, true);
+        let first_references = first_references
+            .as_array()
+            .expect("first class field references");
+        assert_eq!(
+            first_references
+                .iter()
+                .map(|location| location["range"]["start"]["line"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![2, 4]
+        );
     }
 
     #[test]

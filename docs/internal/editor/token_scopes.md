@@ -534,7 +534,10 @@ An operand is emitted as `property.readonly.validation` only when it exactly
 matches a field declared by that class; operators emit `operator.validation`,
 and literal units emit `type.unit.validation`. TextMate recognizes
 `validate { ... }` as `meta.block.validation.englang` so those roles remain
-visible before checked-code semantic tokens arrive.
+visible before checked-code semantic tokens arrive. Semantic navigation scopes
+bare validation-field operands to their enclosing class, so duplicate field
+names in sibling classes do not mix hover, definition, highlight, or reference
+results.
 
 Promotion schema lookup diagnostics select the exact schema token after `as`.
 CSV/JSON source, required-column, Args-source, and config source/validation

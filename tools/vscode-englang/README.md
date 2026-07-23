@@ -620,8 +620,11 @@ that failed. Class method return quantities and units receive independent
 semantic colors. Inside `validate { ... }`, declared field operands, comparison
 operators, and numeric threshold units keep distinct validation colors before
 and after live analysis; checked code uses exact compiler ranges and does not
-recolor an unrelated bare identifier as a class field. Outline selects exact
-class, field, validation, method, object, and explicit object-field occurrences;
+recolor an unrelated bare identifier as a class field. Hover, Go to Definition,
+document highlights, and Find All References resolve a validation field to the
+declaration in its owning class, even when another class declares the same
+field name. Outline selects exact class, field, validation, method, object, and
+explicit object-field occurrences;
 inherited copy-with fields are not shown as links back to the source object, and
 evaluated object validation results stay in validation metadata rather than
 appearing as non-source Outline children.
