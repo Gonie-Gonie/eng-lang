@@ -25701,6 +25701,23 @@ copy_missing = nope with {
             "}\r\n",
             "bad_call = wall.missing()\r\n",
             "unknown_call = ghost.missing(\"\u{1f600}\") // repeated ghost missing \"\u{1f600}\"\r\n",
+            "class Zone {\r\n",
+            "    name: String\r\n",
+            "    method summary() -> String = self.name\r\n",
+            "}\r\n",
+            "class Building {\r\n",
+            "    zone: Zone\r\n",
+            "    name: String\r\n",
+            "}\r\n",
+            "zone = Zone {\r\n",
+            "    name = \"office\"\r\n",
+            "}\r\n",
+            "building = Building {\r\n",
+            "    zone = zone\r\n",
+            "    name = \"Lab\"\r\n",
+            "}\r\n",
+            "bad_nested_field = building.unknown.summary()\r\n",
+            "bad_nested_type = building.name.summary()\r\n",
         );
         let snapshot = snapshot_for_source(Path::new("class_diagnostic_utf16_ranges.eng"), source);
         let assert_range = |code: &str, line_needle: &str, expected: &str| {
@@ -25756,6 +25773,8 @@ copy_missing = nope with {
             ("E-CLASS-METHOD-CALL-002", "bad_call =", "missing"),
             ("E-CLASS-METHOD-CALL-003", "unknown_call =", "\"\u{1f600}\""),
             ("E-CLASS-METHOD-CALL-001", "unknown_call =", "ghost"),
+            ("E-CLASS-METHOD-CALL-004", "bad_nested_field =", "unknown"),
+            ("E-CLASS-METHOD-CALL-005", "bad_nested_type =", "name"),
         ] {
             assert_range(code, line, expected);
         }

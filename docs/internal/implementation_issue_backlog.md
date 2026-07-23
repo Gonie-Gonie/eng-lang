@@ -500,7 +500,7 @@ Definition of Done:
 
 - Runtime object representation exists for class literals and nested objects.
 - Field access produces checked runtime values.
-- Default fields, validation results, zero-argument metadata methods,
+- Default fields, validation results, zero-argument class methods,
   copy-with behavior, and IDE object-summary inspection are covered by tests.
 - Report/review artifacts include object summaries and validation results.
 - IDE completion/hover shows fields, defaults, required fields, and units.
@@ -509,8 +509,8 @@ Definition of Done:
 Current coverage:
 
 - `examples/official/19_class_object` exercises typed class fields/defaults,
-  object literals, nested object references, field access metadata, validation
-  blocks, zero-argument metadata methods, immutable copy-with, and class/object
+  object literals, nested object references, chained field/method values,
+  validation blocks, zero-argument class methods, immutable copy-with, and class/object
   report sections.
 - Compiler semantic analysis records `class_summary` and `object_summary`,
   evaluates supported object validation rules, checks required/unknown/typed

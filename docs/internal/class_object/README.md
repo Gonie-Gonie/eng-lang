@@ -67,15 +67,23 @@ the same comparisons against materialized field values and records `passed`,
 ```text
 class Building {
     name: String
+    zone: Zone
     method summary() -> String = self.name
+    method zone_name() -> String = self.zone.name
 }
 
 building_summary = building.summary()
+building_zone_name = building.zone_name()
 ```
 
-The current method support covers zero-argument methods that return a direct
-`self.<field>` value. Method calls are type-checked and evaluated from the
-materialized receiver object.
+The current method support covers zero-argument methods that return a
+`self.<field>` path. Every intermediate field must have a declared class type;
+method calls are type-checked and evaluated through the materialized object
+references.
+
+Runtime artifacts expose the evaluated source path as `return_field_path`.
+The older required `return_field` member remains as a compatibility alias with
+the same value.
 
 ```text
 better_wall = wall with {
@@ -134,12 +142,15 @@ building = Building {
 
 ```text
 wall_u = wall.u_value
+zone_name = building.zone.name
+zone_summary = building.zone.summary()
 ```
 
-Field access is type-checked and reads the materialized object value. The
-example above becomes a native `ThermalTransmittance [W/m2/K]` scalar that can
+Field access is type-checked and reads the materialized object value. Chained
+access follows each object-valued field to its referenced runtime object. The
+first example becomes a native `ThermalTransmittance [W/m2/K]` scalar that can
 be formatted, printed, serialized, and consumed by later supported scalar
-expressions.
+expressions; the latter examples return the nested `Zone` values.
 
 ## Static Module Objects
 
@@ -158,7 +169,7 @@ namespace; a duplicate imported or root name is an error. Arbitrary top-level
 `name = expression` executable bindings are still not imported.
 
 The bounded editor recheck may change a final fast-binding suffix between a
-direct registered-scalar field and a zero-argument method:
+registered-scalar field chain and a zero-argument method:
 
 ```text
 wall_u = standard_wall.conductance()
@@ -188,6 +199,8 @@ non-scalar field uses full analysis.
 | `E-CLASS-METHOD-CALL-001` | Method call references an unknown object. |
 | `E-CLASS-METHOD-CALL-002` | Method call references an unknown method. |
 | `E-CLASS-METHOD-CALL-003` | Method call passes arguments to a zero-argument method. |
+| `E-CLASS-METHOD-CALL-004` | A chained method receiver references an unknown field. |
+| `E-CLASS-METHOD-CALL-005` | A chained method receiver continues through a non-object field. |
 | `E-CLASS-COPY-001` | Copy-with references an unknown source object. |
 
 Diagnostic fixtures live under `examples/diagnostics/error_messages/`:
@@ -254,9 +267,9 @@ Current:
 - static import of top-level object literals and copy-with values;
 - nested object references;
 - native immutable object materialization for the documented value forms;
-- field access typing and runtime values;
+- direct and chained field/method access typing and runtime values;
 - simple class validation blocks with static and runtime results;
-- zero-argument `method` declarations returning direct `self.<field>` values;
+- zero-argument `method` declarations returning `self.<field>` paths;
 - native evaluation of those method calls;
 - immutable copy-with values that preserve the complete source value;
 - missing, unknown, and incompatible field diagnostics;
@@ -270,6 +283,6 @@ Deferred:
 
 - mutation;
 - inheritance;
-- method arguments or method bodies beyond direct `self.<field>` returns;
+- method arguments or method bodies beyond `self.<field>` path returns;
 - polymorphic/dynamic dispatch;
 - class-contained `port`/`connect` declarations and simulation lowering.

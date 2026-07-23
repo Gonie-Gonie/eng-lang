@@ -1050,12 +1050,15 @@ review.json.review_document.validations runtime_result.provenance = runtime_clas
 
 Each runtime object records its class, literal or `copy_with` construction,
 source object, actual fields, field source (`explicit`, `default`, or `copied`),
-zero-argument direct-field method results, validation operands/results,
-deterministic value hash, and status. Numeric values include display and
+zero-argument `self.<field>` path method results, validation operands/results,
+deterministic value hash, and status. Each method exposes its source field path
+as `return_field_path`; the required `return_field` member remains a
+compatibility alias with the same value. Numeric values include display and
 canonical values/units. Nested fields use `object_ref` values with the target
-binding, class, and value hash. `copy_with` copies the complete materialized
-source value before applying overrides, so a source field that originally used
-a class default is still copied rather than recomputed.
+binding, class, and value hash, and chained reads follow those references.
+`copy_with` copies the complete materialized source value before applying
+overrides, so a source field that originally used a class default is still
+copied rather than recomputed.
 
 The native IDE object inspector reads `typed_payload.class_objects[]` first and
 falls back to static `object_summary` only when runtime values are unavailable.

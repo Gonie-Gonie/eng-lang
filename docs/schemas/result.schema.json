@@ -337,6 +337,7 @@
         "return_display_unit": { "type": "string" },
         "return_canonical_unit": { "type": "string" },
         "return_field": { "type": "string" },
+        "return_field_path": { "type": "string" },
         "value": {
           "oneOf": [
             { "type": "null" },

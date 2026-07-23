@@ -379,8 +379,8 @@ separate.
   construction, explicit/inherited fields, copy-source provenance, validation
   results, and parallel typed/hover/type records must also rederive exactly;
   duplicate object binding names are rejected. A changed fast-binding suffix may
-  use one verified registered-scalar object field or zero-argument method as its
-  complete RHS; that binding can then feed later scalar aliases and arithmetic.
+  use one verified registered-scalar object field chain or zero-argument method
+  as its complete RHS; that binding can then feed later scalar aliases and arithmetic.
   Composite member expressions, argument-bearing calls, unknown members, and
   non-scalar members retain full fallback. Component
   parameters, inputs, ports, local expressions and equations retain imported

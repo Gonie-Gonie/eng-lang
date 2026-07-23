@@ -337,8 +337,8 @@ review material. It is not a broad solver claim.
 
   Imported and root class objects likewise use one compilation-wide binding
   namespace. Duplicate names are diagnosed. Supported object literals,
-  copy-with values, direct field access, direct `self.<field>` methods, and
-  simple validations materialize natively; mutation, inheritance, argument
+  copy-with values, chained field/method access, `self.<field>` path methods,
+  and simple validations materialize natively; mutation, inheritance, argument
   methods, polymorphic dispatch, and simulation lowering remain outside scope.
 
 ## Supported But Narrow Main Behavior

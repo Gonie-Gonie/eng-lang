@@ -21,6 +21,9 @@ This example shows:
 - Executed field access such as `wall.u_value`, which produces a native
   `ThermalTransmittance [W/m2/K]` scalar.
 - Executed method access such as `building.summary()`, which produces `"Lab"`.
+- Chained native access through object-valued fields: `building.zone.name` and
+  `building.zone.summary()` both resolve and execute against the referenced
+  `Zone` value.
 - Actual runtime fields, nested references, copy provenance, method values,
   validation results, and value hashes in `result.engres` and Runtime Review,
   with the same values visible in the IDE object inspector.
@@ -28,9 +31,9 @@ This example shows:
 Current support boundary:
 
 - class/object parsing, object literal diagnostics, immutable native values,
-  simple runtime validation rules, direct `self.<field>` methods, copy-with,
-  field access, result/review evidence, and IDE value inspection are supported
-  for this scope;
+  simple runtime validation rules, `self.<field>` method returns through nested
+  object-valued fields, copy-with, chained field and zero-argument method access,
+  result/review evidence, and IDE value inspection are supported for this scope;
 - method arguments, broader method bodies, inheritance, mutation, polymorphic
   dispatch, and simulation lowering are deferred;
 - classes are ordinary typed engineering objects, not replacements for

@@ -1660,7 +1660,7 @@ pub struct RuntimeClassMethod {
     pub return_quantity_kind: String,
     pub return_display_unit: String,
     pub return_canonical_unit: String,
-    pub return_field: String,
+    pub return_field_path: String,
     pub value: Option<RuntimeClassValue>,
     pub status: String,
     pub line: usize,
@@ -11560,24 +11560,22 @@ fn materialize_class_objects(
             .methods
             .iter()
             .map(|method| {
-                let return_field = method
+                let return_field_path = method
                     .expression
                     .trim()
                     .strip_prefix("self.")
                     .unwrap_or_default()
                     .trim()
                     .to_owned();
-                let value = fields
-                    .iter()
-                    .find(|field| field.name == return_field)
-                    .and_then(|field| field.value.clone());
+                let value =
+                    runtime_class_value_for_self_field_path(&return_field_path, &fields, &objects);
                 RuntimeClassMethod {
                     name: method.name.clone(),
                     return_type: method.return_type.clone(),
                     return_quantity_kind: method.return_quantity_kind.clone(),
                     return_display_unit: method.return_display_unit.clone(),
                     return_canonical_unit: method.return_canonical_unit.clone(),
-                    return_field,
+                    return_field_path,
                     status: if value.is_some() {
                         "executed".to_owned()
                     } else {
@@ -11630,6 +11628,37 @@ fn materialize_class_objects(
         });
     }
     objects
+}
+
+fn runtime_class_value_for_self_field_path(
+    field_path: &str,
+    fields: &[RuntimeClassField],
+    objects: &[RuntimeClassObject],
+) -> Option<RuntimeClassValue> {
+    let mut segments = field_path.split('.').map(str::trim);
+    let first = segments.next()?;
+    if first.is_empty() {
+        return None;
+    }
+    let mut value = fields
+        .iter()
+        .find(|field| field.name == first && field.status == "materialized")
+        .and_then(|field| field.value.as_ref())?;
+    for field_name in segments {
+        if field_name.is_empty() {
+            return None;
+        }
+        let RuntimeClassValue::ObjectRef { binding, .. } = value else {
+            return None;
+        };
+        let object = objects.iter().find(|object| object.name == *binding)?;
+        value = object
+            .fields
+            .iter()
+            .find(|field| field.name == field_name && field.status == "materialized")
+            .and_then(|field| field.value.as_ref())?;
+    }
+    Some(value.clone())
 }
 
 fn runtime_class_field_value(
@@ -11971,25 +12000,42 @@ pub(crate) fn runtime_class_value_for_access<'a>(
     expression: &str,
     objects: &'a [RuntimeClassObject],
 ) -> Option<&'a RuntimeClassValue> {
-    let (object_name, member) = expression.trim().split_once('.')?;
-    if object_name.contains('.') || member.contains('.') {
+    let expression = expression.trim();
+    let (path, terminal_is_method) = expression
+        .strip_suffix("()")
+        .map_or((expression, false), |path| (path, true));
+    let mut segments = path.split('.').map(str::trim).peekable();
+    let object_name = segments.next()?;
+    if object_name.is_empty() || segments.peek().is_none() {
         return None;
     }
-    let object = objects
-        .iter()
-        .find(|object| object.name == object_name.trim())?;
-    if let Some(method_name) = member.trim().strip_suffix("()") {
-        return object
-            .methods
+    let mut object = objects.iter().find(|object| object.name == object_name)?;
+    while let Some(member) = segments.next() {
+        if member.is_empty() {
+            return None;
+        }
+        let is_terminal = segments.peek().is_none();
+        if is_terminal && terminal_is_method {
+            return object
+                .methods
+                .iter()
+                .find(|method| method.name == member && method.status == "executed")
+                .and_then(|method| method.value.as_ref());
+        }
+        let value = object
+            .fields
             .iter()
-            .find(|method| method.name == method_name.trim() && method.status == "executed")
-            .and_then(|method| method.value.as_ref());
+            .find(|field| field.name == member && field.status == "materialized")
+            .and_then(|field| field.value.as_ref())?;
+        if is_terminal {
+            return Some(value);
+        }
+        let RuntimeClassValue::ObjectRef { binding, .. } = value else {
+            return None;
+        };
+        object = objects.iter().find(|object| object.name == *binding)?;
     }
-    object
-        .fields
-        .iter()
-        .find(|field| field.name == member.trim() && field.status == "materialized")
-        .and_then(|field| field.value.as_ref())
+    None
 }
 
 fn materialize_numeric_arg_scalars(
@@ -25266,6 +25312,110 @@ variant_summary = variant.summary()
         }));
         assert!(runtime_class_numeric_units_compatible("m", "cm"));
         assert!(!runtime_class_numeric_units_compatible("m", "s"));
+    }
+
+    #[test]
+    fn materializes_chained_class_field_and_method_values() {
+        let source = r#"
+class Campus {
+    building: Building
+    method zone_name() -> String = self.building.zone.name
+}
+
+class Zone {
+    name: String
+    capacity: HeatCapacity [J/K]
+    method summary() -> String = self.name
+}
+
+class Building {
+    zone: Zone
+    method zone_name() -> String = self.zone.name
+}
+
+office = Zone {
+    name = "Office"
+    capacity = 120000 J/K
+}
+
+building = Building {
+    zone = office
+}
+
+campus = Campus {
+    building = building
+}
+
+zone_name = building.zone.name
+zone_capacity = building.zone.capacity
+zone_summary = building.zone.summary()
+building_zone_name = building.zone_name()
+campus_zone_name = campus.building.zone.name
+campus_zone_summary = campus.building.zone.summary()
+campus_method_zone_name = campus.zone_name()
+"#;
+        let report = check_source("chained-class-object.eng", source, &CheckOptions::default());
+        assert!(!report.has_errors(), "{:#?}", report.diagnostics);
+
+        let runtime = materialize_runtime_data(&report, source);
+        assert!(matches!(
+            runtime_class_value_for_access("building.zone.name", &runtime.class_objects),
+            Some(RuntimeClassValue::Text(value)) if value == "Office"
+        ));
+        assert!(matches!(
+            runtime_class_value_for_access("building.zone.capacity", &runtime.class_objects),
+            Some(RuntimeClassValue::Number { value, display_unit, .. })
+                if *value == 120000.0 && display_unit == "J/K"
+        ));
+        assert!(matches!(
+            runtime_class_value_for_access("building.zone.summary()", &runtime.class_objects),
+            Some(RuntimeClassValue::Text(value)) if value == "Office"
+        ));
+        assert!(matches!(
+            runtime_class_value_for_access("building.zone_name()", &runtime.class_objects),
+            Some(RuntimeClassValue::Text(value)) if value == "Office"
+        ));
+        assert!(matches!(
+            runtime_class_value_for_access("campus.building.zone.name", &runtime.class_objects),
+            Some(RuntimeClassValue::Text(value)) if value == "Office"
+        ));
+        assert!(matches!(
+            runtime_class_value_for_access("campus.building.zone.summary()", &runtime.class_objects),
+            Some(RuntimeClassValue::Text(value)) if value == "Office"
+        ));
+        assert!(matches!(
+            runtime_class_value_for_access("campus.zone_name()", &runtime.class_objects),
+            Some(RuntimeClassValue::Text(value)) if value == "Office"
+        ));
+        let building = runtime
+            .class_objects
+            .iter()
+            .find(|object| object.name == "building")
+            .expect("building runtime object");
+        assert!(matches!(
+            building
+                .methods
+                .iter()
+                .find(|method| method.name == "zone_name")
+                .and_then(|method| method.value.as_ref()),
+            Some(RuntimeClassValue::Text(value)) if value == "Office"
+        ));
+        let campus = runtime
+            .class_objects
+            .iter()
+            .find(|object| object.name == "campus")
+            .expect("campus runtime object");
+        assert_eq!(campus.methods[0].return_field_path, "building.zone.name");
+        assert!(matches!(
+            campus.methods[0].value.as_ref(),
+            Some(RuntimeClassValue::Text(value)) if value == "Office"
+        ));
+        assert!(runtime.numeric_values.iter().any(|numeric| {
+            numeric.binding == "zone_capacity"
+                && numeric.value == Some(120000.0)
+                && numeric.display_unit == "J/K"
+                && numeric.status == "certain_fast_path"
+        }));
     }
 
     #[test]

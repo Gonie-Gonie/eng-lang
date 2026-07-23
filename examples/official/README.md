@@ -61,8 +61,9 @@ Open these first:
 
 19_class_object
   Typed class declarations, object literals, nested references, validation,
-  metadata methods, immutable copy-with, field access metadata, object report
-  sections, and IDE/LSP metadata. This is not runtime object dispatch.
+  zero-argument class methods, immutable copy-with, chained field/method
+  execution, object result/review sections, and IDE/LSP support. This is native
+  immutable object execution, not dynamic dispatch.
 ```
 
 Advanced solver smoke fixtures live under `examples/advanced_solver`. They are

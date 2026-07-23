@@ -221,9 +221,9 @@ tests = ["cargo test -p eng_report plot"]
 [module."eng.building"]
 status = "native_preview"
 backing = "bundled_source"
-purpose = "Bundled immutable Construction, Zone, WeatherData, and Building classes with typed fields, defaults, validation, copy-with, direct field methods, runtime values, and IDE inspection; simulation adapters remain planned."
+purpose = "Bundled immutable Construction, Zone, WeatherData, and Building classes with typed fields, defaults, validation, copy-with, chained field and zero-argument method values, and IDE inspection; simulation adapters remain planned."
 artifacts = ["object_store.ClassObject", "typed_payload.class_objects", "review.class_summary", "review.object_summary", "review_document.runtime_result"]
-diagnostics = ["E-CLASS-FIELD-MISSING-001", "E-CLASS-FIELD-UNKNOWN-001", "E-CLASS-FIELD-TYPE-001", "E-CLASS-VALIDATION-002", "E-CLASS-METHOD-CALL-002", "E-CLASS-COPY-001"]
+diagnostics = ["E-CLASS-FIELD-MISSING-001", "E-CLASS-FIELD-UNKNOWN-001", "E-CLASS-FIELD-TYPE-001", "E-CLASS-VALIDATION-002", "E-CLASS-METHOD-CALL-002", "E-CLASS-METHOD-CALL-004", "E-CLASS-METHOD-CALL-005", "E-CLASS-COPY-001"]
 examples = ["examples/official/19_class_object"]
 tests = ["cargo test -p eng_compiler bundled_building", "cargo test -p eng_runtime native_class_objects", "cargo test -p eng_lsp building_module"]
 

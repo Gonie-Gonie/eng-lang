@@ -1595,8 +1595,8 @@ pub(crate) struct IncrementalScalarDeclarationAnalysis {
 /// numeric `args.<field>` bindings to the same expression checks without adding those pseudo
 /// bindings to the returned semantic vectors.
 /// When the caller supplies verified class and object metadata, a fast binding may also use one
-/// direct scalar object-field access or zero-argument method call. That member-derived binding may
-/// feed later aliases and arithmetic in the same suffix. Verified root sample-table bindings may
+/// scalar object-field chain or zero-argument method call. That member-derived binding may feed
+/// later aliases and arithmetic in the same suffix. Verified root sample-table bindings may
 /// expose one direct primitive metadata member such as `sample_count`, `method`, or `row_preview`;
 /// those `Count` or `String` results cannot feed later suffix expressions. Member access embedded
 /// inside a larger expression remains outside this path.
@@ -2945,6 +2945,7 @@ pub fn analyze(program: &ParsedProgram) -> SemanticOutput {
     validate_where_local_uses(program, &where_blocks, &mut diagnostics);
     validate_domain_contracts(&domains, &mut diagnostics);
     validate_component_behavior_calls(&domains, &components, &mut diagnostics);
+    validate_deferred_class_methods(&mut classes, &mut diagnostics);
     validate_class_contracts(&classes, &mut class_objects, &mut diagnostics);
     validate_function_returns(&mut functions, &consts, &mut diagnostics);
     validate_state_space_vector_members(&systems, &mut state_space_vectors, &mut diagnostics);
@@ -9284,9 +9285,9 @@ fn validate_object_method_call_expression(
                 span.line,
                 &format!(
                     "Method call `{}.{}` passes arguments, but method arguments are not supported yet.",
-                    call.object_name, call.method_name
+                    call.receiver_path, call.method_name
                 ),
-                Some("Use zero-argument metadata methods such as `building.summary()`."),
+                Some("Use a zero-argument class method such as `building.summary()`."),
             )
             .with_source_span(span),
         );
@@ -9309,9 +9310,52 @@ fn validate_object_method_call_expression(
         );
         return None;
     };
-    let class_info = classes
+    let mut class_info = classes
         .iter()
         .find(|class_info| class_info.name == object.class_name)?;
+    let mut resolved_path = call.object_name.clone();
+    for (field_name, field_span) in call.receiver_fields.iter().zip(&call.receiver_field_spans) {
+        let Some(field) = class_info
+            .fields
+            .iter()
+            .find(|field| field.name == *field_name)
+        else {
+            diagnostics.push(
+                Diagnostic::error(
+                    "E-CLASS-METHOD-CALL-004",
+                    field_span.line,
+                    &format!(
+                        "Method receiver `{}` cannot resolve field `{}` on class `{}`.",
+                        call.receiver_path, field_name, class_info.name
+                    ),
+                    Some("Use a declared class-object field in each receiver-path segment."),
+                )
+                .with_source_span(*field_span),
+            );
+            return None;
+        };
+        let Some(next_class) = classes
+            .iter()
+            .find(|candidate| candidate.name == field.type_name)
+        else {
+            diagnostics.push(
+                Diagnostic::error(
+                    "E-CLASS-METHOD-CALL-005",
+                    field_span.line,
+                    &format!(
+                        "Method receiver field `{}.{}` has type `{}`, not a class object.",
+                        resolved_path, field.name, field.type_name
+                    ),
+                    Some("Call a method on an object-valued field or on the root class object."),
+                )
+                .with_source_span(*field_span),
+            );
+            return None;
+        };
+        resolved_path.push('.');
+        resolved_path.push_str(field_name);
+        class_info = next_class;
+    }
     let Some(method) = class_info
         .methods
         .iter()
@@ -9644,6 +9688,9 @@ struct FunctionCall {
 struct ObjectMethodCall {
     object_name: String,
     object_span: SourceSpan,
+    receiver_path: String,
+    receiver_fields: Vec<String>,
+    receiver_field_spans: Vec<SourceSpan>,
     method_name: String,
     method_span: SourceSpan,
     args: Vec<String>,
@@ -9774,12 +9821,13 @@ fn parse_object_method_call(
         return None;
     }
     let receiver = expression[..open].trim();
-    let (object_name, method_name) = receiver.split_once('.')?;
-    let object_name = object_name.trim();
-    let method_name = method_name.trim();
-    if !is_identifier(object_name) || !is_identifier(method_name) {
+    let segments = receiver.split('.').map(str::trim).collect::<Vec<_>>();
+    if segments.len() < 2 || segments.iter().any(|segment| !is_identifier(segment)) {
         return None;
     }
+    let object_name = segments[0];
+    let method_name = *segments.last()?;
+    let receiver_fields = &segments[1..segments.len() - 1];
     let args_text = &expression[open + 1..expression.len() - 1];
     let args_text = args_text.trim();
     let args = if args_text.is_empty() {
@@ -9790,6 +9838,15 @@ fn parse_object_method_call(
     Some(ObjectMethodCall {
         object_name: object_name.to_owned(),
         object_span: source_span_for_subslice(expression_span, source_expression, object_name)?,
+        receiver_path: segments[..segments.len() - 1].join("."),
+        receiver_fields: receiver_fields
+            .iter()
+            .map(|field| (*field).to_owned())
+            .collect(),
+        receiver_field_spans: receiver_fields
+            .iter()
+            .map(|field| source_span_for_subslice(expression_span, source_expression, field))
+            .collect::<Option<Vec<_>>>()?,
         method_name: method_name.to_owned(),
         method_span: source_span_for_subslice(expression_span, source_expression, method_name)?,
         args,
@@ -11105,41 +11162,19 @@ fn analyze_class_method(
         quantity_kind: method.return_type.clone(),
         display_unit: return_display_unit.clone(),
     };
-    let actual = class_method_expression_semantic_type(&method.expression, class_info);
-    let status = match actual {
-        Some(actual) if class_field_types_compatible(&expected, &actual) => "typed",
-        Some(actual) => {
-            diagnostics.push(
-                Diagnostic::error(
-                    "E-CLASS-METHOD-RETURN-001",
-                    method.expression_span.line,
-                    &format!(
-                        "Class `{}` method `{}` returns `{}`, but declaration expects `{}`.",
-                        class_info.name, method.name, actual.quantity_kind, expected.quantity_kind
-                    ),
-                    Some("Adjust the method return type or return a compatible `self.<field>` value."),
-                )
-                .with_source_span(method.expression_span),
-            );
-            "return_mismatch"
-        }
-        None => {
-            diagnostics.push(
-                Diagnostic::error(
-                    "E-CLASS-METHOD-SELF-001",
-                    method.expression_span.line,
-                    &format!(
-                        "Class `{}` method `{}` cannot resolve `{}`.",
-                        class_info.name, method.name, method.expression
-                    ),
-                    Some(
-                        "The current method support accepts direct `self.<field>` return expressions.",
-                    ),
-                )
-                .with_source_span(method.expression_span),
-            );
-            "unresolved_expression"
-        }
+    let actual = class_method_expression_semantic_type(&method.expression, class_info, &[]);
+    let status = if actual.is_none() && class_method_expression_is_nested(&method.expression) {
+        "pending_nested"
+    } else {
+        class_method_contract_status(
+            &class_info.name,
+            &method.name,
+            &method.expression,
+            method.expression_span,
+            &expected,
+            actual,
+            diagnostics,
+        )
     };
     class_info.methods.push(ClassMethodInfo {
         name: method.name.clone(),
@@ -11155,6 +11190,88 @@ fn analyze_class_method(
         status: status.to_owned(),
         line: method.line,
     });
+}
+
+fn class_method_contract_status(
+    class_name: &str,
+    method_name: &str,
+    expression: &str,
+    expression_span: SourceSpan,
+    expected: &SemanticType,
+    actual: Option<SemanticType>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> &'static str {
+    match actual {
+        Some(actual) if class_field_types_compatible(expected, &actual) => "typed",
+        Some(actual) => {
+            diagnostics.push(
+                Diagnostic::error(
+                    "E-CLASS-METHOD-RETURN-001",
+                    expression_span.line,
+                    &format!(
+                        "Class `{}` method `{}` returns `{}`, but declaration expects `{}`.",
+                        class_name, method_name, actual.quantity_kind, expected.quantity_kind
+                    ),
+                    Some("Adjust the method return type or return a compatible `self.<field>` value."),
+                )
+                .with_source_span(expression_span),
+            );
+            "return_mismatch"
+        }
+        None => {
+            diagnostics.push(
+                Diagnostic::error(
+                    "E-CLASS-METHOD-SELF-001",
+                    expression_span.line,
+                    &format!(
+                        "Class `{}` method `{}` cannot resolve `{}`.",
+                        class_name, method_name, expression
+                    ),
+                    Some("Return a declared `self.<field>` path; every intermediate field must have a class type."),
+                )
+                .with_source_span(expression_span),
+            );
+            "unresolved_expression"
+        }
+    }
+}
+
+fn class_method_expression_is_nested(expression: &str) -> bool {
+    expression
+        .trim()
+        .strip_prefix("self.")
+        .is_some_and(|path| path.contains('.'))
+}
+
+fn validate_deferred_class_methods(classes: &mut [ClassInfo], diagnostics: &mut Vec<Diagnostic>) {
+    for class_index in 0..classes.len() {
+        for method_index in 0..classes[class_index].methods.len() {
+            if classes[class_index].methods[method_index].status != "pending_nested" {
+                continue;
+            }
+            let class_name = classes[class_index].name.clone();
+            let method = classes[class_index].methods[method_index].clone();
+            let expected = SemanticType {
+                quantity_kind: method.return_type.clone(),
+                display_unit: method.return_display_unit.clone(),
+            };
+            let actual = class_method_expression_semantic_type(
+                &method.expression,
+                &classes[class_index],
+                classes,
+            );
+            let status = class_method_contract_status(
+                &class_name,
+                &method.name,
+                &method.expression,
+                method.expression_span,
+                &expected,
+                actual,
+                diagnostics,
+            );
+            classes[class_index].methods[method_index].status = status.to_owned();
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -11806,19 +11923,30 @@ fn class_field_expected_semantic_type(
 fn class_method_expression_semantic_type(
     expression: &str,
     class_info: &ClassInfo,
+    classes: &[ClassInfo],
 ) -> Option<SemanticType> {
-    let field_name = expression.trim().strip_prefix("self.")?.trim();
-    if field_name.is_empty() || field_name.contains('.') {
+    let field_path = expression.trim().strip_prefix("self.")?.trim();
+    let fields = field_path.split('.').map(str::trim).collect::<Vec<_>>();
+    if fields.is_empty() || fields.iter().any(|field| !is_identifier(field)) {
         return None;
     }
-    let field = class_info
-        .fields
-        .iter()
-        .find(|field| field.name == field_name)?;
-    Some(SemanticType {
-        quantity_kind: field.type_name.clone(),
-        display_unit: field.display_unit.clone(),
-    })
+    let mut owner = class_info;
+    for (index, field_name) in fields.iter().enumerate() {
+        let field = owner
+            .fields
+            .iter()
+            .find(|field| field.name == *field_name)?;
+        if index + 1 == fields.len() {
+            return Some(SemanticType {
+                quantity_kind: field.type_name.clone(),
+                display_unit: field.display_unit.clone(),
+            });
+        }
+        owner = classes
+            .iter()
+            .find(|candidate| candidate.name == field.type_name)?;
+    }
+    None
 }
 
 fn class_field_expression_semantic_type(
@@ -11866,29 +11994,35 @@ fn object_field_access_semantic_type(
     classes: &[ClassInfo],
     class_objects: &[ClassObjectInfo],
 ) -> Option<SemanticType> {
-    let (object_name, field_name) = expression.trim().split_once('.')?;
-    if object_name.contains('.') || field_name.contains('.') {
+    let segments = expression
+        .trim()
+        .split('.')
+        .map(str::trim)
+        .collect::<Vec<_>>();
+    if segments.len() < 2 || segments.iter().any(|segment| !is_identifier(segment)) {
         return None;
     }
+    let object_name = segments[0];
     let object = class_objects
         .iter()
-        .find(|object| object.name == object_name.trim())?;
-    if let Some(field) = object
-        .fields
-        .iter()
-        .find(|field| field.name == field_name.trim() && field.status != "unknown_field")
-    {
-        return semantic_type(&field.quantity_kind, &field.display_unit);
-    }
-    let class_info = classes
+        .find(|object| object.name == object_name)?;
+    let mut class_info = classes
         .iter()
         .find(|class_info| class_info.name == object.class_name)?;
-    let field = class_info
-        .fields
-        .iter()
-        .find(|field| field.name == field_name.trim())?;
-    let expected = class_field_expected_semantic_type(field, classes);
-    semantic_type(&expected.quantity_kind, &expected.display_unit)
+    for (index, field_name) in segments[1..].iter().enumerate() {
+        let field = class_info
+            .fields
+            .iter()
+            .find(|field| field.name == *field_name)?;
+        let expected = class_field_expected_semantic_type(field, classes);
+        if index + 1 == segments.len() - 1 {
+            return semantic_type(&expected.quantity_kind, &expected.display_unit);
+        }
+        class_info = classes
+            .iter()
+            .find(|candidate| candidate.name == field.type_name)?;
+    }
+    None
 }
 
 fn class_field_types_compatible(expected: &SemanticType, actual: &SemanticType) -> bool {

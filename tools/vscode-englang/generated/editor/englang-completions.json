@@ -1954,7 +1954,7 @@
                                  "lsp_kind":  9
                              },
                              {
-                                 "detail":  "Native: Bundled immutable Construction, Zone, WeatherData, and Building classes with typed fields, defaults, validation, copy-with, direct field methods, runtime values, and IDE inspection; simulation adapters remain planned.",
+                                 "detail":  "Native: Bundled immutable Construction, Zone, WeatherData, and Building classes with typed fields, defaults, validation, copy-with, chained field and zero-argument method values, and IDE inspection; simulation adapters remain planned.",
                                  "kind":  "stdlib",
                                  "label":  "eng.building",
                                  "lsp_kind":  9

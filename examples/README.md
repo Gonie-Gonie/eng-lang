@@ -62,8 +62,9 @@ official/13_file_operations
   records.
 
 official/19_class_object
-  Typed engineering objects with fields/defaults, validation, metadata methods,
-  immutable copy-with, object summaries, diagnostics, and IDE/LSP metadata.
+  Typed engineering objects with fields/defaults, validation, zero-argument
+  class methods, chained native values, immutable copy-with, runtime/review
+  evidence, diagnostics, and IDE/LSP support.
 ```
 
 ## Composite Workflow Examples

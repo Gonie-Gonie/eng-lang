@@ -175,6 +175,8 @@ E-CLASS-METHOD-RETURN-001 class method return does not match its declaration
 E-CLASS-METHOD-CALL-001 method call references an unknown object
 E-CLASS-METHOD-CALL-002 method call references an unknown class method
 E-CLASS-METHOD-CALL-003 zero-argument class method received arguments
+E-CLASS-METHOD-CALL-004 chained method receiver references an unknown field
+E-CLASS-METHOD-CALL-005 chained method receiver continues through a non-object field
 E-CLASS-COPY-001       copy-with references an unknown source object
 E-DOMAIN-CONTRACT-001  domain has no across variable
 E-DOMAIN-CONTRACT-002  domain has no through variable

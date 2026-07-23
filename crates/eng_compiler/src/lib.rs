@@ -23308,6 +23308,122 @@ system Envelope {
     }
 
     #[test]
+    fn types_chained_class_field_and_method_accesses() {
+        let source = concat!(
+            "class Campus {\n",
+            "    building: Building\n",
+            "    method zone_name() -> String = self.building.zone.name\n",
+            "}\n",
+            "class Building {\n",
+            "    name: String\n",
+            "    zone: Zone\n",
+            "    method zone_name() -> String = self.zone.name\n",
+            "}\n",
+            "class Zone {\n",
+            "    name: String\n",
+            "    capacity: HeatCapacity [J/K]\n",
+            "    method summary() -> String = self.name\n",
+            "}\n",
+            "office = Zone {\n",
+            "    name = \"Office\"\n",
+            "    capacity = 120000 J/K\n",
+            "}\n",
+            "building = Building {\n",
+            "    name = \"Lab\"\n",
+            "    zone = office\n",
+            "}\n",
+            "campus = Campus {\n",
+            "    building = building\n",
+            "}\n",
+            "zone_name = building.zone.name\n",
+            "zone_capacity = building.zone.capacity\n",
+            "zone_summary = building.zone.summary()\n",
+            "building_zone_name = building.zone_name()\n",
+            "campus_zone_name = campus.building.zone.name\n",
+            "campus_zone_summary = campus.building.zone.summary()\n",
+            "campus_method_zone_name = campus.zone_name()\n",
+        );
+        let report = check_source("chained_class_access.eng", source, &CheckOptions::default());
+
+        assert!(!report.has_errors(), "{:#?}", report.diagnostics);
+        for (binding_name, quantity_kind, display_unit) in [
+            ("zone_name", "String", ""),
+            ("zone_capacity", "HeatCapacity", "J/K"),
+            ("zone_summary", "String", ""),
+            ("building_zone_name", "String", ""),
+            ("campus_zone_name", "String", ""),
+            ("campus_zone_summary", "String", ""),
+            ("campus_method_zone_name", "String", ""),
+        ] {
+            let binding = report
+                .semantic_program
+                .typed_bindings
+                .iter()
+                .find(|binding| binding.name == binding_name)
+                .unwrap_or_else(|| panic!("missing typed binding `{binding_name}`"));
+            assert_eq!(binding.semantic_type.quantity_kind, quantity_kind);
+            assert_eq!(binding.semantic_type.display_unit, display_unit);
+        }
+        let building = report
+            .semantic_program
+            .classes
+            .iter()
+            .find(|class_info| class_info.name == "Building")
+            .expect("Building class metadata");
+        assert_eq!(building.methods[0].status, "typed");
+        let campus = report
+            .semantic_program
+            .classes
+            .iter()
+            .find(|class_info| class_info.name == "Campus")
+            .expect("Campus class metadata");
+        assert_eq!(campus.methods[0].status, "typed");
+    }
+
+    #[test]
+    fn chained_class_method_receiver_diagnostics_select_the_invalid_segment() {
+        let source = concat!(
+            "class Zone {\n",
+            "    name: String\n",
+            "    method summary() -> String = self.name\n",
+            "}\n",
+            "class Building {\n",
+            "    name: String\n",
+            "    zone: Zone\n",
+            "}\n",
+            "office = Zone {\n",
+            "    name = \"Office\"\n",
+            "}\n",
+            "building = Building {\n",
+            "    name = \"Lab\"\n",
+            "    zone = office\n",
+            "}\n",
+            "bad_receiver = building.unknown.summary()\n",
+            "primitive = building.name.summary()\n",
+        );
+        let report = check_source(
+            "invalid_chained_class_method.eng",
+            source,
+            &CheckOptions::default(),
+        );
+
+        for (code, expected) in [
+            ("E-CLASS-METHOD-CALL-004", "unknown"),
+            ("E-CLASS-METHOD-CALL-005", "name"),
+        ] {
+            let diagnostic = report
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.code == code)
+                .unwrap_or_else(|| panic!("missing {code}: {:#?}", report.diagnostics));
+            let span = diagnostic
+                .source_span
+                .unwrap_or_else(|| panic!("{code} should own a source span"));
+            assert_eq!(&source[span.start..span.end], expected);
+        }
+    }
+
+    #[test]
     fn rejects_failed_class_validation() {
         let report = check_source(
             "bad_class_validation.eng",

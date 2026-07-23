@@ -233,7 +233,7 @@ Current metadata completions are global for the file and include:
 
 Live `textDocument/completion` requests may additionally use cursor context.
 For example, `sensor.` returns the schema columns for the CSV promotion bound to
-`sensor`. `building.` returns fields and zero-argument metadata methods from
+`sensor`. `building.` returns fields and zero-argument class methods from
 the object's class. Inside an object literal or copy-with block, completion
 returns the remaining class fields with `required` or `default = ...` detail.
 
@@ -396,7 +396,7 @@ or `axis X` when generic domain arguments are present. Example connection hover:
 
 Class/object hovers expose class declarations, field units/defaults/required
 status, object literal fields, copy-with fields, validation results, and
-zero-argument metadata methods. Field hover details use the same required/default
+zero-argument class methods. Field hover details use the same required/default
 wording as completion details so editor clients can render compact field lists
 without reading `class_summary` directly.
 

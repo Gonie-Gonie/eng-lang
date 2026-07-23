@@ -12924,7 +12924,11 @@ fn push_runtime_class_object_json(json: &mut String, object: &RuntimeClassObject
         ));
         json.push_str(&format!(
             "{item}  \"return_field\": \"{}\",\n",
-            json_escape(&method.return_field)
+            json_escape(&method.return_field_path)
+        ));
+        json.push_str(&format!(
+            "{item}  \"return_field_path\": \"{}\",\n",
+            json_escape(&method.return_field_path)
         ));
         json.push_str(&format!("{item}  \"value\": "));
         push_runtime_class_value_json(json, method.value.as_ref(), &format!("{item}  "));
@@ -14134,7 +14138,8 @@ fn runtime_class_object_review_value(object: &RuntimeClassObject) -> Value {
             "return_quantity_kind": method.return_quantity_kind,
             "return_display_unit": method.return_display_unit,
             "return_canonical_unit": method.return_canonical_unit,
-            "return_field": method.return_field,
+            "return_field": method.return_field_path,
+            "return_field_path": method.return_field_path,
             "value": method.value.as_ref().map(runtime_class_value_review_value),
             "status": method.status,
             "line": method.line
@@ -24159,7 +24164,7 @@ mod tests {
         let output = run_file(&source_path, &build_root, &RunOptions::default()).expect("run");
         assert_eq!(
             output.stdout.trim(),
-            "Class objects: wall=0.30 W/m2/K; better=0.25 W/m2/K; building=Lab; summary=Lab"
+            "Class objects: wall=0.30 W/m2/K; better=0.25 W/m2/K; building=Lab; summary=Lab; zone=office; zone_summary=office"
         );
 
         let result: Value = serde_json::from_str(&output.result_json).expect("result json");
@@ -24171,6 +24176,8 @@ mod tests {
         assert_eq!(building["fields"][0]["value"]["value"], "Lab");
         assert_eq!(building["methods"][0]["status"], "executed");
         assert_eq!(building["methods"][0]["value"]["value"], "Lab");
+        assert_eq!(building["methods"][0]["return_field"], "name");
+        assert_eq!(building["methods"][0]["return_field_path"], "name");
         assert!(building["validations"]
             .as_array()
             .is_some_and(|validations| validations
@@ -24214,6 +24221,14 @@ mod tests {
         assert_eq!(
             reviewed_building["runtime_result"]["status"],
             "materialized"
+        );
+        assert_eq!(
+            reviewed_building["runtime_result"]["methods"][0]["return_field"],
+            "name"
+        );
+        assert_eq!(
+            reviewed_building["runtime_result"]["methods"][0]["return_field_path"],
+            "name"
         );
         assert!(review
             .pointer("/review_document/validations")

@@ -6211,7 +6211,8 @@ pub(crate) fn command_test(_args: Vec<String>) -> ExitCode {
             let review = std::fs::read_to_string(&output.review_path).unwrap_or_default();
             let report_spec = std::fs::read_to_string(output.report_spec_path).unwrap_or_default();
             let report_html = std::fs::read_to_string(output.report_path).unwrap_or_default();
-            if !review.contains("\"class_summary\"")
+            if !output.stdout.contains("zone=office; zone_summary=office")
+                || !review.contains("\"class_summary\"")
                 || !review.contains("\"object_summary\"")
                 || !review.contains("\"Object[Construction]\"")
                 || !review.contains("\"validation_count\"")
@@ -6228,11 +6229,13 @@ pub(crate) fn command_test(_args: Vec<String>) -> ExitCode {
                 || !report_html.contains("validate")
                 || !report_html.contains("copy-with")
             {
-                eprintln!("expected class object example to expose class/object artifacts");
+                eprintln!(
+                    "expected class object example to execute nested values and expose class/object artifacts"
+                );
                 return ExitCode::from(2);
             }
             println!(
-                "ok: examples/official/19_class_object/main.eng produced class object metadata"
+                "ok: examples/official/19_class_object/main.eng executed native class-object values"
             );
         }
         Err(error) => {

@@ -29,5 +29,7 @@ wall_u = wall.u_value
 better_wall_u = better_wall.u_value
 building_name = building.name
 building_summary = building.summary()
+zone_name = building.zone.name
+zone_summary = building.zone.summary()
 
-print "Class objects: wall={wall_u: .2 W/m2/K}; better={better_wall_u: .2 W/m2/K}; building={building_name}; summary={building_summary}"
+print "Class objects: wall={wall_u: .2 W/m2/K}; better={better_wall_u: .2 W/m2/K}; building={building_name}; summary={building_summary}; zone={zone_name}; zone_summary={zone_summary}"
