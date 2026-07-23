@@ -6464,6 +6464,60 @@ fn materialize_table_transform_tables(
                 available_tables.push(derived_table.clone());
                 materialized_tables.push(derived_table);
             }
+            "join" => {
+                let Some(right_source) = transform.secondary_table.as_deref() else {
+                    continue;
+                };
+                let Some((left_table, left_rows, left_schema_name)) =
+                    resolve_table_transform_source(
+                        &available_tables,
+                        &transform_rows,
+                        &transform.source_table,
+                    )
+                else {
+                    continue;
+                };
+                let Some((right_table, right_rows, right_schema_name)) =
+                    resolve_table_transform_source(
+                        &available_tables,
+                        &transform_rows,
+                        right_source,
+                    )
+                else {
+                    continue;
+                };
+                let joined_pairs = join_table_transform_pairs(
+                    left_table,
+                    &left_rows,
+                    right_table,
+                    &right_rows,
+                    transform,
+                );
+                let schema_name = transform.schema_name.clone().or_else(|| {
+                    left_schema_name
+                        .zip(right_schema_name)
+                        .map(|(left, right)| format!("{left}+{right}"))
+                });
+                let joined_table = materialize_joined_table(
+                    report,
+                    transform,
+                    left_table,
+                    right_table,
+                    &joined_pairs,
+                    schema_name,
+                );
+                let joined_rows = (0..joined_table.row_count).collect::<Vec<_>>();
+                transform_rows.insert(
+                    transform.binding.clone(),
+                    TableTransformRows {
+                        base_table: joined_table.binding.clone(),
+                        schema_name: Some(joined_table.schema_name.clone()),
+                        rows: joined_rows,
+                    },
+                );
+                available_tables.push(joined_table.clone());
+                materialized_tables.push(joined_table);
+            }
             _ => {}
         }
     }
@@ -6512,6 +6566,182 @@ fn materialize_derived_table(
     let hash_payload = derived_table_hash_payload(transform, &table);
     table.source_hash = Some(stable_hash_text(&hash_payload));
     Some(table)
+}
+
+fn materialize_joined_table(
+    report: &CheckReport,
+    transform: &eng_compiler::TableTransformInfo,
+    left_table: &RuntimeTable,
+    right_table: &RuntimeTable,
+    joined_pairs: &[(usize, usize)],
+    schema_name: Option<String>,
+) -> RuntimeTable {
+    let left_rows = joined_pairs
+        .iter()
+        .map(|(left_row, _)| *left_row)
+        .collect::<Vec<_>>();
+    let right_rows = joined_pairs
+        .iter()
+        .map(|(_, right_row)| *right_row)
+        .collect::<Vec<_>>();
+    let left_columns = visible_join_source_columns(report, &transform.source_table, left_table);
+    let right_source = transform.secondary_table.as_deref().unwrap_or_default();
+    let right_columns = visible_join_source_columns(report, right_source, right_table);
+    let mut columns = left_columns
+        .iter()
+        .map(|column| runtime_column_rows(column, &left_rows))
+        .collect::<Vec<_>>();
+    let mut used_names = columns
+        .iter()
+        .map(|column| column.name.clone())
+        .collect::<Vec<_>>();
+    let mut right_column_names = Vec::new();
+    for column in right_columns {
+        if transform.join_keys.iter().any(|key| {
+            key.status == "accepted"
+                && key.left_column == column.name
+                && key.right_column == column.name
+        }) {
+            continue;
+        }
+        let base = if used_names.iter().any(|name| name == &column.name) {
+            format!("{right_source}_{}", column.name)
+        } else {
+            column.name.clone()
+        };
+        let output_name = unique_runtime_join_column_name(&base, &used_names);
+        used_names.push(output_name.clone());
+        right_column_names.push((column.name.clone(), output_name.clone()));
+        let mut projected = runtime_column_rows(column, &right_rows);
+        projected.name = output_name.clone();
+        for failure in &mut projected.conversion_failures {
+            failure.column = output_name.clone();
+        }
+        columns.push(projected);
+    }
+
+    let mut parse_failures =
+        runtime_parse_failures_for_rows(&left_table.parse_failures, &left_rows);
+    for mut failure in runtime_parse_failures_for_rows(&right_table.parse_failures, &right_rows) {
+        let Some((_, output_name)) = right_column_names
+            .iter()
+            .find(|(source_name, _)| source_name == &failure.column)
+        else {
+            continue;
+        };
+        failure.column = output_name.clone();
+        parse_failures.push(failure);
+    }
+
+    let mut table = RuntimeTable {
+        binding: transform.binding.clone(),
+        schema_name: schema_name.unwrap_or_else(|| "JoinedTable".to_owned()),
+        source: format!("join {} with {right_source}", transform.source_table),
+        source_hash: None,
+        row_count: joined_pairs.len(),
+        columns,
+        parse_failures,
+        line: transform.line,
+    };
+    table.source_hash = Some(stable_hash_text(&joined_table_hash_payload(
+        transform,
+        &table,
+        left_table.source_hash.as_deref(),
+        right_table.source_hash.as_deref(),
+    )));
+    table
+}
+
+fn visible_join_source_columns<'a>(
+    report: &CheckReport,
+    source: &str,
+    table: &'a RuntimeTable,
+) -> Vec<&'a RuntimeColumn> {
+    let Some(selected) = selected_columns_for_runtime_source(report, source) else {
+        return table.columns.iter().collect();
+    };
+    selected
+        .iter()
+        .filter_map(|name| table.columns.iter().find(|column| column.name == *name))
+        .collect()
+}
+
+fn selected_columns_for_runtime_source(report: &CheckReport, source: &str) -> Option<Vec<String>> {
+    let transform = report
+        .semantic_program
+        .table_transforms
+        .iter()
+        .find(|transform| transform.binding == source)?;
+    match transform.operation.as_str() {
+        "select" => Some(
+            transform
+                .selected_columns
+                .iter()
+                .filter(|column| column.status == "accepted")
+                .map(|column| column.name.clone())
+                .collect(),
+        ),
+        "filter" | "sort" | "require_one" => {
+            selected_columns_for_runtime_source(report, &transform.source_table)
+        }
+        _ => None,
+    }
+}
+
+fn unique_runtime_join_column_name(base: &str, used: &[String]) -> String {
+    if !used.iter().any(|name| name == base) {
+        return base.to_owned();
+    }
+    for suffix in 2usize.. {
+        let candidate = format!("{base}_{suffix}");
+        if !used.iter().any(|name| name == &candidate) {
+            return candidate;
+        }
+    }
+    unreachable!("an unused numeric join-column suffix always exists")
+}
+
+fn joined_table_hash_payload(
+    transform: &eng_compiler::TableTransformInfo,
+    table: &RuntimeTable,
+    left_source_hash: Option<&str>,
+    right_source_hash: Option<&str>,
+) -> String {
+    let mut payload = format!(
+        "join:{}:{}:{}:{}:{}",
+        transform.binding,
+        transform.source_table,
+        transform.secondary_table.as_deref().unwrap_or_default(),
+        left_source_hash.unwrap_or_default(),
+        right_source_hash.unwrap_or_default()
+    );
+    for key in &transform.join_keys {
+        payload.push_str(&format!(
+            "|key:{}:{}:{}",
+            key.left_column, key.right_column, key.status
+        ));
+    }
+    for column in &table.columns {
+        payload.push_str(&format!(
+            "|column:{}:{}:{}:{}",
+            column.name,
+            column.type_name,
+            column.unit.as_deref().unwrap_or_default(),
+            column.canonical_unit.as_deref().unwrap_or_default()
+        ));
+    }
+    for row in 0..table.row_count {
+        payload.push('|');
+        payload.push_str(&format!("row={row}"));
+        for column in &table.columns {
+            payload.push_str(&format!(
+                ";{}={}",
+                column.name,
+                table_cell_text(column, row)
+            ));
+        }
+    }
+    payload
 }
 
 fn runtime_column_rows(column: &RuntimeColumn, source_rows: &[usize]) -> RuntimeColumn {
@@ -6570,13 +6800,15 @@ fn runtime_parse_failures_for_rows(
 ) -> Vec<RuntimeParseFailure> {
     failures
         .iter()
-        .filter_map(|failure| {
-            remapped_source_row(failure.row, source_rows).map(|row| RuntimeParseFailure {
-                row,
-                column: failure.column.clone(),
-                value: failure.value.clone(),
-                message: failure.message.clone(),
-            })
+        .flat_map(|failure| {
+            remapped_source_rows(failure.row, source_rows)
+                .into_iter()
+                .map(|row| RuntimeParseFailure {
+                    row,
+                    column: failure.column.clone(),
+                    value: failure.value.clone(),
+                    message: failure.message.clone(),
+                })
         })
         .collect()
 }
@@ -6587,25 +6819,31 @@ fn runtime_conversion_failures_for_rows(
 ) -> Vec<RuntimeConversionFailure> {
     failures
         .iter()
-        .filter_map(|failure| {
-            remapped_source_row(failure.row, source_rows).map(|row| RuntimeConversionFailure {
-                row,
-                column: failure.column.clone(),
-                value: failure.value.clone(),
-                source_unit: failure.source_unit.clone(),
-                target_unit: failure.target_unit.clone(),
-                message: failure.message.clone(),
-            })
+        .flat_map(|failure| {
+            remapped_source_rows(failure.row, source_rows)
+                .into_iter()
+                .map(|row| RuntimeConversionFailure {
+                    row,
+                    column: failure.column.clone(),
+                    value: failure.value.clone(),
+                    source_unit: failure.source_unit.clone(),
+                    target_unit: failure.target_unit.clone(),
+                    message: failure.message.clone(),
+                })
         })
         .collect()
 }
 
-fn remapped_source_row(row: usize, source_rows: &[usize]) -> Option<usize> {
-    let zero_based = row.checked_sub(2)?;
+fn remapped_source_rows(row: usize, source_rows: &[usize]) -> Vec<usize> {
+    let Some(zero_based) = row.checked_sub(2) else {
+        return Vec::new();
+    };
     source_rows
         .iter()
-        .position(|source_row| *source_row == zero_based)
-        .map(|index| index + 2)
+        .enumerate()
+        .filter(|(_, source_row)| **source_row == zero_based)
+        .map(|(index, _)| index + 2)
+        .collect()
 }
 
 fn materialize_derived_column(
@@ -7288,13 +7526,57 @@ fn table_join_key_matches(
     if key.status != "accepted" {
         return false;
     }
+    let Some(left_column) = left_table
+        .columns
+        .iter()
+        .find(|column| column.name == key.left_column)
+    else {
+        return false;
+    };
+    let Some(right_column) = right_table
+        .columns
+        .iter()
+        .find(|column| column.name == key.right_column)
+    else {
+        return false;
+    };
+    if left_column.type_name != right_column.type_name {
+        return false;
+    }
+    if matches!(
+        (&left_column.values, &right_column.values),
+        (RuntimeValues::Number(_), RuntimeValues::Number(_))
+    ) {
+        return table_join_numeric_value(left_column, left_row)
+            .zip(table_join_numeric_value(right_column, right_row))
+            .is_some_and(|(left, right)| left == right);
+    }
     let Some(left_value) = table_column_value(left_table, &key.left_column, left_row) else {
         return false;
     };
     let Some(right_value) = table_column_value(right_table, &key.right_column, right_row) else {
         return false;
     };
-    left_value.trim() == right_value.trim()
+    if selection_value_is_none(&left_value) || selection_value_is_none(&right_value) {
+        return false;
+    }
+    match left_column.type_name.as_str() {
+        "Bool" => table_transform_bool_value(&left_value)
+            .zip(table_transform_bool_value(&right_value))
+            .is_some_and(|(left, right)| left == right),
+        "Date" | "DateTime" => {
+            table_temporal_ordering(&left_column.type_name, &left_value, &right_value)
+                == Some(Ordering::Equal)
+        }
+        _ => left_value.trim() == right_value.trim(),
+    }
+}
+
+fn table_join_numeric_value(column: &RuntimeColumn, row: usize) -> Option<f64> {
+    if column.canonical_unit.is_some() {
+        return column.canonical_values.get(row).copied().flatten();
+    }
+    optional_number_at(column, row).filter(|value| value.is_finite())
 }
 
 fn table_transform_row_matches(
@@ -28931,6 +29213,105 @@ with {
             assert_eq!(transform.matched_row_indices, vec![1, 2, 3], "{binding}");
             assert_eq!(transform.output_row_count, 3, "{binding}");
         }
+    }
+
+    #[test]
+    fn materializes_typed_join_tables_for_downstream_transforms() {
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repo root");
+        let source_dir = repo_root
+            .join("build")
+            .join("runtime-data-typed-table-join");
+        let _ = std::fs::remove_dir_all(&source_dir);
+        std::fs::create_dir_all(source_dir.join("data")).expect("source data dir");
+        std::fs::write(
+            source_dir.join("data").join("left.csv"),
+            concat!(
+                "left_id,power,enabled,at\n",
+                "L1,1,true,2024-01-01T00:00:00Z\n",
+                "L2,2,false,2024-01-02T09:00:00+09:00\n",
+                "L3,,true,2024-01-03T00:00:00Z\n",
+            ),
+        )
+        .expect("left csv");
+        std::fs::write(
+            source_dir.join("data").join("right.csv"),
+            concat!(
+                "right_id,power,enabled,at\n",
+                "R1,1000,TRUE,2024-01-01T09:00:00+09:00\n",
+                "R2,2000,FALSE,2024-01-02T00:00:00Z\n",
+                "R3,,true,2024-01-03T00:00:00Z\n",
+            ),
+        )
+        .expect("right csv");
+        let source_path = source_dir.join("main.eng");
+        let source = concat!(
+            "schema LeftRow {\n",
+            "    left_id: String\n",
+            "    power: HeatRate [kW]\n",
+            "    enabled: Bool\n",
+            "    at: DateTime\n",
+            "}\n\n",
+            "schema RightRow {\n",
+            "    right_id: String\n",
+            "    power: HeatRate [W]\n",
+            "    enabled: Bool\n",
+            "    at: DateTime\n",
+            "}\n\n",
+            "left_rows = promote csv file(\"data/left.csv\") as LeftRow\n",
+            "right_rows = promote csv file(\"data/right.csv\") as RightRow\n",
+            "joined = join left_rows with right_rows\n",
+            "on {\n",
+            "    left_rows.power == right_rows.power\n",
+            "    left_rows.enabled == right_rows.enabled\n",
+            "    left_rows.at == right_rows.at\n",
+            "}\n",
+            "joined_plus = derive joined column power_copy = power\n",
+        );
+        let report = check_source(&source_path, source, &CheckOptions::default());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+
+        let runtime = materialize_runtime_data(&report, source);
+        let joined = runtime
+            .tables
+            .iter()
+            .find(|table| table.binding == "joined")
+            .expect("materialized joined table");
+        assert_eq!(joined.row_count, 2, "missing numeric keys must not join");
+        assert_eq!(
+            joined
+                .columns
+                .iter()
+                .map(|column| column.name.as_str())
+                .collect::<Vec<_>>(),
+            ["left_id", "power", "enabled", "at", "right_id"]
+        );
+        let right_ids = joined
+            .columns
+            .iter()
+            .find(|column| column.name == "right_id")
+            .and_then(|column| match &column.values {
+                RuntimeValues::Text(values) => Some(values.as_slice()),
+                RuntimeValues::Number(_) => None,
+            })
+            .expect("right id values");
+        assert_eq!(right_ids, ["R1", "R2"]);
+        assert!(joined.source_hash.is_some());
+
+        let joined_plus = runtime
+            .tables
+            .iter()
+            .find(|table| table.binding == "joined_plus")
+            .expect("downstream derived table");
+        assert_eq!(joined_plus.row_count, 2);
+        let power_copy = joined_plus
+            .columns
+            .iter()
+            .find(|column| column.name == "power_copy")
+            .expect("derived joined column");
+        assert_eq!(power_copy.canonical_values, [Some(1000.0), Some(2000.0)]);
     }
 
     #[test]

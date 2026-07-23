@@ -2623,15 +2623,23 @@ fn parse_inline_on_predicates(
         return Vec::new();
     }
 
-    line_text[start + 1..end]
-        .split(',')
-        .map(str::trim)
-        .filter(|expression| expression.contains("=="))
-        .map(|expression| OnPredicateDecl {
-            owner_line,
-            expression: expression.to_owned(),
-            line: first.span.line,
-            span: first.span,
+    let inner_start = start + '{'.len_utf8();
+    let inner = &line_text[inner_start..end];
+    split_top_level_ranges(inner, &[','])
+        .into_iter()
+        .filter_map(|(start, end)| {
+            let (start, end) = trimmed_byte_range(inner, start, end)?;
+            let expression = inner.get(start..end)?;
+            expression.contains("==").then(|| OnPredicateDecl {
+                owner_line,
+                expression: expression.to_owned(),
+                line: first.span.line,
+                span: source_span_for_line_range(
+                    first.span,
+                    inner_start + start,
+                    inner_start + end,
+                ),
+            })
         })
         .collect()
 }
@@ -2656,11 +2664,15 @@ fn parse_on_predicate_decl(
     if expression.is_empty() || !expression.contains("==") {
         return None;
     }
+    let last = tokens
+        .iter()
+        .rev()
+        .find(|token| !matches!(token.kind, TokenKind::Symbol(Symbol::Comma)))?;
     Some(OnPredicateDecl {
         owner_line,
         expression,
         line: first.span.line,
-        span: first.span,
+        span: span_covering_tokens(first, last),
     })
 }
 

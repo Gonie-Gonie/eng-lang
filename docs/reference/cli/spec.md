@@ -83,7 +83,7 @@ E-TABLE-PREDICATE-TYPE table filter predicate compares a schema column with an i
 E-TABLE-PREDICATE-VALUE table filter predicate contains an invalid Date or zoned DateTime value
 E-TABLE-PREDICATE-UNSUPPORTED table filter condition is outside the executable predicate grammar
 E-TABLE-JOIN-KEY-MISMATCH join key does not compare columns from the joined tables
-E-TABLE-SCHEMA-MISMATCH table join key columns have incompatible schema types
+E-TABLE-SCHEMA-MISMATCH table join key columns have incompatible schema types or units
 E-DATE-CALL-001       date constructor does not have exactly three Int arguments
 E-DATE-ARG-001        date constructor argument is not an Int literal, binding, or Args field
 E-DATE-VALUE-001      date constructor or runtime Args override is not a valid Gregorian date

@@ -1049,6 +1049,13 @@ require explicit `is [not] none`, and invalid temporal cells cannot match.
 Invalid quoted or resolved temporal operands fail checking with
 `E-TABLE-PREDICATE-VALUE` on the exact RHS and therefore do not produce a
 misleading successful transform with zero matched rows.
+Join key equality uses the same typed table values: numeric columns compare in
+canonical units, Bool cells compare normalized values, Date/DateTime cells
+compare valid dates or UTC instants, and missing cells never match. An executed
+join materializes an object-store table for downstream transforms. Left column
+names are preserved; unique right names are preserved; duplicate same-name
+equi-join keys are emitted once; and other right-side collisions use
+`<right_binding>_<column>` with a deterministic numeric suffix if needed.
 General table derived-value execution and fill transforms remain planned.
 
 ## Manual Checks

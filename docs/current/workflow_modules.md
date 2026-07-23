@@ -20,7 +20,8 @@ deterministic row-selection records in `typed_payload.table_selections[]`. Promo
 table filter/select/derive/sort/require_one/join operations now emit static
 `review_document.table_transforms[]` and runtime `typed_payload.table_transforms[]` records with predicates, join
 keys, matched pair counts, row counts, schema-typed and canonical-unit predicate
-comparison, explicit missing-value behavior, resolved predicate values, and
+comparison, typed canonical join equality, explicit missing-value behavior,
+resolved predicate values, materialized joined object-store tables, and
 `row_diagnostics[]`. Promoted
 `sample grid`, `sample random`, `sample lhs`, and DesignSample-style CSV tables
 now emit `typed_payload.sample_tables[]` with case ID, parameter range,
@@ -177,8 +178,9 @@ records selected row, selected value, filters, match count, and selection
 reason, `typed_payload.table_transforms[]` records filter/select/derive/sort/require_one/join row
 counts, compiler-planned nested Boolean/Date/DateTime predicate evidence,
 compiler/runtime-shared temporal value validation with exact RHS diagnostics,
-selected columns, derived columns, sort keys, predicates, join keys, matched
-pair counts, row diagnostics, status, and reason,
+selected columns, derived columns, sort keys, predicates, typed/canonical join
+keys, matched pair counts, materialized joined tables consumable by later
+transforms, row diagnostics, status, and reason,
 `review_document.table_transforms[]` records the static transform contract and
 adds runtime input/output row counts, matched-row counts, status, and reason
 under `runtime_result` after execution,

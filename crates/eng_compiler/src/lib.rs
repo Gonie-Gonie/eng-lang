@@ -30111,6 +30111,86 @@ schema SensorData {
     }
 
     #[test]
+    fn accepts_compatible_unit_join_keys_and_resolves_joined_columns() {
+        let root = env::temp_dir().join(format!(
+            "englang-table-join-compatible-units-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("data")).expect("data dir");
+        fs::write(
+            root.join("data").join("loads.csv"),
+            "case_id,power,status\ncase_001,1,ready\n",
+        )
+        .expect("loads csv");
+        fs::write(
+            root.join("data").join("results.csv"),
+            "result_id,power,status,duration\nresult_001,1000,done,2\n",
+        )
+        .expect("results csv");
+        let source_path = root.join("main.eng");
+        fs::write(
+            &source_path,
+            concat!(
+                "schema LoadRow {\n",
+                "    case_id: String\n",
+                "    power: HeatRate [kW]\n",
+                "    status: String\n",
+                "}\n\n",
+                "schema ResultRow {\n",
+                "    result_id: String\n",
+                "    power: HeatRate [W]\n",
+                "    status: String\n",
+                "    duration: Duration [h]\n",
+                "}\n\n",
+                "loads = promote csv file(\"data/loads.csv\") as LoadRow\n",
+                "results = promote csv file(\"data/results.csv\") as ResultRow\n",
+                "joined = join loads with results\n",
+                "on { loads.power == results.power }\n",
+                "projected = select joined columns case_id, power, result_id, results_status, duration\n",
+                "derived = derive joined column duration_copy = duration\n",
+            ),
+        )
+        .expect("source");
+
+        let report = check_file(&source_path, &CheckOptions::default()).expect("check file");
+
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let projected = report
+            .semantic_program
+            .table_transforms
+            .iter()
+            .find(|transform| transform.binding == "projected")
+            .expect("projected transform");
+        assert_eq!(
+            projected
+                .selected_columns
+                .iter()
+                .map(|column| column.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "case_id",
+                "power",
+                "result_id",
+                "results_status",
+                "duration"
+            ]
+        );
+        assert!(projected
+            .selected_columns
+            .iter()
+            .all(|column| column.status == "accepted"));
+        let derived = report
+            .semantic_program
+            .table_transforms
+            .iter()
+            .find(|transform| transform.binding == "derived")
+            .expect("derived transform");
+        assert_eq!(derived.derived_columns[0].status, "accepted");
+        assert_eq!(derived.derived_columns[0].source_columns, ["duration"]);
+    }
+
+    #[test]
     fn records_sample_generation_specs() {
         let report = check_source(
             "samples.eng",
@@ -30592,10 +30672,17 @@ schema SensorData {
         let report = check_file(&source_path, &CheckOptions::default()).expect("check file");
 
         assert!(report.has_errors());
-        assert!(report
+        let diagnostic = report
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "E-TABLE-JOIN-KEY-MISMATCH"));
+            .find(|diagnostic| diagnostic.code == "E-TABLE-JOIN-KEY-MISMATCH")
+            .expect("join key mismatch diagnostic");
+        let source = fs::read_to_string(&source_path).expect("source text");
+        let span = diagnostic.source_span.expect("exact join expression span");
+        assert_eq!(
+            &source[span.start..span.end],
+            "samples.case_id == missing.case_id"
+        );
     }
 
     #[test]

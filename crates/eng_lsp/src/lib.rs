@@ -20888,6 +20888,70 @@ predict_alias_value = predict(signal)
     }
 
     #[test]
+    fn invalid_table_join_keys_use_compiler_owned_utf16_ranges() {
+        let root = std::env::temp_dir().join(format!(
+            "englang-lsp-table-join-ranges-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).expect("data dir");
+        std::fs::write(root.join("data").join("left.csv"), "id\ndemo\n").expect("left csv");
+        std::fs::write(root.join("data").join("right.csv"), "id\ntrue\n").expect("right csv");
+        let path = root.join("main.eng");
+        let source = concat!(
+            "schema LeftRow {\r\n",
+            "    id: String\r\n",
+            "}\r\n",
+            "schema RightRow {\r\n",
+            "    id: Bool\r\n",
+            "}\r\n",
+            "left = promote csv file(\"data/left.csv\") as LeftRow\r\n",
+            "right = promote csv file(\"data/right.csv\") as RightRow\r\n",
+            "joined = join left with right\r\n",
+            "on {\r\n",
+            "    left.id == right.id\r\n",
+            "    left.id == \"🔧\"\r\n",
+            "}\r\n",
+        );
+        let snapshot = snapshot_for_source(&path, source);
+        let lines = source.lines().collect::<Vec<_>>();
+
+        for (code, line_text, expected) in [
+            (
+                "E-TABLE-SCHEMA-MISMATCH",
+                "    left.id == right.id",
+                "right.id",
+            ),
+            (
+                "E-TABLE-JOIN-KEY-MISMATCH",
+                "    left.id == \"🔧\"",
+                "left.id == \"🔧\"",
+            ),
+        ] {
+            let line_index = lines
+                .iter()
+                .position(|line| *line == line_text)
+                .expect("join diagnostic line");
+            let diagnostic = snapshot
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.line == line_index + 1 && diagnostic.code == code)
+                .unwrap_or_else(|| panic!("missing {code}: {:#?}", snapshot.diagnostics));
+            let byte_start = line_text.find(expected).expect("expected join range");
+            assert_eq!(
+                diagnostic.start_character,
+                utf16_len(&line_text[..byte_start]),
+                "{code} start"
+            );
+            assert_eq!(
+                diagnostic.end_character,
+                utf16_len(&line_text[..byte_start + expected.len()]),
+                "{code} end"
+            );
+        }
+    }
+
+    #[test]
     fn snapshot_marks_only_bounded_numeric_percentiles_as_timeseries_builtins() {
         let source = r#"signal = 1
 p05_value = p05(signal)

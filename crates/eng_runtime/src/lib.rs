@@ -24228,16 +24228,20 @@ print "mode={args.mode}"
         fs::create_dir_all(source_dir.join("data")).expect("source data dir");
         fs::write(
             source_dir.join("data").join("samples.csv"),
-            concat!("case_id,cooling_cop\n", "case_001,3.2\n", "case_002,3.4\n",),
+            concat!(
+                "case_id,label,cooling_cop\n",
+                "case_001,sample-a,3.2\n",
+                "case_002,sample-b,3.4\n",
+            ),
         )
         .expect("samples csv");
         fs::write(
             source_dir.join("data").join("results.csv"),
             concat!(
-                "case_id,unmet_hours\n",
-                "case_001,12\n",
-                "case_002,8\n",
-                "case_003,15\n",
+                "case_id,label,unmet_hours\n",
+                "case_001,result-a,12\n",
+                "case_002,result-b,8\n",
+                "case_003,result-c,15\n",
             ),
         )
         .expect("results csv");
@@ -24248,10 +24252,12 @@ print "mode={args.mode}"
             concat!(
                 "schema DesignSample {\n",
                 "    case_id: String\n",
+                "    label: String\n",
                 "    cooling_cop: Ratio [1]\n",
                 "}\n\n",
                 "schema SimulationResult {\n",
                 "    case_id: String\n",
+                "    label: String\n",
                 "    unmet_hours: Duration [h]\n",
                 "}\n\n",
                 "args {\n",
@@ -24264,8 +24270,10 @@ print "mode={args.mode}"
                 "on {\n",
                 "    samples.case_id == results.case_id\n",
                 "}\n",
+                "joined_plus = derive joined column unmet_hours_copy = unmet_hours\n",
                 "report {\n",
                 "    show joined\n",
+                "    show joined_plus\n",
                 "}\n",
             ),
             &build_root,
@@ -24295,6 +24303,58 @@ print "mode={args.mode}"
         assert!(output.review_json.contains("\"operation\": \"join\""));
         assert!(output.review_json.contains("\"join_keys\""));
         assert!(output.review_json.contains("\"row_diagnostics\""));
+        let result: Value = serde_json::from_str(&output.result_json).expect("result json");
+        let joined = json_array_item_by_field(&result, "/object_store/objects", "name", "joined")
+            .expect("materialized joined object");
+        assert_eq!(joined.get("kind").and_then(Value::as_str), Some("table"));
+        assert_eq!(joined.get("row_count").and_then(Value::as_u64), Some(2));
+        let columns = joined
+            .get("columns")
+            .and_then(Value::as_array)
+            .expect("joined columns");
+        assert_eq!(
+            columns
+                .iter()
+                .filter_map(|column| column.get("name").and_then(Value::as_str))
+                .collect::<Vec<_>>(),
+            [
+                "case_id",
+                "label",
+                "cooling_cop",
+                "results_label",
+                "unmet_hours"
+            ]
+        );
+        let results_label = columns
+            .iter()
+            .find(|column| column.get("name").and_then(Value::as_str) == Some("results_label"))
+            .expect("renamed right-side collision");
+        assert_eq!(
+            results_label.get("values").and_then(Value::as_array),
+            Some(&vec![Value::from("result-a"), Value::from("result-b")])
+        );
+        assert!(columns.iter().all(|column| {
+            column.get("name").and_then(Value::as_str) != Some("results_case_id")
+        }));
+        let joined_plus =
+            json_array_item_by_field(&result, "/object_store/objects", "name", "joined_plus")
+                .expect("downstream derived joined object");
+        assert_eq!(
+            joined_plus.get("row_count").and_then(Value::as_u64),
+            Some(2)
+        );
+        let copied_values = joined_plus
+            .get("columns")
+            .and_then(Value::as_array)
+            .and_then(|columns| {
+                columns.iter().find(|column| {
+                    column.get("name").and_then(Value::as_str) == Some("unmet_hours_copy")
+                })
+            })
+            .and_then(|column| column.get("canonical_values"))
+            .and_then(Value::as_array)
+            .expect("derived joined values");
+        assert_eq!(copied_values, &vec![Value::from(43200), Value::from(28800)]);
         assert!(!virtual_path.exists());
     }
 

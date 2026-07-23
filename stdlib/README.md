@@ -36,7 +36,7 @@ is still future work.
 | `eng.process` | External process boundaries with args, env, cwd, timeout/retry, expected outputs, tool version, stdout/stderr hashes, and status. |
 | `eng.test` | Local assertions, golden checks, and test-result artifacts. |
 | `eng.artifact` | Generated artifact kinds, `write standard_text` table artifacts, hashes, manifests, and validation records. |
-| `eng.table` | Promoted table diagnostics and schema-aware filter/select/derive/sort/require_one/join transform records with row-level diagnostics. |
+| `eng.table` | Promoted table diagnostics and executable schema-aware filter/select/derive/sort/require_one/join transforms, including typed canonical join keys and materialized joined tables. |
 | `eng.sampling` | Deterministic grid/random/LHS sample generation, promoted sample-table metadata, parameter ranges, duplicate case IDs, seeds, row hashes, and row-value previews. |
 | `eng.case` | Native CaseTable/CaseOutput/CaseRunResult/CaseResultCollection stages, template and explicit sequential or bounded parallel calculation execution, verified local result-cache replay, manifests, diagnostics, and process-adapter enrichment. |
 | `eng.timeseries` | Axis, coverage, fill, quality, alignment/resampling, and integration metadata above core TimeSeries semantics. |
@@ -59,7 +59,7 @@ APIs unless a status document says so.
 | `eng.quality` | Supported narrow scope | Native `rmse(left, right)` for paired TimeSeries plus common quality result projection for validations, schema constraints, TimeSeries quality summaries, expectation suites, report-facing quality tables, and IDE quality inspection. |
 | `eng.template` | Supported narrow scope | Native text template rendering for generated inputs and adapter boundaries. |
 | `eng.db` | Supported SQLite write scope | Native SQLite append/upsert/replace writes for typed tables with schema metadata, DB manifests, hash before/after records, transaction status, and safe-profile rejection. |
-| `eng.table` | Planned broader APIs | Derived-value execution, fill operations, and richer schema-aware transforms. |
+| `eng.table` | Planned broader APIs | Broader derived expressions, fill operations, and richer schema-aware transforms. |
 | `eng.sampling` | Planned broader APIs | Additional design-of-experiments strategies and richer sample manifests. |
 | `eng.case` | Supported bounded native scope | Native template rendering and typed per-case calculations with explicit sequential or bounded parallel scheduling, deterministic worker slots, result/run manifests, calculation-hash/result-SHA resume, content-addressed local cache replay and repair, and fail/continue policy; automatic external-adapter dispatch remains planned. |
 | `eng.model` | Supported model-spec and predict-table scope | ModelSpec, FeatureSpec, TargetSpec, model-card, native prediction table, prediction-manifest, confidence, metric, residual, and hash review vocabulary. |

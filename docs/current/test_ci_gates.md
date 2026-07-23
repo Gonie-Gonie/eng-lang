@@ -152,7 +152,11 @@ syntax:
   Bool equality, numeric equality, quantity-unit conversion, missing-cell
   exclusion, bound Date values, invalid temporal-cell exclusion, invalid
   quoted and resolved temporal operands, exact RHS spans, and strict zoned
-  timestamp forms shared by compiler and runtime.
+  timestamp forms shared by compiler and runtime. Join regressions require
+  exact compiler-owned `on` ranges, compatible-unit numeric equality, Bool
+  normalization, UTC-equivalent DateTime equality, missing-key exclusion,
+  deterministic right-column collision names, materialized joined object-store
+  tables, and downstream derive execution.
 - Focused `native_date` compiler/runtime/LSP tests cover Gregorian leap
   rules, fast/explicit/`const`/alias typing, Date/DateTime Args normalization,
   Args override validation,

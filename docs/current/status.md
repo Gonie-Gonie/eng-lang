@@ -62,8 +62,10 @@ workflow, and covered by the breaking-change policy.
   row counts, compiler-planned nested predicate execution with schema-typed
   operands, canonical-unit numeric comparison, null-safe Bool/Date/DateTime
   behavior, compiler/runtime-shared temporal validation with exact RHS
-  diagnostics, selected columns, derived columns, sort keys, predicate evidence, join key
-  pair counts, and row-level diagnostics,
+  diagnostics, selected columns, derived columns, sort keys, predicate evidence,
+  typed canonical join-key comparison, content-hashed joined object-store
+  tables consumable by downstream transforms, join pair counts, and row-level
+  diagnostics,
   `typed_payload.timeseries_coverage[]` records for DateTime-indexed
   promoted-table coverage, native `method = interpolate` fill outputs plus
   explicit non-mutating `record_only` policies in

@@ -555,13 +555,24 @@ fn join_keys_for_owner(
             _ => None,
         })
         .map(|predicate| {
-            parse_join_key(
+            let key = parse_join_key(
                 &predicate.expression,
+                predicate.span,
                 predicate.line,
                 left_table,
                 right_table,
                 diagnostics,
-            )
+            );
+            validate_join_key_columns(
+                program,
+                transforms,
+                left_table,
+                right_table,
+                &key,
+                predicate.span,
+                diagnostics,
+            );
+            key
         })
         .collect::<Vec<_>>();
 
@@ -579,22 +590,12 @@ fn join_keys_for_owner(
         );
     }
 
-    for key in &keys {
-        validate_join_key_columns(
-            program,
-            transforms,
-            left_table,
-            right_table,
-            key,
-            diagnostics,
-        );
-    }
-
     keys
 }
 
 fn parse_join_key(
     expression: &str,
+    expression_span: SourceSpan,
     line: usize,
     left_table: &str,
     right_table: &str,
@@ -613,6 +614,7 @@ fn parse_join_key(
     let Some((left, right)) = expression.split_once("==") else {
         diagnostics.push(join_key_mismatch_diagnostic(
             line,
+            expression_span,
             expression,
             left_table,
             right_table,
@@ -622,6 +624,7 @@ fn parse_join_key(
     let Some((first_table, first_column)) = parse_qualified_column(left.trim()) else {
         diagnostics.push(join_key_mismatch_diagnostic(
             line,
+            expression_span,
             expression,
             left_table,
             right_table,
@@ -631,6 +634,7 @@ fn parse_join_key(
     let Some((second_table, second_column)) = parse_qualified_column(right.trim()) else {
         diagnostics.push(join_key_mismatch_diagnostic(
             line,
+            expression_span,
             expression,
             left_table,
             right_table,
@@ -661,6 +665,7 @@ fn parse_join_key(
     } else {
         diagnostics.push(join_key_mismatch_diagnostic(
             line,
+            expression_span,
             expression,
             left_table,
             right_table,
@@ -686,25 +691,31 @@ fn validate_join_key_columns(
     left_table: &str,
     right_table: &str,
     key: &TableJoinKeyInfo,
+    expression_span: SourceSpan,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     if key.status != "accepted" {
         return;
     }
+    let (left_span, right_span) = join_key_operand_spans(&key.expression, expression_span)
+        .unwrap_or((expression_span, expression_span));
     let left_column = schema_column_for_source(program, transforms, left_table, &key.left_column);
     if left_column.is_none()
         && !source_has_column(program, transforms, left_table, &key.left_column)
         && schema_name_for_source(program, transforms, left_table).is_some()
     {
-        diagnostics.push(Diagnostic::error(
-            "E-TABLE-UNKNOWN-COLUMN",
-            key.line,
-            &format!(
-                "Table `{left_table}` does not have join key column `{}`.",
-                key.left_column
-            ),
-            Some("Use a column declared in the promoted table schema."),
-        ));
+        diagnostics.push(
+            Diagnostic::error(
+                "E-TABLE-UNKNOWN-COLUMN",
+                key.line,
+                &format!(
+                    "Table `{left_table}` does not have join key column `{}`.",
+                    key.left_column
+                ),
+                Some("Use a column declared in the promoted table schema."),
+            )
+            .with_source_span(left_span),
+        );
     }
     let right_column =
         schema_column_for_source(program, transforms, right_table, &key.right_column);
@@ -712,34 +723,77 @@ fn validate_join_key_columns(
         && !source_has_column(program, transforms, right_table, &key.right_column)
         && schema_name_for_source(program, transforms, right_table).is_some()
     {
-        diagnostics.push(Diagnostic::error(
-            "E-TABLE-UNKNOWN-COLUMN",
-            key.line,
-            &format!(
-                "Table `{right_table}` does not have join key column `{}`.",
-                key.right_column
-            ),
-            Some("Use a column declared in the promoted table schema."),
-        ));
-    }
-    if let (Some(left_column), Some(right_column)) = (left_column, right_column) {
-        if left_column.type_name != right_column.type_name || left_column.unit != right_column.unit
-        {
-            diagnostics.push(Diagnostic::error(
-                "E-TABLE-SCHEMA-MISMATCH",
+        diagnostics.push(
+            Diagnostic::error(
+                "E-TABLE-UNKNOWN-COLUMN",
                 key.line,
                 &format!(
-                    "Join key `{left_table}.{}` and `{right_table}.{}` have incompatible schema types.",
-                    key.left_column, key.right_column
+                    "Table `{right_table}` does not have join key column `{}`.",
+                    key.right_column
                 ),
-                Some("Join columns should use the same schema type and unit."),
-            ));
+                Some("Use a column declared in the promoted table schema."),
+            )
+            .with_source_span(right_span),
+        );
+    }
+    if let (Some(left_column), Some(right_column)) = (left_column, right_column) {
+        if !join_schema_columns_compatible(left_column, right_column) {
+            diagnostics.push(
+                Diagnostic::error(
+                    "E-TABLE-SCHEMA-MISMATCH",
+                    key.line,
+                    &format!(
+                        "Join key `{left_table}.{}` and `{right_table}.{}` have incompatible schema types or units.",
+                        key.left_column, key.right_column
+                    ),
+                    Some(
+                        "Use the same schema type. Numeric join keys may use different compatible units and are compared in canonical units.",
+                    ),
+                )
+                .with_source_span(right_span),
+            );
         }
     }
 }
 
+fn join_schema_columns_compatible(left: &SchemaColumn, right: &SchemaColumn) -> bool {
+    if left.type_name != right.type_name {
+        return false;
+    }
+    if matches!(
+        left.type_name.as_str(),
+        "String" | "Bool" | "Date" | "DateTime"
+    ) {
+        return left.unit == right.unit;
+    }
+    left.unit
+        .as_deref()
+        .is_none_or(|unit| unit_compatible_with_quantity(&left.type_name, unit))
+        && right
+            .unit
+            .as_deref()
+            .is_none_or(|unit| unit_compatible_with_quantity(&right.type_name, unit))
+}
+
+fn join_key_operand_spans(
+    expression: &str,
+    expression_span: SourceSpan,
+) -> Option<(SourceSpan, SourceSpan)> {
+    let operator = expression.find("==")?;
+    let left = expression[..operator].trim();
+    let right = expression[operator + "==".len()..].trim();
+    let left =
+        predicate_relative_span(expression_span, predicate_subslice_range(expression, left)?)?;
+    let right = predicate_relative_span(
+        expression_span,
+        predicate_subslice_range(expression, right)?,
+    )?;
+    Some((left, right))
+}
+
 fn join_key_mismatch_diagnostic(
     line: usize,
+    source_span: SourceSpan,
     expression: &str,
     left_table: &str,
     right_table: &str,
@@ -752,6 +806,7 @@ fn join_key_mismatch_diagnostic(
         ),
         Some("Use `on { left.column == right.column }` with the tables named in the join."),
     )
+    .with_source_span(source_span)
 }
 
 fn parse_predicate(expression: &str, line: usize) -> TablePredicateInfo {
@@ -1717,16 +1772,146 @@ fn simple_column(value: &str) -> Option<String> {
     is_identifier(trimmed).then(|| trimmed.to_owned())
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct JoinedColumnOrigin {
+    output_name: String,
+    source_table: String,
+    source_column: String,
+}
+
+fn joined_output_columns(
+    program: &SemanticProgram,
+    transforms: &[TableTransformInfo],
+    transform: &TableTransformInfo,
+) -> Vec<JoinedColumnOrigin> {
+    let Some(right_table) = transform.secondary_table.as_deref() else {
+        return Vec::new();
+    };
+    let left_columns = source_column_names(program, transforms, &transform.source_table);
+    let right_columns = source_column_names(program, transforms, right_table);
+    let mut used = Vec::new();
+    let mut output = Vec::new();
+    for column in left_columns {
+        if used.iter().any(|name| name == &column) {
+            continue;
+        }
+        used.push(column.clone());
+        output.push(JoinedColumnOrigin {
+            output_name: column.clone(),
+            source_table: transform.source_table.clone(),
+            source_column: column,
+        });
+    }
+    for column in right_columns {
+        if transform.join_keys.iter().any(|key| {
+            key.status == "accepted" && key.left_column == column && key.right_column == column
+        }) {
+            continue;
+        }
+        let base = if used.iter().any(|name| name == &column) {
+            format!("{right_table}_{column}")
+        } else {
+            column.clone()
+        };
+        let output_name = unique_join_output_name(&base, &used);
+        used.push(output_name.clone());
+        output.push(JoinedColumnOrigin {
+            output_name,
+            source_table: right_table.to_owned(),
+            source_column: column,
+        });
+    }
+    output
+}
+
+fn unique_join_output_name(base: &str, used: &[String]) -> String {
+    if !used.iter().any(|name| name == base) {
+        return base.to_owned();
+    }
+    for suffix in 2usize.. {
+        let candidate = format!("{base}_{suffix}");
+        if !used.iter().any(|name| name == &candidate) {
+            return candidate;
+        }
+    }
+    unreachable!("an unused numeric join-column suffix always exists")
+}
+
+fn source_column_names(
+    program: &SemanticProgram,
+    transforms: &[TableTransformInfo],
+    table: &str,
+) -> Vec<String> {
+    if let Some(index) = transforms
+        .iter()
+        .position(|transform| transform.binding == table)
+    {
+        let transform = &transforms[index];
+        let prior = &transforms[..index];
+        return match transform.operation.as_str() {
+            "select" if !transform.selected_columns.is_empty() => transform
+                .selected_columns
+                .iter()
+                .filter(|column| column.status == "accepted")
+                .map(|column| column.name.clone())
+                .collect(),
+            "derive" => {
+                let mut columns = source_column_names(program, prior, &transform.source_table);
+                for derived in transform
+                    .derived_columns
+                    .iter()
+                    .filter(|column| column.status == "accepted")
+                {
+                    if !columns.iter().any(|column| column == &derived.name) {
+                        columns.push(derived.name.clone());
+                    }
+                }
+                columns
+            }
+            "join" => joined_output_columns(program, prior, transform)
+                .into_iter()
+                .map(|column| column.output_name)
+                .collect(),
+            _ => source_column_names(program, prior, &transform.source_table),
+        };
+    }
+
+    let Some(promotion) = program
+        .csv_promotions
+        .iter()
+        .find(|promotion| promotion.binding == table)
+    else {
+        return Vec::new();
+    };
+    program
+        .schemas
+        .iter()
+        .find(|schema| schema.name == promotion.schema_name)
+        .map(|schema| {
+            schema
+                .columns
+                .iter()
+                .filter(|column| {
+                    !optional_column_missing_from_source(program, transforms, table, column)
+                })
+                .map(|column| column.name.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn source_has_column(
     program: &SemanticProgram,
     transforms: &[TableTransformInfo],
     table: &str,
     column: &str,
 ) -> bool {
-    if let Some(transform) = transforms
+    if let Some(index) = transforms
         .iter()
-        .find(|transform| transform.binding == table)
+        .position(|transform| transform.binding == table)
     {
+        let transform = &transforms[index];
+        let prior = &transforms[..index];
         if transform.operation == "select" && !transform.selected_columns.is_empty() {
             return transform
                 .selected_columns
@@ -1739,6 +1924,13 @@ fn source_has_column(
             .any(|derived| derived.status == "accepted" && derived.name == column)
         {
             return true;
+        }
+        if transform.operation == "join" {
+            let columns = joined_output_columns(program, prior, transform);
+            return columns
+                .iter()
+                .any(|candidate| candidate.output_name == column)
+                || columns.is_empty() && transform.schema_name.is_none();
         }
     }
     schema_column_for_source(program, transforms, table, column).is_some()
@@ -1772,10 +1964,12 @@ fn schema_column_for_source<'a>(
     table: &str,
     column: &str,
 ) -> Option<&'a SchemaColumn> {
-    if let Some(transform) = transforms
+    if let Some(index) = transforms
         .iter()
-        .find(|transform| transform.binding == table)
+        .position(|transform| transform.binding == table)
     {
+        let transform = &transforms[index];
+        let prior = &transforms[..index];
         if transform.operation == "select"
             && !transform.selected_columns.is_empty()
             && !transform
@@ -1784,6 +1978,17 @@ fn schema_column_for_source<'a>(
                 .any(|selected| selected.status == "accepted" && selected.name == column)
         {
             return None;
+        }
+        if transform.operation == "join" {
+            let origin = joined_output_columns(program, prior, transform)
+                .into_iter()
+                .find(|candidate| candidate.output_name == column)?;
+            return schema_column_for_source(
+                program,
+                prior,
+                &origin.source_table,
+                &origin.source_column,
+            );
         }
     }
     let schema_name = schema_name_for_source(program, transforms, table)?;

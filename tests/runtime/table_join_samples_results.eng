@@ -19,7 +19,9 @@ joined = join samples with results
 on {
     samples.case_id == results.case_id
 }
+joined_with_copy = derive joined column unmet_hours_copy = unmet_hours
 
 report {
     show joined
+    show joined_with_copy
 }

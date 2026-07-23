@@ -485,6 +485,7 @@ joined = join samples with results
 on {
     samples.case_id == results.case_id
 }
+joined_with_copy = derive joined column unmet_hours_copy = unmet_hours
 ```
 
 `date(year, month, day)` is also a general value constructor, not table-only
@@ -548,6 +549,21 @@ match a temporal comparison. The compiler records the transform contract in
 Runtime artifacts record row counts, selected columns, derived columns, sort
 keys, predicate evidence, join key pair counts, and row diagnostics in
 `typed_payload.table_transforms[]`.
+
+Join keys must use the same schema type. Numeric keys may use different
+compatible units and compare in canonical units; Bool keys compare normalized
+Boolean values; Date and DateTime keys compare valid calendar values and UTC
+instants. Missing or invalid cells never match another missing or invalid cell.
+The compiler reports malformed keys on the exact `on` expression and type/unit
+mismatches on the exact right-hand column.
+
+An executed join also creates an object-store table that later `select`,
+`derive`, `sort`, or join operations can consume. Left-side column names are
+preserved. A right-side column with a unique name keeps that name, a same-name
+equi-join key is emitted once, and any other collision is renamed to
+`<right_binding>_<column>`; a numeric suffix is added only if that name is also
+occupied. The joined table records a content hash over both source hashes,
+join keys, output columns, and rows.
 
 Generate deterministic sample tables:
 

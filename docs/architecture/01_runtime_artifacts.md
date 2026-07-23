@@ -516,6 +516,11 @@ Compiler checking validates quoted temporal operands and resolved dynamic or
 bound `date(...)` values before this runtime path. Runtime imports the same
 exact Gregorian and zoned second-precision parser, so compiler and execution
 cannot interpret the same timestamp under different format rules.
+Join equality likewise consumes typed runtime columns rather than display
+strings: numeric values use canonical units, Bool values are normalized,
+temporal values use validated date/UTC ordering, and missing values do not
+match. The runtime materializes each join as a content-hashed table in the
+object store so later table transforms consume the joined rows and columns.
 
 `review.json` is produced by `eng check --review` and by saved `eng run`
 artifacts. The `plot_manifest` section declares the runtime plot manifest
