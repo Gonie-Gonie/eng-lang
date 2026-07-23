@@ -108,6 +108,7 @@ struct CheckView {
     status: String,
     semantic_tokens: Value,
     hovers: Value,
+    inlay_hints: Value,
     document_symbols: Value,
 }
 
@@ -1144,6 +1145,7 @@ fn ide_terminal(
                 status: "ok".to_owned(),
                 semantic_tokens: empty_semantic_tokens_view(),
                 hovers: empty_hovers_view(),
+                inlay_hints: empty_inlay_hints_view(),
                 document_symbols: empty_document_symbols_view(),
             },
             variables: Vec::new(),
@@ -1323,6 +1325,7 @@ impl RunView {
                 status: "ok".to_owned(),
                 semantic_tokens: empty_semantic_tokens_view(),
                 hovers: empty_hovers_view(),
+                inlay_hints: empty_inlay_hints_view(),
                 document_symbols: empty_document_symbols_view(),
             },
             variables: Vec::new(),
@@ -1541,13 +1544,15 @@ fn check_view_from_report(report: &CheckReport, source: Option<&str>) -> CheckVi
         .collect();
     let errors = report.diagnostic_count(Severity::Error);
     let warnings = report.diagnostic_count(Severity::Warning);
-    let (semantic_tokens, hovers, document_symbols) = editor_payload_view(report, source);
+    let (semantic_tokens, hovers, inlay_hints, document_symbols) =
+        editor_payload_view(report, source);
     CheckView {
         diagnostics,
         symbols,
         status: format!("{errors} error(s), {warnings} warning(s)"),
         semantic_tokens,
         hovers,
+        inlay_hints,
         document_symbols,
     }
 }
@@ -1615,11 +1620,12 @@ fn diagnostic_view_from_parts(
     }
 }
 
-fn editor_payload_view(report: &CheckReport, source: Option<&str>) -> (Value, Value, Value) {
+fn editor_payload_view(report: &CheckReport, source: Option<&str>) -> (Value, Value, Value, Value) {
     let Some(source) = source else {
         return (
             empty_semantic_tokens_view(),
             empty_hovers_view(),
+            empty_inlay_hints_view(),
             empty_document_symbols_view(),
         );
     };
@@ -1627,6 +1633,13 @@ fn editor_payload_view(report: &CheckReport, source: Option<&str>) -> (Value, Va
     (
         eng_lsp::semantic_tokens_json(&snapshot.semantic_tokens),
         Value::Array(snapshot.hovers.iter().map(eng_lsp::hover_json).collect()),
+        Value::Array(
+            snapshot
+                .inlay_hints
+                .iter()
+                .map(eng_lsp::inlay_hint_lsp_json)
+                .collect(),
+        ),
         eng_lsp::document_symbols_lsp_json(&snapshot.document_symbols),
     )
 }
@@ -1636,6 +1649,10 @@ fn empty_semantic_tokens_view() -> Value {
 }
 
 fn empty_hovers_view() -> Value {
+    Value::Array(Vec::new())
+}
+
+fn empty_inlay_hints_view() -> Value {
     Value::Array(Vec::new())
 }
 
@@ -3052,6 +3069,7 @@ fn terminal_command_error(command: &str) -> Option<CheckView> {
         status: "1 error(s), 0 warning(s)".to_owned(),
         semantic_tokens: empty_semantic_tokens_view(),
         hovers: empty_hovers_view(),
+        inlay_hints: empty_inlay_hints_view(),
         document_symbols: empty_document_symbols_view(),
     })
 }
@@ -3079,6 +3097,7 @@ fn terminal_unrecognized_command_error(command: &str, run_dir: &Path) -> Option<
         status: "1 error(s), 0 warning(s)".to_owned(),
         semantic_tokens: empty_semantic_tokens_view(),
         hovers: empty_hovers_view(),
+        inlay_hints: empty_inlay_hints_view(),
         document_symbols: empty_document_symbols_view(),
     })
 }
@@ -5106,6 +5125,9 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         r#"parts.push(`overlaps ${lineOverlaps.length}`)"#,
         "function renderSemanticOverlapSummary(overlaps)",
         "No overlapping semantic highlight ranges for the current check.",
+        "function renderInferredTypeHints(hints, current)",
+        "Inferred Types",
+        "state.check.inlayHints",
         "function goToDefinitionAtCaret()",
         "function showDocumentHighlightsAtCaret()",
         "function renderDocumentHighlightReferences()",
@@ -6345,6 +6367,14 @@ mod tests {
             .hovers
             .as_array()
             .is_some_and(|hovers| hovers.iter().any(|hover| hover["name"] == "Q_coil")));
+        assert!(check.inlay_hints.as_array().is_some_and(|hints| {
+            hints.iter().any(|hint| {
+                hint.pointer("/data/name") == Some(&json!("Q_coil"))
+                    && hint["label"]
+                        .as_str()
+                        .is_some_and(|label| label.contains("TimeSeries[Time] of HeatRate"))
+            })
+        }));
         let sensor_schema_line = source
             .lines()
             .position(|line| line.trim_start().starts_with("schema SensorData"))

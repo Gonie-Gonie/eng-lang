@@ -74,6 +74,8 @@ embedding compiler logic in JavaScript.
   `.eng` editor context menu, for checking the diagnostic source, code,
   severity, and exact range under the caret
 - hover from compiler review metadata
+- compiler-inferred type and engineering-unit inlay hints after unannotated
+  bindings, with an `englang.inlayHints.enabled` toggle
 - position-aware completion from compiler/editor metadata
 - compiler-derived signature help while typing local or statically imported
   user-function calls, zero-argument class-object method calls, and structured
@@ -179,7 +181,8 @@ Problems while typing. In `settings.json`, set:
 ```json
 {
   "englang.diagnosticsMode": "live",
-  "englang.liveDiagnosticsDelayMs": 350
+  "englang.liveDiagnosticsDelayMs": 350,
+  "englang.inlayHints.enabled": true
 }
 ```
 
@@ -262,7 +265,7 @@ englang.lspPath = C:\path\to\eng-lsp.exe
 The extension is a local editor client for the bundled EngLang tooling. It keeps
 one `eng-lsp --stdio` process running, synchronizes every open EngLang document,
 and uses standard LSP requests for live Problems, hover, completion, document
-symbols, workspace symbols, folding, semantic tokens, same-symbol highlights,
+symbols, workspace symbols, folding, inferred type/unit hints, semantic tokens, same-symbol highlights,
 source-backed standard-library and static-import definition, formatting,
 static-import-aware references, semantic rename, and
 quick fixes. The extension-only `englang/snapshot` request carries review and

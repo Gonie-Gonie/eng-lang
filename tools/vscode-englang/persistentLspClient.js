@@ -633,6 +633,7 @@ class PersistentLspClient {
         },
         textDocument: {
           publishDiagnostics: { versionSupport: true },
+          inlayHint: { dynamicRegistration: false },
           semanticTokens: {
             requests: { range: true, full: { delta: true } },
             tokenTypes: this.semanticTokenTypes,
@@ -860,6 +861,20 @@ function createPersistentLspRequests(options = {}) {
     );
   }
 
+  function inlayHintsForDocumentRange(document, range, context, cancellationToken) {
+    return callProtocol(
+      "inlay hint request",
+      () => client.requestDocument(
+        "textDocument/inlayHint",
+        document,
+        { range: lspRange(range) },
+        cancellationToken
+      ),
+      "inlayHintsForDocumentRange",
+      [document, range, context, cancellationToken]
+    );
+  }
+
   function semanticTokensForDocument(document, cancellationToken) {
     return callProtocol(
       "semantic token request",
@@ -977,6 +992,7 @@ function createPersistentLspRequests(options = {}) {
     codeActionsForDocumentSource: fallback.codeActionsForDocumentSource,
     hoverForPosition,
     signatureHelpForPosition,
+    inlayHintsForDocumentRange,
     semanticTokensForDocument,
     documentSymbolsForDocument,
     foldingRangesForDocument,

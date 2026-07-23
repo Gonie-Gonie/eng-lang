@@ -10,7 +10,7 @@ use eng_compiler::{
     CheckReport, ClassFieldInfo, ClassMethodInfo, CommandStyleInfo, Diagnostic,
     DomainTypeParameterInfo, FileOperationInfo, FunctionInfo, FunctionParamInfo,
     ImportSourceOverrides, ReviewValidationRecord, SemanticProgram, Severity, SourceSpan,
-    WithBlockInfo, WithOptionInfo, WriteInfo, DIMENSIONLESS_MATH_FUNCTIONS,
+    TypeInfoSource, WithBlockInfo, WithOptionInfo, WriteInfo, DIMENSIONLESS_MATH_FUNCTIONS,
     PERCENTILE_STATISTIC_PATTERN, UNCERTAINTY_ARGUMENT_ALIASES,
 };
 use serde_json::{json, Value};
@@ -24,6 +24,7 @@ pub struct LspSnapshot {
     pub validations: Vec<ReviewValidationRecord>,
     pub completions: Vec<LspCompletion>,
     pub hovers: Vec<LspHover>,
+    pub inlay_hints: Vec<LspInlayHint>,
     pub semantic_tokens: LspSemanticTokens,
     pub document_symbols: Vec<LspDocumentSymbol>,
     pub folding_ranges: Vec<LspFoldingRange>,
@@ -80,6 +81,15 @@ pub struct LspSignatureInformation {
 pub struct LspParameterInformation {
     pub label: String,
     pub documentation: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct LspInlayHint {
+    pub line: usize,
+    pub character: usize,
+    pub name: String,
+    pub label: String,
+    pub tooltip: String,
 }
 
 impl LspHover {
@@ -1333,11 +1343,73 @@ pub fn snapshot_from_report_with_source(report: &CheckReport, source: Option<&st
         validations: review_validation_records(report),
         completions: completion_items(report),
         hovers,
+        inlay_hints: source
+            .map(|source| inferred_type_inlay_hints(report, source))
+            .unwrap_or_default(),
         semantic_tokens,
         document_symbols: source
             .map(|source| document_symbols(report, source))
             .unwrap_or_default(),
         folding_ranges: source.map(folding_ranges).unwrap_or_default(),
+    }
+}
+
+fn inferred_type_inlay_hints(report: &CheckReport, source: &str) -> Vec<LspInlayHint> {
+    let lines = source_lines(source);
+    let mut hints = report
+        .semantic_program
+        .type_infos
+        .iter()
+        .filter(|info| info.source == TypeInfoSource::Inferred && info.span.is_root_source())
+        .filter_map(|info| {
+            let annotation = inferred_type_annotation(&info.quantity_kind, &info.display_unit)?;
+            let line = info.span.line.checked_sub(1)?;
+            let source_line = lines.get(line).copied()?;
+            let byte_start = info.span.column.checked_sub(1)?;
+            let byte_length = info.span.end.checked_sub(info.span.start)?;
+            let byte_end = byte_start.checked_add(byte_length)?;
+            if source_line.get(byte_start..byte_end)? != info.name {
+                return None;
+            }
+            Some(LspInlayHint {
+                line,
+                character: utf16_len(&source_line[..byte_end]),
+                name: info.name.clone(),
+                label: format!(": {annotation}"),
+                tooltip: format!("`{}` is inferred as `{annotation}`.", info.name),
+            })
+        })
+        .collect::<Vec<_>>();
+    hints.sort();
+    hints.dedup();
+    hints
+}
+
+fn inferred_type_annotation(quantity_kind: &str, display_unit: &str) -> Option<String> {
+    let quantity_kind = quantity_kind.trim();
+    if quantity_kind.is_empty()
+        || quantity_kind == "-"
+        || matches!(
+            quantity_kind.to_ascii_lowercase().as_str(),
+            "unknown" | "unresolved"
+        )
+    {
+        return None;
+    }
+    let display_unit = display_unit.trim();
+    let registered_quantity = all_quantity_completions().iter().any(|completion| {
+        quantity_kind == completion.quantity_kind
+            || quantity_kind.ends_with(&format!(" of {}", completion.quantity_kind))
+            || quantity_kind.ends_with(&format!("[{}]", completion.quantity_kind))
+    });
+    if registered_quantity
+        && !display_unit.is_empty()
+        && display_unit != "-"
+        && !display_unit.eq_ignore_ascii_case("unknown")
+    {
+        Some(format!("{quantity_kind} [{display_unit}]"))
+    } else {
+        Some(quantity_kind.to_owned())
     }
 }
 
@@ -2084,6 +2156,7 @@ pub fn snapshot_json(snapshot: &LspSnapshot) -> Value {
         "validations": snapshot.validations.iter().map(ReviewValidationRecord::to_json_value).collect::<Vec<_>>(),
         "completions": snapshot.completions.iter().map(completion_json).collect::<Vec<_>>(),
         "hovers": snapshot.hovers.iter().map(hover_json).collect::<Vec<_>>(),
+        "inlay_hints": snapshot.inlay_hints.iter().map(inlay_hint_lsp_json).collect::<Vec<_>>(),
         "semantic_tokens": semantic_tokens_json(&snapshot.semantic_tokens),
         "document_symbols": snapshot.document_symbols.iter().map(document_symbol_json).collect::<Vec<_>>(),
         "folding_ranges": snapshot.folding_ranges.iter().map(folding_range_json).collect::<Vec<_>>(),
@@ -9629,6 +9702,26 @@ pub fn signature_help_lsp_json(help: &LspSignatureHelp) -> Value {
     })
 }
 
+pub fn inlay_hint_lsp_json(hint: &LspInlayHint) -> Value {
+    json!({
+        "position": {
+            "line": hint.line,
+            "character": hint.character,
+        },
+        "label": hint.label,
+        "kind": 1,
+        "tooltip": {
+            "kind": "markdown",
+            "value": hint.tooltip,
+        },
+        "paddingLeft": false,
+        "paddingRight": false,
+        "data": {
+            "name": hint.name,
+        },
+    })
+}
+
 fn hover_kind_label(kind: &str) -> String {
     match kind.trim() {
         "variable" => "Variable".to_owned(),
@@ -12967,6 +13060,53 @@ mod tests {
         let start = utf16_offset_to_byte(line, symbol.selection_character)?;
         let end = utf16_offset_to_byte(line, symbol.selection_end_character)?;
         (start < end).then(|| &line[start..end])
+    }
+
+    #[test]
+    fn snapshot_exposes_inferred_type_hints_at_compiler_owned_name_ends() {
+        let source = concat!(
+            "length = 2 m\r\n",
+            "explicit_length: Length [cm] = length\r\n",
+            "class Zone {\r\n",
+            "    name: String\r\n",
+            "}\r\n",
+            "office = Zone {\r\n",
+            "    name = \"😀\"\r\n",
+            "}\r\n",
+            "label = office.name\r\n",
+            "unresolved = missing_name\r\n",
+        );
+        let snapshot = snapshot_for_source(Path::new("inferred_hints.eng"), source);
+
+        assert_eq!(
+            snapshot.inlay_hints,
+            vec![
+                LspInlayHint {
+                    line: 0,
+                    character: "length".encode_utf16().count(),
+                    name: "length".to_owned(),
+                    label: ": Length [m]".to_owned(),
+                    tooltip: "`length` is inferred as `Length [m]`.".to_owned(),
+                },
+                LspInlayHint {
+                    line: 8,
+                    character: "label".encode_utf16().count(),
+                    name: "label".to_owned(),
+                    label: ": String".to_owned(),
+                    tooltip: "`label` is inferred as `String`.".to_owned(),
+                },
+            ]
+        );
+        assert!(snapshot
+            .inlay_hints
+            .iter()
+            .all(|hint| hint.line != 1 && hint.line != 9));
+        let json = snapshot_json(&snapshot);
+        assert_eq!(json["inlay_hints"][0]["kind"], 1);
+        assert_eq!(
+            json["inlay_hints"][0]["position"],
+            json!({ "line": 0, "character": 6 })
+        );
     }
 
     #[test]

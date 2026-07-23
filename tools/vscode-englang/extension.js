@@ -20,6 +20,7 @@ const { EngCodeActionProvider } = require("./codeActionProvider");
 const { EngFoldingRangeProvider } = require("./foldingRangeProvider");
 const { EngFormattingProvider } = require("./formattingProvider");
 const { EngHoverProvider } = require("./hoverProvider");
+const { EngInlayHintsProvider } = require("./inlayHintsProvider");
 const {
   EngDefinitionProvider,
   EngDocumentHighlightProvider,
@@ -181,6 +182,10 @@ function activate(context) {
     semanticTokenTypes: SEMANTIC_TOKEN_TYPES,
     semanticTokenModifiers: SEMANTIC_TOKEN_MODIFIERS
   });
+  const inlayHintsProvider = new EngInlayHintsProvider(context, {
+    isEngDocument,
+    inlayHintsForDocumentRange: lspRequests.inlayHintsForDocumentRange
+  });
   const formattingProvider = new EngFormattingProvider(context, {
     isEngDocument,
     formatDocumentSource: lspRequests.formatDocumentSource,
@@ -280,6 +285,7 @@ function activate(context) {
     try {
       await languageClient.restart(document);
       semanticTokensProvider.refresh();
+      inlayHintsProvider.refresh();
       updateDiagnosticsStatusBar(document);
       vscode.window.showInformationMessage("EngLang live editor restarted.");
     } catch (error) {
@@ -357,6 +363,7 @@ function activate(context) {
     lspRequests.clearSnapshotCache(document);
     clearCachedWorkspaceEditorSnapshots(document);
     semanticTokensProvider.scheduleRefresh();
+    inlayHintsProvider.refresh();
     diagnosticController.scheduleWorkspaceFileChangedChecks(document);
   }
 
@@ -426,6 +433,7 @@ function activate(context) {
     diagnosticsStatusBar,
     diagnosticController,
     semanticTokensProvider,
+    inlayHintsProvider,
     engSourceWatcher,
     languageClient,
     diagnosticsSubscription,
@@ -443,6 +451,7 @@ function activate(context) {
       runLanguageClientOperation("document change", languageClient.changeDocument(event.document));
       clearCachedWorkspaceEditorSnapshots(event.document);
       semanticTokensProvider.scheduleRefresh();
+      inlayHintsProvider.refresh();
       diagnosticController.scheduleWorkspaceChangedChecks(event.document);
       updateDiagnosticsStatusBarForDocument(event.document);
     }),
@@ -489,6 +498,9 @@ function activate(context) {
         semanticTokensProvider.refresh();
         decorationController.refreshVisibleSemanticSymbolDecorations();
       }
+      if (event.affectsConfiguration("englang.inlayHints.enabled")) {
+        inlayHintsProvider.refresh();
+      }
       updateDiagnosticsStatusBar();
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
@@ -496,6 +508,7 @@ function activate(context) {
         "workspace-folder restart",
         languageClient.restart(vscode.window.activeTextEditor?.document)
       );
+      inlayHintsProvider.refresh();
     }),
     vscode.workspace.onDidCloseTextDocument((document) => {
       runLanguageClientOperation("document close", languageClient.closeDocument(document));
@@ -505,6 +518,7 @@ function activate(context) {
       diagnostics.delete(document.uri);
       clearCachedWorkspaceEditorSnapshots(document);
       semanticTokensProvider.scheduleRefresh();
+      inlayHintsProvider.refresh();
       diagnosticController.scheduleWorkspaceChangedChecks(document, false);
       updateDiagnosticsStatusBar();
     }),
@@ -586,6 +600,10 @@ function activate(context) {
       }),
       "(",
       ","
+    ),
+    vscode.languages.registerInlayHintsProvider(
+      LANGUAGE_ID,
+      inlayHintsProvider
     ),
     vscode.languages.registerCompletionItemProvider(
       LANGUAGE_ID,

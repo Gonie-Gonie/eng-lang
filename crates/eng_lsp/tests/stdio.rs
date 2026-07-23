@@ -86,6 +86,10 @@ fn stdio_server_round_trips_core_lsp_requests() {
         json!([","])
     );
     assert_eq!(
+        initialize["result"]["capabilities"]["inlayHintProvider"],
+        true
+    );
+    assert_eq!(
         initialize["result"]["capabilities"]["definitionProvider"],
         true
     );
@@ -188,6 +192,42 @@ fn stdio_server_round_trips_core_lsp_requests() {
     assert!(snapshot["result"]["semantic_tokens"]["tokens"]
         .as_array()
         .is_some_and(|tokens| !tokens.is_empty()));
+    assert!(snapshot["result"]["inlay_hints"]
+        .as_array()
+        .is_some_and(|hints| !hints.is_empty()));
+
+    write_message(
+        &mut stdin,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 102,
+            "method": "textDocument/inlayHint",
+            "params": {
+                "textDocument": { "uri": uri },
+                "range": {
+                    "start": { "line": q_coil_line, "character": 0 },
+                    "end": { "line": q_coil_line + 1, "character": 0 }
+                }
+            }
+        }),
+    );
+    let inlay_hints = read_message(&mut stdout);
+    assert_eq!(inlay_hints["id"], 102);
+    let q_coil_hint = inlay_hints["result"]
+        .as_array()
+        .and_then(|hints| {
+            hints
+                .iter()
+                .find(|hint| hint["position"]["line"] == q_coil_line)
+        })
+        .expect("Q_coil range should return one inferred type hint");
+    assert_eq!(
+        q_coil_hint["position"]["character"],
+        q_coil_definition_char + "Q_coil".len()
+    );
+    assert!(q_coil_hint["label"]
+        .as_str()
+        .is_some_and(|label| label.starts_with(": TimeSeries[Time] of HeatRate [")));
 
     write_message(
         &mut stdin,

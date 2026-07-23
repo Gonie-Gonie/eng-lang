@@ -670,6 +670,12 @@ warnings select the fill expression. Missing run-case results emit one Problems
 entry. The global 157-file diagnostic audit rejects any range that would need
 LSP text inference; its fallback count is zero.
 
+Inlay hints are a separate compiler-owned projection, not semantic tokens or
+TextMate scopes. Only inferred declaration name spans owned by the current root
+source produce hints; explicit annotations, unresolved types, and imported
+spans are omitted. Both VS Code and the native IDE consume the same UTF-16
+position, type/unit label, and binding name payload.
+
 Lexical numbers require identifier boundaries and consume a valid decimal
 exponent as part of the same token. Names and literals such as `p95`, `rk4`,
 `expected_sha256`, and `case_001` therefore do not acquire nested number colors.

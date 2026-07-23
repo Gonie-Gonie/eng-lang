@@ -8,7 +8,7 @@ This page documents two maintainer JSON surfaces:
 - `eng-lsp.exe --snapshot <file.eng>` emits live document data for editor, IDE,
   and automated smoke-test consumers that need compiler diagnostics,
   evaluated validation metadata, completion metadata, hover metadata, semantic
-  highlighting data, document symbols, and folding ranges without starting a
+  highlighting data, inferred type/unit hints, document symbols, and folding ranges without starting a
   long-lived editor session.
 - `eng-lsp.exe --editor-metadata` emits the static editor catalog used by the VS
   Code extension, grammar smoke checks, and native IDE bootstrap contracts.
@@ -47,6 +47,7 @@ it has a clear compatibility rule so tools can be built against it safely:
   "validations": [],
   "completions": [],
   "hovers": [],
+  "inlay_hints": [],
   "semantic_tokens": {
     "legend": {
       "token_types": [],
@@ -59,7 +60,7 @@ it has a clear compatibility rule so tools can be built against it safely:
 }
 ```
 
-`diagnostics`, `validations`, `completions`, `hovers`, `document_symbols`, and
+`diagnostics`, `validations`, `completions`, `hovers`, `inlay_hints`, `document_symbols`, and
 `folding_ranges` are always arrays. `semantic_tokens` always has a legend and a
 token array. These arrays may be empty when the source legitimately has no
 diagnostics or no semantic metadata.
@@ -411,6 +412,22 @@ function-local symbols from importable or top-level bindings.
 `where_local` hovers expose owner-local `where { ... }` bindings as
 `where.<name>` with inferred quantity/unit, owner line, expression, and status.
 
+## Inferred Type Hints
+
+`inlay_hints` contains LSP `InlayHint` objects for unannotated bindings whose
+type was inferred by the compiler. Each hint is anchored after the exact
+compiler-owned declaration name, uses zero-based UTF-16 `position` coordinates,
+has `kind: 1` (`Type`), and labels quantities in source form such as
+`: HeatRate [kW]` or `: TimeSeries[Time] of HeatRate [W]`. Primitive values use
+labels such as `: String` without an artificial `[unknown]` unit.
+
+Explicit and `const` declarations already show their annotation in source and
+do not receive a duplicate hint. Unresolved types, imported-source spans, and
+name spans that cannot be verified against the root buffer are omitted. The
+`data.name` field lets the native IDE show the same compiler payload in its
+Highlights inspector. Persistent clients request a visible subset through
+`textDocument/inlayHint`; the server advertises `inlayHintProvider: true`.
+
 ## Semantic Tokens
 
 Semantic token output mirrors the stdio LSP legend used by the VS Code
@@ -639,7 +656,7 @@ Use the stdio LSP server for:
 - unsaved-buffer diagnostics, hover, completion, quick fixes, and formatting
 - go-to-definition for current-file, unsaved-aware static-import, and bundled
   stdlib symbols
-- document symbols, workspace symbols, folding ranges, and semantic tokens
+- document symbols, workspace symbols, folding ranges, inferred type hints, and semantic tokens
 - same-symbol document highlights and static-import-aware Find All References
 - safe current-file and static-import-aware workspace rename
 
@@ -649,7 +666,8 @@ workspace folder, sends full-text `didOpen`/`didSave`, incremental UTF-16 range
 `didChange`, and `didClose` notifications, consumes versioned
 `publishDiagnostics`, and sends
 `$/cancelRequest` when VS Code cancels a provider request. Semantic highlighting
-uses `textDocument/semanticTokens/full` directly. The extension-only
+uses `textDocument/semanticTokens/full` directly, and inferred annotations use
+`textDocument/inlayHint` with the requested visible range. The extension-only
 `englang/snapshot` request returns `eng-lsp-snapshot-v1` review and decoration
 metadata for an already-open document over the same stdio connection; it is
 advertised as `capabilities.experimental.englangSnapshotProvider`. A

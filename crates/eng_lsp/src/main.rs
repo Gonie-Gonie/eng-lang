@@ -21,9 +21,9 @@ use eng_lsp::{
     completion_items_at, completion_items_for_path_position, completion_items_for_source_position,
     completion_items_for_source_position_with_import_overrides, completion_json, diagnostic_json,
     document_symbols_lsp_json, editor_metadata_json, editor_syntax_catalog_json,
-    folding_ranges_lsp_json, hover_json, semantic_legend, semantic_tokens_lsp_data,
-    semantic_tokens_lsp_json, signature_help_at, signature_help_lsp_json, snapshot_for_path,
-    snapshot_for_source, snapshot_for_source_with_import_overrides,
+    folding_ranges_lsp_json, hover_json, inlay_hint_lsp_json, semantic_legend,
+    semantic_tokens_lsp_data, semantic_tokens_lsp_json, signature_help_at, signature_help_lsp_json,
+    snapshot_for_path, snapshot_for_source, snapshot_for_source_with_import_overrides,
     snapshot_from_report_with_source, workflow_option_label_exists, LSP_SNAPSHOT_FORMAT,
 };
 use serde_json::{json, Value};
@@ -1755,6 +1755,7 @@ fn run_lsp() -> io::Result<()> {
                                     "triggerCharacters": ["(", ","],
                                     "retriggerCharacters": [","]
                                 },
+                                "inlayHintProvider": true,
                                 "codeActionProvider": {
                                     "codeActionKinds": ["quickfix"],
                                     "resolveProvider": false
@@ -1870,6 +1871,14 @@ fn run_lsp() -> io::Result<()> {
                 write_request_response(
                     &mut output,
                     json!({ "jsonrpc": "2.0", "id": id, "result": hover }),
+                    cancellation.as_ref(),
+                )?;
+            }
+            "textDocument/inlayHint" => {
+                let hints = inlay_hints_for_request(&request, &documents);
+                write_request_response(
+                    &mut output,
+                    json!({ "jsonrpc": "2.0", "id": id, "result": hints }),
                     cancellation.as_ref(),
                 )?;
             }
@@ -2190,6 +2199,29 @@ fn semantic_tokens_for_request(
     documents: &Documents,
 ) -> Option<eng_lsp::LspSemanticTokens> {
     Some(snapshot_for_request(request, documents)?.semantic_tokens)
+}
+
+fn inlay_hints_for_request(request: &Value, documents: &Documents) -> Vec<Value> {
+    let Some(range) = request_range(request) else {
+        return Vec::new();
+    };
+    snapshot_for_request(request, documents)
+        .map(|snapshot| {
+            snapshot
+                .inlay_hints
+                .iter()
+                .filter(|hint| position_is_inside_range((hint.line, hint.character), range))
+                .map(inlay_hint_lsp_json)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn position_is_inside_range(
+    position: (usize, usize),
+    range: ((usize, usize), (usize, usize)),
+) -> bool {
+    position >= range.0 && position < range.1
 }
 
 fn semantic_token_data_for_request(request: &Value, documents: &Documents) -> Vec<usize> {

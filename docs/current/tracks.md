@@ -62,7 +62,7 @@ and next cleanup action.
 - Main internal: a dedicated advanced System panel for solver results,
   state-space operators, and equation dependencies; component/kernel inspector
   rows; editor metadata smoke checks; optional VS Code extension source; and a
-  compiler-owned typed call signature resolver shared by the native IDE and
+  compiler-owned inferred type/unit hint payload plus typed call signature resolver shared by the native IDE and
   VS Code for local/imported user functions, zero-argument class-object
   methods, and structured built-in API contracts. Dimensionless scalar math
   now shares one compiler contract for `DimensionlessNumber [1]` signatures,

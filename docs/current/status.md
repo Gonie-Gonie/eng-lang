@@ -189,7 +189,8 @@ review material. It is not a broad solver claim.
   embedded in larger suffix expressions, invalid
   function/schema bodies, and expired entries use full analysis.
 - Packaged editor-tooling binary plus an internal persistent VS Code stdio
-  client for document sync, diagnostics, semantic tokens, typed signature help
+  client for document sync, diagnostics, semantic tokens, inferred type/unit
+  inlay hints, typed signature help
   for user functions, zero-argument class-object methods, and compiler-owned
   built-in API contracts, and editor requests.
   Exact-source editor requests share one compiler report and lazy snapshot;

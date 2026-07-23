@@ -105,7 +105,9 @@ Editor
   buffer changes. Escape dismisses the popup. Command-style workflow verbs
   remain completion and diagnostic surfaces rather than fabricated function
   signatures. Checked files use role-aware colors for keywords, units,
-  quantities, workflow operations, and review-risk highlighting. As the buffer changes,
+  quantities, workflow operations, and review-risk highlighting. The Highlights
+  inspector also lists compiler-inferred binding types and engineering units at
+  their exact source locations. As the buffer changes,
   the editor keeps immediate shared syntax colors and automatically refreshes
   precise colors and Problems diagnostics from the unsaved buffer after a
   short typing pause. Live analysis resolves recursive static imports from
@@ -369,7 +371,9 @@ unsaved active buffer until the file is saved. Direct settings changes to
 diagnostics mode or Problems settings also refresh or clear the active EngLang editor.
 
 The extension shares the same checked-code diagnostics, hover, completion, and
-role-aware highlighting data as the native IDE. It also shows typed parameter
+role-aware highlighting data as the native IDE. Unannotated bindings receive
+compiler-owned type and unit hints after their names; set
+`"englang.inlayHints.enabled": false` to hide them. It also shows typed parameter
 help while entering local or statically imported user-function calls,
 zero-argument class-object method calls, and built-in calls such as
 `join(...)`, `date(...)`, `normal(...)`, `duration_above(...)`, and

@@ -104,6 +104,20 @@ function createLspRequests(options = {}) {
     });
   }
 
+  async function inlayHintsForDocumentRange(document, range, context, cancellationToken) {
+    if (!isEngDocument(document) || cancellationToken?.isCancellationRequested) {
+      return [];
+    }
+    const snapshot = await snapshotDocumentSource(document, context, cancellationToken);
+    if (!snapshot || cancellationToken?.isCancellationRequested) {
+      return [];
+    }
+    const hints = Array.isArray(snapshot.inlay_hints)
+      ? snapshot.inlay_hints
+      : (Array.isArray(snapshot.inlayHints) ? snapshot.inlayHints : []);
+    return hints.filter((hint) => lspPositionIsInsideRange(hint?.position, range));
+  }
+
   function snapshotCacheKey(document, root, openDocuments) {
     const states = openDocuments
       .map((candidate) => `${candidate.uri.toString()}@${candidate.version}:${candidate.isDirty ? 1 : 0}`)
@@ -562,6 +576,7 @@ function createLspRequests(options = {}) {
   return {
     clearSnapshotCache,
     snapshotDocumentSource,
+    inlayHintsForDocumentRange,
     workspaceSymbolsForQuery,
     completionSnapshotForPosition,
     definitionSnapshotForPosition,
@@ -574,6 +589,27 @@ function createLspRequests(options = {}) {
   };
 }
 
+function lspPositionIsInsideRange(position, range) {
+  const line = position?.line;
+  const character = position?.character;
+  if (!Number.isInteger(line) || !Number.isInteger(character) || line < 0 || character < 0) {
+    return false;
+  }
+  const start = range?.start;
+  const end = range?.end;
+  if (
+    !Number.isInteger(start?.line)
+    || !Number.isInteger(start?.character)
+    || !Number.isInteger(end?.line)
+    || !Number.isInteger(end?.character)
+  ) {
+    return false;
+  }
+  return (line > start.line || (line === start.line && character >= start.character))
+    && (line < end.line || (line === end.line && character < end.character));
+}
+
 module.exports = {
-  createLspRequests
+  createLspRequests,
+  lspPositionIsInsideRange
 };

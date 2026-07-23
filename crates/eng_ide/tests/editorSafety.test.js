@@ -3038,6 +3038,26 @@ function behaviorStatusLabelsDistinguishDeclarationAndExecution() {
   }
 }
 
+function inferredTypeHintsUseSharedCompilerPayload() {
+  const normalized = run(`normalizeCheck({
+    status: "ok",
+    inlay_hints: [{
+      position: { line: 3, character: 6 },
+      label: ": HeatRate [kW]",
+      data: { name: "Q_load" }
+    }]
+  })`);
+  assert.strictEqual(normalized.inlayHints.length, 1);
+  const html = run(`renderInferredTypeHints([{
+    position: { line: 3, character: 6 },
+    label: ": HeatRate [kW]",
+    data: { name: "Q_load" }
+  }], true)`);
+  assert.ok(html.includes("L4:C7"), html);
+  assert.ok(html.includes("Q_load"), html);
+  assert.ok(html.includes("HeatRate [kW]"), html);
+}
+
 function predictionPanelDistinguishesErrorEstimatesFromExternalConfidence() {
   const nativeSummary = run(`predictionEstimateSummary({
     error_estimate_column: "estimated_error",
@@ -3124,6 +3144,7 @@ async function main() {
   uncertaintyPanelDistinguishesPlansAndRuntimeResults();
   systemPanelSeparatesSolverReviewFromChecks();
   uncertaintyAliasLexicalFallbackUsesGeneratedCallContexts();
+  inferredTypeHintsUseSharedCompilerPayload();
   behaviorStatusLabelsDistinguishDeclarationAndExecution();
   predictionPanelDistinguishesErrorEstimatesFromExternalConfidence();
   process.stdout.write("Native IDE editor safety smoke passed.\n");

@@ -136,7 +136,7 @@ const state = {
   source: "",
   savedSource: "",
   dirty: false,
-  check: { diagnostics: [], symbols: [], status: "", semanticTokens: { legend: {}, tokens: [] }, hovers: [], documentSymbols: [] },
+  check: { diagnostics: [], symbols: [], status: "", semanticTokens: { legend: {}, tokens: [] }, hovers: [], inlayHints: [], documentSymbols: [] },
   highlightSource: null,
   documentHighlights: { path: "", source: "", items: [] },
   workspaceReferences: { path: "", source: "", documents: [], label: "", items: [], notice: "" },
@@ -655,6 +655,9 @@ function normalizeCheck(check) {
     symbols: Array.isArray(check?.symbols) ? check.symbols : [],
     status: check?.status || "",
     hovers: Array.isArray(check?.hovers) ? check.hovers : [],
+    inlayHints: Array.isArray(check?.inlayHints)
+      ? check.inlayHints
+      : (Array.isArray(check?.inlay_hints) ? check.inlay_hints : []),
     documentSymbols: Array.isArray(check?.documentSymbols)
       ? check.documentSymbols
       : (Array.isArray(check?.document_symbols) ? check.document_symbols : []),
@@ -3530,6 +3533,7 @@ function renderHighlightPanel() {
   const semantic = semanticTokenPayload();
   const legend = semantic.legend || {};
   const tokens = Array.isArray(semantic.tokens) ? semantic.tokens : [];
+  const inlayHints = arrayOrEmpty(state.check.inlayHints);
   const filteredTokens = filteredSemanticTokens(tokens);
   const typeCounts = countSemanticTokens(filteredTokens, (token) => token.type || "-");
   const modifierCounts = countSemanticTokens(filteredTokens.flatMap((token) => token.modifiers || []), (modifier) => modifier || "-");
@@ -3542,6 +3546,7 @@ function renderHighlightPanel() {
     <div class="panel-title compact">Highlights</div>
     <div class="badges">
       <span class="badge">Highlights ${tokens.length}</span>
+      <span class="badge">Type Hints ${inlayHints.length}</span>
       <span class="badge">Shown ${filteredTokens.length}</span>
       <span class="badge">Categories ${arrayOrEmpty(legend.token_types || legend.tokenTypes).length}</span>
       <span class="badge">Details ${arrayOrEmpty(legend.token_modifiers || legend.tokenModifiers).length}</span>
@@ -3561,6 +3566,8 @@ function renderHighlightPanel() {
       ${renderHighlightCoverageTable(coverageRows)}
       <div class="panel-title compact">Caret Highlight</div>
       <div id="caretHighlightSummary">${renderCaretHighlightSummary(caretToken, tokenCurrent)}</div>
+      <div class="panel-title compact">Inferred Types</div>
+      ${renderInferredTypeHints(inlayHints, tokenCurrent)}
       <div class="panel-title compact">Semantic References</div>
       ${renderDocumentHighlightReferences()}
       <div class="panel-title compact">Categories</div>
@@ -3575,6 +3582,34 @@ function renderHighlightPanel() {
       ${renderSemanticTokenRows(filteredTokens, Boolean(state.highlightTokenQuery.trim()))}
       ${advancedDataToggle("Advanced highlight data", semantic)}
     </div>
+  `;
+}
+
+function renderInferredTypeHints(hints, current) {
+  if (!current) {
+    return `<div class="empty-state">${escapeHtml(state.check.status === "checking" ? "Analyzing current buffer..." : "Type hint data unavailable.")}</div>`;
+  }
+  const rows = arrayOrEmpty(hints).slice(0, 120).map((hint) => {
+    const line = Number(hint?.position?.line);
+    const character = Number(hint?.position?.character);
+    if (!Number.isInteger(line) || !Number.isInteger(character) || line < 0 || character < 0) {
+      return "";
+    }
+    const name = hint?.data?.name || "-";
+    const label = String(hint?.label || "-").replace(/^:\s*/, "");
+    return `
+      <tr>
+        <td>${sourceLineButton({ line: line + 1, column: character + 1 })}</td>
+        <td><code>${escapeHtml(name)}</code></td>
+        <td><code>${escapeHtml(label)}</code></td>
+      </tr>
+    `;
+  }).filter(Boolean).join("");
+  return `
+    <table class="var-table inferred-type-hint-table">
+      <thead><tr><th>Location</th><th>Binding</th><th>Inferred Type</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="3" class="muted">No inferred type hints for the current check.</td></tr>`}</tbody>
+    </table>
   `;
 }
 

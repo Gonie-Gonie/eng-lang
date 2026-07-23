@@ -4304,6 +4304,7 @@ function Assert-VscodeExtensionContract {
     $DiagnosticsStatusPath = Join-Path $ExtensionRoot "diagnosticsStatus.js"
     $HoverProviderPath = Join-Path $ExtensionRoot "hoverProvider.js"
     $SignatureHelpProviderPath = Join-Path $ExtensionRoot "signatureHelpProvider.js"
+    $InlayHintsProviderPath = Join-Path $ExtensionRoot "inlayHintsProvider.js"
     $CodeActionProviderPath = Join-Path $ExtensionRoot "codeActionProvider.js"
     $FoldingRangeProviderPath = Join-Path $ExtensionRoot "foldingRangeProvider.js"
     $FormattingProviderPath = Join-Path $ExtensionRoot "formattingProvider.js"
@@ -4333,6 +4334,7 @@ function Assert-VscodeExtensionContract {
     $FormattingProviderTestPath = Join-Path $ExtensionRoot "test\formattingProvider.test.js"
     $HoverProviderTestPath = Join-Path $ExtensionRoot "test\hoverProvider.test.js"
     $SignatureHelpProviderTestPath = Join-Path $ExtensionRoot "test\signatureHelpProvider.test.js"
+    $InlayHintsProviderTestPath = Join-Path $ExtensionRoot "test\inlayHintsProvider.test.js"
     $DocumentHighlightsTestPath = Join-Path $ExtensionRoot "test\documentHighlights.test.js"
     $EditorRequestRaceTestPath = Join-Path $ExtensionRoot "test\editorRequestRace.test.js"
     $RenameTestPath = Join-Path $ExtensionRoot "test\rename.test.js"
@@ -4390,6 +4392,9 @@ function Assert-VscodeExtensionContract {
     }
     if (-not (Test-Path $SignatureHelpProviderPath)) {
         throw "missing VS Code signature help provider at $SignatureHelpProviderPath"
+    }
+    if (-not (Test-Path $InlayHintsProviderPath)) {
+        throw "missing VS Code inlay hints provider at $InlayHintsProviderPath"
     }
     if (-not (Test-Path $CodeActionProviderPath)) {
         throw "missing VS Code code action provider at $CodeActionProviderPath"
@@ -4477,6 +4482,9 @@ function Assert-VscodeExtensionContract {
     }
     if (-not (Test-Path $SignatureHelpProviderTestPath)) {
         throw "missing VS Code signature help provider smoke at $SignatureHelpProviderTestPath"
+    }
+    if (-not (Test-Path $InlayHintsProviderTestPath)) {
+        throw "missing VS Code inlay hints provider smoke at $InlayHintsProviderTestPath"
     }
     if (-not (Test-Path $DocumentHighlightsTestPath)) {
         throw "missing VS Code semantic document highlight smoke at $DocumentHighlightsTestPath"
@@ -5530,6 +5538,7 @@ function Assert-VscodeExtensionContract {
     $DiagnosticsStatusSource = Get-Content -LiteralPath $DiagnosticsStatusPath -Raw
     $HoverProviderSource = Get-Content -LiteralPath $HoverProviderPath -Raw
     $SignatureHelpProviderSource = Get-Content -LiteralPath $SignatureHelpProviderPath -Raw
+    $InlayHintsProviderSource = Get-Content -LiteralPath $InlayHintsProviderPath -Raw
     $CodeActionProviderSource = Get-Content -LiteralPath $CodeActionProviderPath -Raw
     $FoldingRangeProviderSource = Get-Content -LiteralPath $FoldingRangeProviderPath -Raw
     $FormattingProviderSource = Get-Content -LiteralPath $FormattingProviderPath -Raw
@@ -5552,6 +5561,7 @@ function Assert-VscodeExtensionContract {
     $EditorRequestRaceTestSource = Get-Content -LiteralPath $EditorRequestRaceTestPath -Raw
     $PersistentLspClientTestSource = Get-Content -LiteralPath $PersistentLspClientTestPath -Raw
     $SignatureHelpProviderTestSource = Get-Content -LiteralPath $SignatureHelpProviderTestPath -Raw
+    $InlayHintsProviderTestSource = Get-Content -LiteralPath $InlayHintsProviderTestPath -Raw
     $DiagnosticsSource = $ExtensionSource + "`n" + $DiagnosticsProviderSource + "`n" + $DiagnosticsStatusSource
     foreach ($RequiredStatusBarToken in @(
         "createStatusBarItem",
@@ -6247,6 +6257,7 @@ function Assert-VscodeExtensionContract {
         @{ Label = "completion"; Source = $CompletionProviderSource; MinimumVersionGuardCount = 1 },
         @{ Label = "hover"; Source = $HoverProviderSource; MinimumVersionGuardCount = 1 },
         @{ Label = "signature help"; Source = $SignatureHelpProviderSource; MinimumVersionGuardCount = 1 },
+        @{ Label = "inlay hints"; Source = $InlayHintsProviderSource; MinimumVersionGuardCount = 1 },
         @{ Label = "navigation"; Source = $NavigationProvidersSource; MinimumVersionGuardCount = 5 },
         @{ Label = "folding"; Source = $FoldingRangeProviderSource; MinimumVersionGuardCount = 1 },
         @{ Label = "semantic tokens"; Source = $SemanticTokensProviderSource; MinimumVersionGuardCount = 1 },
@@ -6359,6 +6370,24 @@ function Assert-VscodeExtensionContract {
     }
     if ($ExtensionSource.Contains("class EngSignatureHelpProvider") -or $ExtensionSource.Contains("function signatureHelpFromLsp")) {
         throw "VS Code extension must keep signature help conversion in signatureHelpProvider.js"
+    }
+    $InlayHintsSource = $ExtensionSource + "`n" + $InlayHintsProviderSource + "`n" + $LspRequestsSource + "`n" + $PersistentLspClientSource + "`n" + $InlayHintsProviderTestSource
+    foreach ($RequiredInlayHintToken in @(
+        'require("./inlayHintsProvider")',
+        "new EngInlayHintsProvider",
+        "registerInlayHintsProvider",
+        "async provideInlayHints",
+        "inlayHintsForDocumentRange",
+        '"textDocument/inlayHint"',
+        "inlayHintsFromLsp",
+        'get("inlayHints.enabled", true)'
+    )) {
+        if (-not $InlayHintsSource.Contains($RequiredInlayHintToken)) {
+            throw "VS Code extension missing inferred type inlay hint token $RequiredInlayHintToken"
+        }
+    }
+    if ($ExtensionSource.Contains("class EngInlayHintsProvider") -or $ExtensionSource.Contains("function inlayHintsFromLsp")) {
+        throw "VS Code extension must keep inlay hint conversion in inlayHintsProvider.js"
     }
     if (-not $ExtensionSource.Contains('require("./editorMetadata")') -or -not $ExtensionSource.Contains("loadEditorMetadata(__dirname)")) {
         throw "VS Code extension must load editor metadata through editorMetadata.js"
@@ -7286,6 +7315,17 @@ function Assert-VscodeExtensionContract {
             throw "eng-lsp missing signature help token $RequiredLspSignatureHelpToken"
         }
     }
+    foreach ($RequiredLspInlayHintToken in @(
+        '"inlayHintProvider"',
+        '"textDocument/inlayHint"',
+        "inlay_hints_for_request",
+        "inlay_hint_lsp_json",
+        "inferred_type_inlay_hints"
+    )) {
+        if (-not ($LspCliSource.Contains($RequiredLspInlayHintToken) -or $LspSource.Contains($RequiredLspInlayHintToken))) {
+            throw "eng-lsp missing inferred type inlay hint token $RequiredLspInlayHintToken"
+        }
+    }
     foreach ($RequiredLspWorkspaceEditorToken in @(
         "--workspace-snapshot-stdin",
         "--workspace-completion-stdin",
@@ -7906,6 +7946,7 @@ function Assert-VscodeExtensionContract {
         $FormattingProviderPath,
         $HoverProviderPath,
         $SignatureHelpProviderPath,
+        $InlayHintsProviderPath,
         $NavigationProvidersPath,
         $SemanticTokensProviderPath,
         $LspCodeActionsPath,
@@ -7931,6 +7972,7 @@ function Assert-VscodeExtensionContract {
         $FormattingProviderTestPath,
         $HoverProviderTestPath,
         $SignatureHelpProviderTestPath,
+        $InlayHintsProviderTestPath,
         $DocumentHighlightsTestPath,
         $EditorRequestRaceTestPath,
         $RenameTestPath,
@@ -7950,6 +7992,7 @@ function Assert-VscodeExtensionContract {
     Invoke-JavaScriptProgram -Path $FormattingProviderTestPath -Label "VS Code compiler-backed formatting provider smoke"
     Invoke-JavaScriptProgram -Path $HoverProviderTestPath -Label "VS Code semantic role hover smoke"
     Invoke-JavaScriptProgram -Path $SignatureHelpProviderTestPath -Label "VS Code signature help provider smoke"
+    Invoke-JavaScriptProgram -Path $InlayHintsProviderTestPath -Label "VS Code inferred type inlay hint smoke"
     Invoke-JavaScriptProgram -Path $DocumentHighlightsTestPath -Label "VS Code semantic document highlight smoke"
     Invoke-JavaScriptProgram -Path $EditorRequestRaceTestPath -Label "VS Code editor request race smoke"
     Invoke-JavaScriptProgram -Path $RenameTestPath -Label "VS Code semantic rename smoke"
@@ -10661,6 +10704,9 @@ function Invoke-PackageSmoke {
         if (-not (Test-Path (Join-Path $SmokeRoot "tools\vscode-englang\signatureHelpProvider.js"))) {
             throw "portable package did not include VS Code signature help provider"
         }
+        if (-not (Test-Path (Join-Path $SmokeRoot "tools\vscode-englang\inlayHintsProvider.js"))) {
+            throw "portable package did not include VS Code inlay hints provider"
+        }
         if (-not (Test-Path (Join-Path $SmokeRoot "tools\vscode-englang\codeActionProvider.js"))) {
             throw "portable package did not include VS Code code action provider"
         }
@@ -10708,6 +10754,9 @@ function Invoke-PackageSmoke {
         }
         if (-not (Test-Path (Join-Path $SmokeRoot "tools\vscode-englang\test\signatureHelpProvider.test.js"))) {
             throw "portable package did not include VS Code signature help provider smoke"
+        }
+        if (-not (Test-Path (Join-Path $SmokeRoot "tools\vscode-englang\test\inlayHintsProvider.test.js"))) {
+            throw "portable package did not include VS Code inlay hints provider smoke"
         }
         if (-not (Test-Path (Join-Path $SmokeRoot "tools\vscode-englang\artifactRegistry.js"))) {
             throw "portable package did not include VS Code artifact registry"

@@ -456,7 +456,8 @@ separate.
   The older fast-binding-only and explicit-declaration-only APIs are mode-limited
   compatibility wrappers over this engine; lazy shared editor snapshots,
   recursive import-dependent invalidation, a VS Code persistent stdio client
-  with document sync, direct protocol semantic tokens, and standard
+  with document sync, direct protocol semantic tokens, compiler-owned inferred
+  type/unit inlay hints, and standard
   `textDocument/signatureHelp` for local/imported user functions,
   zero-argument class-object methods, and compiler-owned built-in contracts
   covering path, date, network, TimeSeries/statistics, quality, uncertainty,

@@ -137,6 +137,7 @@ class FakeLspServer {
         this.respond(message.id, {
           capabilities: {
             experimental: { englangSnapshotProvider: true },
+            inlayHintProvider: true,
             semanticTokensProvider: { full: { delta: true }, range: true },
             textDocumentSync: { openClose: true, change: 2, save: { includeText: true } }
           }
@@ -181,10 +182,18 @@ class FakeLspServer {
           activeParameter: 1
         });
         break;
+      case "textDocument/inlayHint":
+        this.respond(message.id, [{
+          position: { line: 0, character: 5 },
+          label: ": DimensionlessNumber [1]",
+          kind: 1
+        }]);
+        break;
       case "englang/snapshot":
         this.respond(message.id, {
           format: "eng-lsp-snapshot-v1",
           diagnostics: [],
+          inlay_hints: [],
           semantic_tokens: { tokens: [] }
         });
         break;
@@ -355,6 +364,10 @@ async function main() {
   assert.strictEqual(spawnCalls[0].options.windowsHide, true);
   const initialized = servers[0].messages.find((message) => message.method === "initialize");
   assert.strictEqual(initialized.params.initializationOptions.diagnosticsDebounceMs, 125);
+  assert.strictEqual(
+    initialized.params.capabilities.textDocument.inlayHint.dynamicRegistration,
+    false
+  );
   assert.strictEqual(initialized.params.workspaceFolders[0].uri, workspaceFolder.uri.toString());
   assert.ok(servers[0].messages.some((message) => message.method === "initialized"));
   assert.ok(statuses.some((status) => status.state === "starting"));
@@ -388,6 +401,22 @@ async function main() {
     (message) => message.method === "textDocument/signatureHelp"
   );
   assert.deepStrictEqual(signatureRequest.params.position, { line: 0, character: 9 });
+  const inlayHints = await requests.inlayHintsForDocumentRange(
+    document,
+    {
+      start: { line: 0, character: 0 },
+      end: { line: 1, character: 0 }
+    },
+    {}
+  );
+  assert.strictEqual(inlayHints[0].label, ": DimensionlessNumber [1]");
+  const inlayRequest = servers[0].messages.find(
+    (message) => message.method === "textDocument/inlayHint"
+  );
+  assert.deepStrictEqual(inlayRequest.params.range, {
+    start: { line: 0, character: 0 },
+    end: { line: 1, character: 0 }
+  });
   const snapshot = await requests.snapshotDocumentSource(document, {});
   assert.strictEqual(snapshot.format, "eng-lsp-snapshot-v1");
   assert.deepStrictEqual(fallbackCalls, []);
