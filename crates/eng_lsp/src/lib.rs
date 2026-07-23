@@ -222,6 +222,7 @@ const COMPLETION_KEYWORDS: &[&str] = &[
     "column",
     "columns",
     "continue",
+    "continuous",
     "copy",
     "coverage",
     "csv",
@@ -235,6 +236,7 @@ const COMPLETION_KEYWORDS: &[&str] = &[
     "equation",
     "else",
     "evaluate",
+    "expect",
     "fail",
     "export",
     "false",
@@ -326,6 +328,7 @@ const COMPLETION_KEYWORDS: &[&str] = &[
     "standard_text",
     "state",
     "states",
+    "step",
     "struct",
     "summary",
     "summarize",
@@ -652,6 +655,7 @@ const EDITOR_REPORT_KEYWORDS: &[&str] = &[
 ];
 const EDITOR_VALIDATION_KEYWORDS: &[&str] = &[
     "validate",
+    "expect",
     "assert",
     "golden",
     "matches",
@@ -659,7 +663,9 @@ const EDITOR_VALIDATION_KEYWORDS: &[&str] = &[
     "constraints",
     "missing",
     "interpolate",
+    "continuous",
     "monotonic",
+    "step",
     "fill",
     "align",
     "resample",
@@ -3633,14 +3639,62 @@ fn semantic_tokens(report: &CheckReport, source: &str) -> LspSemanticTokens {
     }
 
     for suite in &program.expectation_suites {
-        builder.push_on_line(
-            suite.line,
-            &suite.binding,
+        builder.push_named_span(suite.span, "expect", "keyword", &["validation"]);
+        builder.push_atomic_named_span(
+            suite.target_span,
+            &suite.target,
             "variable",
-            &["declaration", "validation"],
+            &["readonly", "validation"],
         );
         for expectation in &suite.expectations {
-            builder.push_keywords_on_line(expectation.line, &["check"], &["validation"]);
+            builder.push_keywords_on_line(
+                expectation.line,
+                &[
+                    "is",
+                    "continuous",
+                    "with",
+                    "step",
+                    "monotonic",
+                    "between",
+                    "and",
+                ],
+                &["validation"],
+            );
+            let Some(plan) = expectation.execution_plan.as_ref() else {
+                continue;
+            };
+            builder.push_atomic_named_span(
+                plan.target_span(),
+                plan.target(),
+                "property",
+                &["validation"],
+            );
+            for value in [
+                plan.step(),
+                plan.lower_bound(),
+                plan.upper_bound(),
+                plan.threshold(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let (Some(unit), Some(unit_span)) = (&value.unit, value.unit_span) {
+                    builder.push_atomic_named_span(
+                        unit_span,
+                        unit,
+                        "type",
+                        &["unit", "validation"],
+                    );
+                }
+            }
+            if let (Some(operator), Some(operator_span)) = (plan.operator(), plan.operator_span()) {
+                builder.push_atomic_named_span(
+                    operator_span,
+                    operator.as_str(),
+                    "operator",
+                    &["validation"],
+                );
+            }
         }
     }
 
@@ -10432,6 +10486,7 @@ pub fn completion_items(report: &CheckReport) -> Vec<LspCompletion> {
         ("args block", "Root CLI argument block starter"),
         ("schema csv", "Typed CSV schema starter"),
         ("test block", "Unit-aware test block starter"),
+        ("expect table", "Native typed table expectation suite"),
         ("promote csv", "Typed CSV promotion starter"),
         ("plot line", "Line plot command starter"),
         ("log info", "Structured run log starter"),
@@ -12178,6 +12233,7 @@ fn is_starter_snippet_label(label: &str) -> bool {
             | "args block"
             | "schema csv"
             | "test block"
+            | "expect table"
             | "promote csv"
             | "plot line"
             | "log info"
@@ -12198,6 +12254,9 @@ fn completion_insert_for_label(label: &str) -> Option<&'static str> {
         "args block" => Some("args {\n    input: CsvFile = file(\"data/sensor.csv\")\n}"),
         "schema csv" => Some("schema Sensor {\n    time: DateTime [iso8601]\n}"),
         "test block" => Some("test \"summary values\" {\n    assert mean_Q > 0 kW\n}"),
+        "expect table" => Some(
+            "expect table {\n    time is continuous with { step = 1 h }\n    value between 0 kW and 10 kW\n}",
+        ),
         "promote csv" => Some("promote csv file(\"data/sensor.csv\") as SensorData"),
         "plot line" => {
             Some("report {\n    plot Q over Time\n    with {\n        unit y = kW\n        title = \"Series over time\"\n    }\n}")
@@ -12262,6 +12321,10 @@ fn completion_insert_snippet_for_label(label: &str) -> Option<String> {
         ),
         "test block" => Some(
             "test \"${1:summary values}\" {\n    assert ${2:mean_Q} > ${3:0 kW}\n    assert ${4:E_coil} == ${5:1.26 kWh} within ${6:0.02 kWh}\n    golden \"${7:summary.csv}\" matches file(\"${8:golden/summary.csv}\")\n}"
+                .to_owned(),
+        ),
+        "expect table" => Some(
+            "expect ${1:table} {\n    ${2:time} is continuous with { step = ${3:1 h} }\n    ${4:value} between ${5:0 kW} and ${6:10 kW}\n}"
                 .to_owned(),
         ),
         "promote csv" => Some(
@@ -15145,6 +15208,7 @@ print "done"
             ("args block", "snippet"),
             ("schema csv", "snippet"),
             ("test block", "snippet"),
+            ("expect table", "snippet"),
             ("promote csv", "snippet"),
             ("plot line", "snippet"),
             ("log info", "snippet"),
@@ -15200,6 +15264,15 @@ print "done"
         assert_eq!(
             schema_csv_completion["insert_snippet"],
             "schema ${1:Sensor} {\n    ${2:time}: DateTime [iso8601]\n    ${3:T_supply}: AbsoluteTemperature [degC]\n    ${4:heat}: HeatRate [kW]\n}"
+        );
+        let expect_table_completion = completions
+            .iter()
+            .find(|completion| completion["label"] == "expect table")
+            .expect("editor metadata should include table expectation completion");
+        assert_eq!(expect_table_completion["lsp_kind"], 15);
+        assert_eq!(
+            expect_table_completion["insert_snippet"],
+            "expect ${1:table} {\n    ${2:time} is continuous with { step = ${3:1 h} }\n    ${4:value} between ${5:0 kW} and ${6:10 kW}\n}"
         );
         let http_get_completion = completions
             .iter()
@@ -15970,7 +16043,7 @@ print "done"
             "    golden \"repeated.csv\" matches file(\"repeated.csv\")\r\n",
             "}\r\n",
             "expect response {\r\n",
-            "    repeated is unique\r\n",
+            "    repeated is monotonic\r\n",
             "}\r\n",
         );
         let snapshot = snapshot_for_source(Path::new("outline_exact_spans.eng"), source);
@@ -15991,7 +16064,7 @@ print "done"
             ),
             ("repeated.csv", "golden", "repeated.csv"),
             ("response.expectations", "expect response", "expect"),
-            ("repeated", "constraint", "repeated"),
+            ("repeated", "monotonic", "repeated"),
         ] {
             let symbol = symbols
                 .iter()
@@ -16564,6 +16637,7 @@ print "done"
         energy >= 0 degC
         energy between 2 kWh and 3.6 MJ
     }
+
 }
 "#;
         let snapshot = snapshot_for_source(Path::new("schema-constraint-errors.eng"), source);
@@ -16573,6 +16647,93 @@ print "done"
             ("E-SCHEMA-CONSTRAINT-002", "unknown_column"),
             ("E-SCHEMA-CONSTRAINT-004", "degC"),
             ("E-SCHEMA-CONSTRAINT-005", "2 kWh and 3.6 MJ"),
+        ] {
+            let diagnostic = snapshot
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.code == code)
+                .unwrap_or_else(|| panic!("missing {code}: {:?}", snapshot.diagnostics));
+            let line = source.lines().nth(diagnostic.line - 1).unwrap();
+            assert_eq!(
+                &line[diagnostic.start_character..diagnostic.end_character],
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn expectation_plans_color_targets_operators_and_units_from_exact_spans() {
+        let source = r#"schema Measurements {
+    time: DateTime index
+    energy: Energy [kWh]
+}
+rows = promote csv file("missing.csv") as Measurements
+expect rows {
+    time is continuous with { step = 60 min }
+    energy between 1 kWh and 3.6 MJ
+    energy >= 500 Wh
+}
+"#;
+        let snapshot = snapshot_for_source(Path::new("expectation-semantic-spans.eng"), source);
+        let lines = source.lines().collect::<Vec<_>>();
+        let token_at = |line_index: usize, label: &str, token_type: &str| {
+            let line = lines[line_index];
+            let byte_start = line.find(label).expect("semantic token source text");
+            snapshot.semantic_tokens.tokens.iter().find(|token| {
+                token.line == line_index
+                    && token.start == utf16_len(&line[..byte_start])
+                    && token.length == utf16_len(label)
+                    && token.token_type == token_type
+            })
+        };
+
+        let suite_target = token_at(5, "rows", "variable").expect("suite target token");
+        assert!(semantic_token_has_modifier(suite_target, "readonly"));
+        assert!(semantic_token_has_modifier(suite_target, "validation"));
+        let time = token_at(6, "time", "property").expect("continuous target token");
+        assert!(semantic_token_has_modifier(time, "validation"));
+        let step_unit = token_at(6, "min", "type").expect("step unit token");
+        assert!(semantic_token_has_modifier(step_unit, "unit"));
+        assert!(semantic_token_has_modifier(step_unit, "validation"));
+        let energy = token_at(7, "energy", "property").expect("between target token");
+        assert!(semantic_token_has_modifier(energy, "validation"));
+        for unit in ["kWh", "MJ"] {
+            let token = token_at(7, unit, "type").expect("between unit token");
+            assert!(semantic_token_has_modifier(token, "unit"));
+            assert!(semantic_token_has_modifier(token, "validation"));
+        }
+        let operator = token_at(8, ">=", "operator").expect("bound operator token");
+        assert!(semantic_token_has_modifier(operator, "validation"));
+        let threshold_unit = token_at(8, "Wh", "type").expect("threshold unit token");
+        assert!(semantic_token_has_modifier(threshold_unit, "unit"));
+        assert!(semantic_token_has_modifier(threshold_unit, "validation"));
+        assert_no_semantic_token_overlaps(&snapshot, "expectation-semantic-spans.eng");
+    }
+
+    #[test]
+    fn expectation_diagnostics_select_compiler_owned_source_terms() {
+        let source = r#"schema SensorData {
+    time: DateTime index
+    label: String
+    dry_bulb: AbsoluteTemperature [degC]
+}
+sensor = promote csv file("missing.csv") as SensorData
+expect sensor {
+    dry_bulb approximately 20 degC
+    missing_column < 1
+    label between 1 and 2
+    dry_bulb < 10 kg
+    dry_bulb between 300 K and 20 degC
+}
+"#;
+        let snapshot = snapshot_for_source(Path::new("expectation-diagnostic-spans.eng"), source);
+
+        for (code, expected) in [
+            ("E-EXPECT-001", "dry_bulb approximately 20 degC"),
+            ("E-EXPECT-002", "missing_column"),
+            ("E-EXPECT-003", "label"),
+            ("E-EXPECT-004", "kg"),
+            ("E-EXPECT-005", "300 K and 20 degC"),
         ] {
             let diagnostic = snapshot
                 .diagnostics

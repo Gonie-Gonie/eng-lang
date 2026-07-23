@@ -1465,15 +1465,49 @@
     },
     "expectation": {
       "type": "object",
-      "required": ["kind", "subject", "text", "matched_result", "status", "reason", "line"],
+      "required": ["kind", "subject", "text", "expected_step", "operator", "lower_bound", "upper_bound", "threshold", "matched_result", "status", "reason", "line"],
       "properties": {
-        "kind": { "type": "string" },
+        "kind": { "enum": ["continuous", "monotonic", "between", "bound"] },
         "subject": { "type": "string" },
         "text": { "type": "string" },
+        "expected_step": {
+          "anyOf": [
+            { "$ref": "#/$defs/expectationValue" },
+            { "type": "null" }
+          ]
+        },
+        "operator": { "enum": [">", ">=", "<", "<=", null] },
+        "lower_bound": {
+          "anyOf": [
+            { "$ref": "#/$defs/expectationValue" },
+            { "type": "null" }
+          ]
+        },
+        "upper_bound": {
+          "anyOf": [
+            { "$ref": "#/$defs/expectationValue" },
+            { "type": "null" }
+          ]
+        },
+        "threshold": {
+          "anyOf": [
+            { "$ref": "#/$defs/expectationValue" },
+            { "type": "null" }
+          ]
+        },
         "matched_result": { "type": ["string", "null"] },
         "status": { "enum": ["passed", "warning", "failed"] },
         "reason": { "type": "string" },
         "line": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "expectationValue": {
+      "type": "object",
+      "required": ["literal", "value", "unit"],
+      "properties": {
+        "literal": { "type": "string" },
+        "value": { "type": "number" },
+        "unit": { "type": ["string", "null"] }
       }
     },
     "qualityResult": {

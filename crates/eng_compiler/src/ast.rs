@@ -597,6 +597,7 @@ pub struct WithOptionDecl {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExpectationSuiteDecl {
     pub target: String,
+    pub target_span: SourceSpan,
     pub line: usize,
     pub span: SourceSpan,
 }
@@ -605,6 +606,7 @@ pub struct ExpectationSuiteDecl {
 pub struct ExpectationDecl {
     pub suite_line: Option<usize>,
     pub text: String,
+    pub text_span: SourceSpan,
     pub line: usize,
     pub span: SourceSpan,
 }

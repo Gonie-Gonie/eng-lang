@@ -445,6 +445,37 @@
       "blocks": {
         "patterns": [
           {
+            "name": "meta.block.expectation.englang",
+            "begin": "^\\s*(expect)\\s+([A-Za-z_][A-Za-z0-9_]*)(\\s*)(\\{)",
+            "beginCaptures": {
+              "1": { "name": "keyword.control.validation.englang" },
+              "2": { "name": "variable.other.reference.englang" },
+              "4": { "name": "punctuation.section.block.begin.englang" }
+            },
+            "end": "^\\s*(\\})",
+            "endCaptures": {
+              "1": { "name": "punctuation.section.block.end.englang" }
+            },
+            "patterns": [
+              { "include": "#comments" },
+              {
+                "match": "^\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s+(?:is\\b|between\\b|>=|<=|>|<))",
+                "captures": {
+                  "1": { "name": "variable.other.property.englang" }
+                }
+              },
+              {
+                "name": "keyword.control.validation.englang",
+                "match": "\\b(is|continuous|with|step|monotonic|between|and)\\b"
+              },
+              { "include": "#strings" },
+              { "include": "#units" },
+              { "include": "#numbers" },
+              { "include": "#operators" },
+              { "include": "#punctuation" }
+            ]
+          },
+          {
             "name": "meta.block.validation.englang",
             "match": "^\\s*(constraints|missing)(\\s*)(\\{)",
             "captures": {

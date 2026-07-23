@@ -18478,6 +18478,36 @@ fn push_expectation_suite_json(
             "{expectation_field_indent}\"text\": \"{}\",\n",
             json_escape(&expectation.text)
         ));
+        push_runtime_expectation_value_json(
+            json,
+            "expected_step",
+            expectation.expected_step.as_ref(),
+            &expectation_field_indent,
+        );
+        push_optional_json_string(
+            json,
+            "operator",
+            expectation.operator.as_deref(),
+            expectation_field_indent.len(),
+        );
+        push_runtime_expectation_value_json(
+            json,
+            "lower_bound",
+            expectation.lower_bound.as_ref(),
+            &expectation_field_indent,
+        );
+        push_runtime_expectation_value_json(
+            json,
+            "upper_bound",
+            expectation.upper_bound.as_ref(),
+            &expectation_field_indent,
+        );
+        push_runtime_expectation_value_json(
+            json,
+            "threshold",
+            expectation.threshold.as_ref(),
+            &expectation_field_indent,
+        );
         push_optional_json_string(
             json,
             "matched_result",
@@ -18501,6 +18531,28 @@ fn push_expectation_suite_json(
     json.push_str(&format!("\n{field_indent}],\n"));
     json.push_str(&format!("{field_indent}\"line\": {}\n", suite.line));
     json.push_str(&format!("{indent}}}"));
+}
+
+fn push_runtime_expectation_value_json(
+    json: &mut String,
+    key: &str,
+    value: Option<&runtime_data::RuntimeExpectationValue>,
+    indent: &str,
+) {
+    let Some(value) = value else {
+        json.push_str(&format!("{indent}\"{key}\": null,\n"));
+        return;
+    };
+    let unit = value
+        .unit
+        .as_deref()
+        .map(|unit| format!("\"{}\"", json_escape(unit)))
+        .unwrap_or_else(|| "null".to_owned());
+    json.push_str(&format!(
+        "{indent}\"{key}\": {{ \"literal\": \"{}\", \"value\": {}, \"unit\": {unit} }},\n",
+        json_escape(&value.literal),
+        value.value
+    ));
 }
 
 fn push_quality_result_json(
@@ -22596,9 +22648,9 @@ mod tests {
         fs::write(
             source_dir.join("data").join("sensor.csv"),
             concat!(
-                "time,m_dot\n",
-                "2024-01-01T00:00:00Z,0.10\n",
-                "2024-01-01T01:00:00Z,0.30\n",
+                "time,m_dot,Q\n",
+                "2024-01-01T00:00:00Z,0.10,100\n",
+                "2024-01-01T01:00:00Z,0.30,300\n",
             ),
         )
         .expect("write sensor csv");
@@ -22609,6 +22661,7 @@ mod tests {
                 "schema SensorData {\n",
                 "    time: DateTime index\n",
                 "    m_dot: MassFlowRate [kg/s]\n",
+                "    Q: HeatRate [W]\n",
                 "\n",
                 "    constraints {\n",
                 "        time is monotonic\n",
@@ -22620,8 +22673,8 @@ mod tests {
                 "}\n\n",
                 "sensor = promote csv args.input as SensorData\n",
                 "expect sensor {\n",
-                "    time is continuous with { step = 1 h }\n",
-                "    m_dot <= 0.25 kg/s\n",
+                "    time is continuous with { step = 60 min }\n",
+                "    Q <= 0.25 kW\n",
                 "}\n",
                 "Q_dist = normal(mean=5 kW, std=0.2 kW, samples=31)\n",
                 "validate mean(Q_dist) between 4 kW and 6 kW\n",
@@ -22736,6 +22789,52 @@ mod tests {
         assert_eq!(
             expectation_suite.get("status").and_then(Value::as_str),
             Some("failed")
+        );
+        let expectations = expectation_suite
+            .get("expectations")
+            .and_then(Value::as_array)
+            .expect("runtime expectations");
+        let continuous = expectations
+            .iter()
+            .find(|expectation| {
+                expectation.get("kind").and_then(Value::as_str) == Some("continuous")
+            })
+            .expect("continuous expectation");
+        assert_eq!(
+            continuous
+                .pointer("/expected_step/literal")
+                .and_then(Value::as_str),
+            Some("60 min")
+        );
+        assert_eq!(
+            continuous.get("status").and_then(Value::as_str),
+            Some("passed")
+        );
+        assert!(continuous
+            .get("reason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.contains("3600 s step")));
+        assert_eq!(
+            continuous.get("matched_result").and_then(Value::as_str),
+            Some("table_column:sensor.time")
+        );
+        let bound = expectations
+            .iter()
+            .find(|expectation| expectation.get("kind").and_then(Value::as_str) == Some("bound"))
+            .expect("bound expectation");
+        assert_eq!(bound.get("operator").and_then(Value::as_str), Some("<="));
+        assert_eq!(
+            bound.pointer("/threshold/literal").and_then(Value::as_str),
+            Some("0.25 kW")
+        );
+        assert_eq!(bound.get("status").and_then(Value::as_str), Some("failed"));
+        assert!(bound
+            .get("reason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.contains("<= 250 W")));
+        assert_eq!(
+            bound.get("matched_result").and_then(Value::as_str),
+            Some("table_column:sensor.Q")
         );
         let suite_quality = json_array_item_by_binding(
             &result,
@@ -22856,6 +22955,96 @@ mod tests {
             "expectation_suite:sensor.expectations",
             "depends_on"
         ));
+    }
+
+    #[test]
+    fn expectation_bounds_apply_absolute_and_delta_temperature_conversions() {
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repo root");
+        let source_dir = repo_root
+            .join("build")
+            .join("runtime-expectation-temperature-units");
+        let build_root = repo_root
+            .join("build")
+            .join("runtime-expectation-temperature-units-result");
+        let _ = fs::remove_dir_all(&source_dir);
+        let _ = fs::remove_dir_all(&build_root);
+        fs::create_dir_all(source_dir.join("data")).expect("source data dir");
+        fs::write(
+            source_dir.join("data").join("weather.csv"),
+            concat!(
+                "time,dry_bulb,temperature_change\n",
+                "2024-01-01T00:00:00Z,20,2\n",
+                "2024-01-01T01:00:00Z,30,3\n",
+            ),
+        )
+        .expect("write weather csv");
+        let source_path = source_dir.join("main.eng");
+        fs::write(
+            &source_path,
+            concat!(
+                "schema WeatherData {\n",
+                "    time: DateTime index\n",
+                "    dry_bulb: AbsoluteTemperature [degC]\n",
+                "    temperature_change: TemperatureDelta [degC]\n",
+                "}\n\n",
+                "weather = promote csv file(\"data/weather.csv\") as WeatherData\n",
+                "expect weather {\n",
+                "    dry_bulb between 293.15 K and 303.15 K\n",
+                "    temperature_change between 2 K and 3 K\n",
+                "}\n",
+            ),
+        )
+        .expect("write source");
+
+        let output = run_file(
+            &source_path,
+            &build_root,
+            &RunOptions {
+                save_artifacts: true,
+                ..RunOptions::default()
+            },
+        )
+        .expect("run file");
+        let result: Value = serde_json::from_str(&output.result_json).expect("result json");
+        let suite = json_array_item_by_binding(
+            &result,
+            "/typed_payload/expectation_suites",
+            "weather.expectations",
+        )
+        .expect("expectation suite");
+        assert_eq!(
+            suite.get("status").and_then(Value::as_str),
+            Some("passed"),
+            "{suite:#?}"
+        );
+        assert_eq!(suite.get("passed_count").and_then(Value::as_u64), Some(2));
+        let expectations = suite
+            .get("expectations")
+            .and_then(Value::as_array)
+            .expect("expectations");
+        let absolute = expectations
+            .iter()
+            .find(|expectation| {
+                expectation.get("subject").and_then(Value::as_str) == Some("dry_bulb")
+            })
+            .expect("absolute temperature expectation");
+        assert!(absolute
+            .get("reason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.contains("[20, 30] degC")));
+        let delta = expectations
+            .iter()
+            .find(|expectation| {
+                expectation.get("subject").and_then(Value::as_str) == Some("temperature_change")
+            })
+            .expect("temperature delta expectation");
+        assert!(delta
+            .get("reason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.contains("[2, 3] degC")));
     }
 
     #[test]
@@ -24357,6 +24546,16 @@ print "mode={args.mode}"
                 "}\n\n",
                 "stations = promote csv args.station_map as StationMap\n",
                 "ordered = sort stations by latitude desc\n",
+                "ascending = sort stations by latitude asc\n",
+                "northern = filter ascending\n",
+                "where {\n",
+                "    latitude > 36\n",
+                "}\n",
+                "latitude_only = select northern column latitude\n",
+                "expect latitude_only {\n",
+                "    latitude is monotonic\n",
+                "    latitude between 37 and 38\n",
+                "}\n",
                 "report {\n",
                 "    show ordered\n",
                 "}\n",
@@ -24376,6 +24575,35 @@ print "mode={args.mode}"
             .contains("\"matched_row_indices\": [2, 1]"));
         assert!(output.review_json.contains("\"operation\": \"sort\""));
         assert!(output.review_json.contains("\"sort_keys\""));
+        let result: Value = serde_json::from_str(&output.result_json).expect("result json");
+        let suite = json_array_item_by_binding(
+            &result,
+            "/typed_payload/expectation_suites",
+            "latitude_only.expectations",
+        )
+        .expect("sorted table expectation suite");
+        assert_eq!(
+            suite.get("status").and_then(Value::as_str),
+            Some("passed"),
+            "{suite:#?}"
+        );
+        let expectation = suite
+            .get("expectations")
+            .and_then(Value::as_array)
+            .and_then(|expectations| {
+                expectations.iter().find(|expectation| {
+                    expectation.get("kind").and_then(Value::as_str) == Some("monotonic")
+                })
+            })
+            .expect("monotonic expectation");
+        assert_eq!(
+            expectation.get("matched_result").and_then(Value::as_str),
+            Some("table_column:latitude_only.latitude")
+        );
+        assert!(expectation
+            .get("reason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.contains("all 1 value(s) are monotonic")));
         assert!(!virtual_path.exists());
     }
 

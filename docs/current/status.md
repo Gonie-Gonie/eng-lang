@@ -71,8 +71,10 @@ workflow, and covered by the breaking-change policy.
   explicit non-mutating `record_only` policies in
   `typed_payload.timeseries_fill[]`, `typed_payload.timeseries_quality[]`
   coverage/fill summaries, filled TimeSeries outputs consumable by native
-  statistics and HeatRate integration, `typed_payload.expectation_suites[]` lightweight expectation-suite
-  records, `typed_payload.quality_results[]` common quality records for
+  statistics and HeatRate integration, compiler-planned native
+  `typed_payload.expectation_suites[]` results over promoted and native
+  filter/select/sort table views with duration and bound-unit conversion,
+  `typed_payload.quality_results[]` common quality records for
   TimeSeries, validation, schema-constraint, and expectation-suite results,
   row/field failure details, report-facing `report_spec.quality_report`, HTML
   Quality Report tables, and IDE Quality inspector payloads,

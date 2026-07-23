@@ -88,6 +88,7 @@ TextMate scopes should stay stable and broadly theme-compatible:
 | `punctuation.accessor.*.englang` | Accessor punctuation such as dots in paths or members. |
 | `meta.block.header.englang` | Full non-validation block opener headers such as `args {`, `report {`, `where {`, and `on {`. |
 | `meta.block.validation.englang` | Full validation block opener headers such as `constraints {` and `missing {`. |
+| `meta.block.expectation.englang` | Complete `expect <table> { ... }` suites, including first-paint roles for the table target, child columns, operators, units, and supported expectation words. |
 | `storage.type.*.englang` | Captured block opener keywords and declaration-level markers. |
 | `storage.type.function.englang` | `fn` and `method` keyword fallback coloring while declarations are incomplete. |
 | `storage.type.test.englang` | `test` keyword fallback coloring while test declarations are incomplete. |
@@ -113,6 +114,7 @@ TextMate scopes should stay stable and broadly theme-compatible:
 | `meta.declaration.constant.englang` | Full `const` declaration phrases. |
 | `meta.declaration.constant.typed.englang` | Typed `const name: Type [unit]` declaration phrases. |
 | `variable.other.constant.englang` | Captured `const` names. |
+| `variable.other.reference.englang` | Referenced table bindings in expectation-suite headers. |
 | `variable.other.state.englang` | Captured `state` member names. |
 | `variable.other.input.englang` | Captured `input` member names. |
 | `variable.other.output.englang` | Captured `output` member names. |
@@ -517,6 +519,15 @@ reversed converted ranges select the failing unit or bound range. The schema
 constraint fixture guard requires every `E-SCHEMA-CONSTRAINT-*` diagnostic to
 retain one of those exact ranges before UTF-16 conversion.
 
+Executable table expectations follow the same source-owned contract. Suite
+targets emit `variable.readonly.validation`; child column targets emit
+`property.validation`; explicit bound or step units emit
+`type.unit.validation`; and bound operators emit `operator.validation`.
+`E-EXPECT-001` through `E-EXPECT-005` select the unsupported expectation,
+unknown or invalid target, incompatible unit, invalid step, or converted bound
+range directly from compiler-owned spans. TextMate keeps the same roles visible
+before semantic tokens arrive through `meta.block.expectation.englang`.
+
 Promotion schema lookup diagnostics select the exact schema token after `as`.
 CSV/JSON source, required-column, Args-source, and config source/validation
 diagnostics select the complete source operand. The fixture guard covers
@@ -796,6 +807,7 @@ support.function.temporal.englang
 support.namespace.module.englang
 support.type.englang
 variable.other.definition.englang
+variable.other.reference.englang
 variable.other.model.englang
 variable.other.state.englang
 variable.other.input.englang

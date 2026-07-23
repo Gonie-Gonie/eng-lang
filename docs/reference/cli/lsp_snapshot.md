@@ -226,6 +226,8 @@ Current metadata completions are global for the file and include:
   Generic ports include canonical labels such as `Fluid[Water]` in `detail`.
 - class names, `Class.field` labels, methods, and object member labels. Class
   field completion details mark required fields and default values.
+- starter snippets for common blocks and workflows, including `expect table`
+  with typed continuity and range checks
 - quantity kinds
 - units
 
@@ -570,8 +572,11 @@ their details retain the promoted schema name.
 Table-transform and bound HTTP-request symbols likewise select their exact
 binding spans. Args containers select `args`, while fields select their declared
 names. Test containers and golden children select string content without quote
-delimiters; expectation suites select `expect` and expectation children select
-their first subject token.
+delimiters; expectation suites select `expect`, preserve the exact table-target
+span, and expectation children select their compiler-owned subject span.
+Checked-code semantic tokens color expectation targets as validation properties,
+comparison operators as validation operators, and step/bound units as validation
+units; TextMate first paint provides the same roles while semantic tokens load.
 
 CSV export and process symbols select their exact source or command-owned
 ranges. Export field children select the expression occurrence that owns the

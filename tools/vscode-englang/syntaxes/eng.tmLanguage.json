@@ -681,6 +681,59 @@
                        "blocks":  {
                                       "patterns":  [
                                                        {
+                                                           "name":  "meta.block.expectation.englang",
+                                                           "begin":  "^\\s*(expect)\\s+([A-Za-z_][A-Za-z0-9_]*)(\\s*)(\\{)",
+                                                           "beginCaptures":  {
+                                                                                 "1":  {
+                                                                                           "name":  "keyword.control.validation.englang"
+                                                                                       },
+                                                                                 "2":  {
+                                                                                           "name":  "variable.other.reference.englang"
+                                                                                       },
+                                                                                 "4":  {
+                                                                                           "name":  "punctuation.section.block.begin.englang"
+                                                                                       }
+                                                                             },
+                                                           "end":  "^\\s*(\\})",
+                                                           "endCaptures":  {
+                                                                               "1":  {
+                                                                                         "name":  "punctuation.section.block.end.englang"
+                                                                                     }
+                                                                           },
+                                                           "patterns":  [
+                                                                            {
+                                                                                "include":  "#comments"
+                                                                            },
+                                                                            {
+                                                                                "match":  "^\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s+(?:is\\b|between\\b|\u003e=|\u003c=|\u003e|\u003c))",
+                                                                                "captures":  {
+                                                                                                 "1":  {
+                                                                                                           "name":  "variable.other.property.englang"
+                                                                                                       }
+                                                                                             }
+                                                                            },
+                                                                            {
+                                                                                "name":  "keyword.control.validation.englang",
+                                                                                "match":  "\\b(is|continuous|with|step|monotonic|between|and)\\b"
+                                                                            },
+                                                                            {
+                                                                                "include":  "#strings"
+                                                                            },
+                                                                            {
+                                                                                "include":  "#units"
+                                                                            },
+                                                                            {
+                                                                                "include":  "#numbers"
+                                                                            },
+                                                                            {
+                                                                                "include":  "#operators"
+                                                                            },
+                                                                            {
+                                                                                "include":  "#punctuation"
+                                                                            }
+                                                                        ]
+                                                       },
+                                                       {
                                                            "name":  "meta.block.validation.englang",
                                                            "match":  "^\\s*(constraints|missing)(\\s*)(\\{)",
                                                            "captures":  {
@@ -3710,7 +3763,7 @@
                                                          },
                                                          {
                                                              "name":  "keyword.control.validation.englang",
-                                                             "match":  "\\b(constraints|interpolate|monotonic|coverage|resample|validate|matches|missing|assert|golden|within|align|check|fill)\\b"
+                                                             "match":  "\\b(constraints|interpolate|continuous|monotonic|coverage|resample|validate|matches|missing|assert|expect|golden|within|align|check|fill|step)\\b"
                                                          },
                                                          {
                                                              "name":  "keyword.control.side-effect.englang",

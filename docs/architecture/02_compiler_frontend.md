@@ -135,8 +135,10 @@ string, or trailing comment.
 Outline containers also retain their own parser anchors. `ArgsBlockInfo.span`
 and `AssertInfo.span` identify their exact keywords. `TestInfo.span` and
 `GoldenInfo.span` identify unquoted declared string content, while
-`ExpectationSuiteInfo.span` and `ExpectationInfo.span` identify the `expect`
-keyword and first subject token. Assertions select `operator_span` first and
+`ExpectationSuiteInfo.span`, `target_span`, and `ExpectationInfo.span` identify
+the `expect` keyword, exact table target, and first subject token. Each
+expectation also retains compiler-owned target/operator/value/unit spans in its
+typed `ExpectationPlan`. Assertions select `operator_span` first and
 fall back through operand spans to the `assert` keyword.
 `TableTransformInfo.binding_span` and `NetRequestInfo.binding_span` preserve the
 exact result binding rather than only its line number.
@@ -184,9 +186,10 @@ bindings remain available for tooling without being exposed as root expressions.
 
 Table transforms and bound HTTP requests expose their declaration binding spans
 alongside normalized operation metadata. Args, test/assert/golden, and
-expectation records expose declaration/container spans. These fields are public
-semantic contracts consumed directly by Outline generation and regression
-tests, not editor-only reconstructed offsets.
+expectation records expose declaration/container spans plus typed execution
+plans. These fields are public semantic contracts consumed directly by runtime,
+diagnostics, semantic coloring, Outline generation, and regression tests, not
+editor-only reconstructed offsets or runtime-reparsed strings.
 
 Supported deprecated or invalid syntax, such as `:=`, `struct Args`, and
 `script` execution roots, is reported through source-ranged diagnostics instead

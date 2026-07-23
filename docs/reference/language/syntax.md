@@ -460,6 +460,42 @@ After promotion:
 | `sensor.T_return` | Typed column expression |
 | `sensor.m_dot` | Typed numeric column expression |
 
+### Table Expectation Suites
+
+`expect` runs a named set of native checks against a materialized table. A
+promotion, native `filter`, `select`, or `sort` result, and a materialized
+derived or joined table can be the suite target:
+
+```eng partial
+expect sensor {
+    time is continuous with { step = 60 min }
+    time is monotonic
+    T_supply between 273.15 K and 333.15 K
+    m_dot >= 0 kg/s
+}
+```
+
+The executable forms are `column is continuous` with an optional positive
+duration `step`, `column is monotonic`, inclusive `column between lower and
+upper`, and numeric `>`, `>=`, `<`, or `<=` bounds. An explicit continuity step
+is converted to seconds and compared with every adjacent timestamp interval. If
+the step is omitted, runtime infers the nominal interval and checks that the
+observed axis is regular. Monotonic checks accept numeric or `DateTime` columns;
+continuity requires `DateTime`.
+
+Numeric bounds use the table column's display unit when no unit is written.
+Compatible explicit units are converted before comparison. Absolute
+temperatures use affine conversion, while `TemperatureDelta` uses scale-only
+conversion. Present numeric cells are checked; missing-cell policy remains the
+schema `missing` block's responsibility.
+
+The compiler creates an `ExpectationPlan` for each line and rejects unsupported
+forms, invalid steps, unknown columns on known promoted schemas, incompatible
+target types or units, and reversed converted ranges. Runtime consumes only that
+plan and does not reparse expectation text or substitute a matching schema-policy
+result. `typed_payload.expectation_suites[]` records the typed source values,
+resolved table-column evidence, status, and reason for each executed check.
+
 The official HeatRate path recognizes expressions like:
 
 ```eng partial
@@ -2005,6 +2041,11 @@ generation.
 | `E-VALIDATE-BOOL-001` | `validate` target is not a comparison | Write `validate value < threshold` |
 | `E-VALIDATE-EXPR-001` | `validate` expression cannot be resolved | Bind the value or fix the name |
 | `E-VALIDATE-UNIT-001` | `validate` compares incompatible units | Use a compatible threshold |
+| `E-EXPECT-001` | Expectation is not an executable supported form | Use continuous, monotonic, between, or a numeric bound |
+| `E-EXPECT-002` | Expectation references an unknown promoted-schema column | Correct the column or schema |
+| `E-EXPECT-003` | Expectation operation does not support the target column type | Choose a DateTime or numeric column as required |
+| `E-EXPECT-004` | Expectation step or bound has a missing/incompatible unit | Use a compatible registered unit |
+| `E-EXPECT-005` | Continuity step is non-positive or converted range is reversed | Use a positive duration or ordered bounds |
 | `E-NAME-LOCAL-001` | Where-local used outside owner scope | Move it top-level or use it only in owner |
 | `E-WHERE-FWD-001` | Where-local used before definition | Reorder the where bindings |
 | `E-WITH-OPTION-001` | Unknown `with` option | Use a supported option key |

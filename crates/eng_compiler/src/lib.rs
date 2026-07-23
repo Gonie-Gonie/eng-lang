@@ -104,14 +104,14 @@ pub use semantic::{
     ConservationInfo, ConstInfo, CsvExportFieldInfo, CsvExportInfo, DbReadExpression, DbReadInfo,
     DbTableTargetInfo, DomainInfo, DomainTypeParameterInfo, DomainVariableInfo,
     EnvironmentDependencyInfo, EquationDependencyInfo, EquationInfo, EquationIrInfo,
-    ExpectationInfo, ExpectationSuiteInfo, FileOperationInfo, FormatExpressionInfo, FunctionInfo,
-    FunctionLocalInfo, FunctionParamInfo, GoldenInfo, ImportInfo, JacobianSeedInfo,
-    JacobianSparsityInfo, LinearOperatorEntryInfo, LinearOperatorInfo, OdeRunnerInfo, PortInfo,
-    PrintInfo, ProcessRunInfo, ResidualInfo, SampleDistributionInfo, SampleGenerationInfo,
-    SemanticProgram, SemanticType, SolverPlanInfo, StateSpaceTypeBlockInfo,
-    StateSpaceTypeMemberInfo, StateSpaceVectorInfo, SystemInfo, SystemVariableInfo, TestInfo,
-    TimeSeriesKernelInfo, TypedBinding, WhereBindingInfo, WhereBlockInfo, WithBlockInfo,
-    WithOptionInfo, WriteInfo, DIMENSIONLESS_MATH_FUNCTIONS,
+    ExpectationInfo, ExpectationOperator, ExpectationPlan, ExpectationSuiteInfo, ExpectationValue,
+    FileOperationInfo, FormatExpressionInfo, FunctionInfo, FunctionLocalInfo, FunctionParamInfo,
+    GoldenInfo, ImportInfo, JacobianSeedInfo, JacobianSparsityInfo, LinearOperatorEntryInfo,
+    LinearOperatorInfo, OdeRunnerInfo, PortInfo, PrintInfo, ProcessRunInfo, ResidualInfo,
+    SampleDistributionInfo, SampleGenerationInfo, SemanticProgram, SemanticType, SolverPlanInfo,
+    StateSpaceTypeBlockInfo, StateSpaceTypeMemberInfo, StateSpaceVectorInfo, SystemInfo,
+    SystemVariableInfo, TestInfo, TimeSeriesKernelInfo, TypedBinding, WhereBindingInfo,
+    WhereBlockInfo, WithBlockInfo, WithOptionInfo, WriteInfo, DIMENSIONLESS_MATH_FUNCTIONS,
 };
 pub use source::SourceSpan;
 pub use stats::{
@@ -5525,6 +5525,9 @@ pub fn check_source_with_import_overrides(
         .diagnostics
         .extend(table_analysis.diagnostics);
     semantic_output.semantic_program.table_transforms = table_analysis.transforms;
+    let expectation_diagnostics =
+        semantic::validate_expectation_plans(&mut semantic_output.semantic_program);
+    semantic_output.diagnostics.extend(expectation_diagnostics);
     let case_analysis = case::analyze_case_runs(
         &parsed,
         &semantic_output.semantic_program,
@@ -8526,6 +8529,30 @@ pub fn review_json(report: &CheckReport) -> String {
                 "          \"text\": \"{}\",\n",
                 json_escape(&expectation.text)
             ));
+            let plan = expectation.execution_plan.as_ref();
+            json.push_str(&format!(
+                "          \"expected_step\": {},\n",
+                expectation_value_json(plan.and_then(ExpectationPlan::step))
+            ));
+            json.push_str(&format!(
+                "          \"operator\": {},\n",
+                optional_json_string_value(
+                    plan.and_then(ExpectationPlan::operator)
+                        .map(ExpectationOperator::as_str)
+                )
+            ));
+            json.push_str(&format!(
+                "          \"lower_bound\": {},\n",
+                expectation_value_json(plan.and_then(ExpectationPlan::lower_bound))
+            ));
+            json.push_str(&format!(
+                "          \"upper_bound\": {},\n",
+                expectation_value_json(plan.and_then(ExpectationPlan::upper_bound))
+            ));
+            json.push_str(&format!(
+                "          \"threshold\": {},\n",
+                expectation_value_json(plan.and_then(ExpectationPlan::threshold))
+            ));
             json.push_str(&format!(
                 "          \"status\": \"{}\",\n",
                 json_escape(&expectation.status)
@@ -10440,6 +10467,18 @@ fn optional_json_string_value(value: Option<&str>) -> String {
 }
 
 fn schema_constraint_value_json(value: Option<&SchemaConstraintValue>) -> String {
+    let Some(value) = value else {
+        return "null".to_owned();
+    };
+    format!(
+        "{{ \"literal\": \"{}\", \"value\": {}, \"unit\": {} }}",
+        json_escape(&value.literal),
+        format_arg_number(value.value),
+        optional_json_string_value(value.unit.as_deref())
+    )
+}
+
+fn expectation_value_json(value: Option<&ExpectationValue>) -> String {
     let Some(value) = value else {
         return "null".to_owned();
     };
@@ -25606,21 +25645,124 @@ with {
         let suite = &report.semantic_program.expectation_suites[0];
         assert_eq!(suite.binding, "weather.expectations");
         assert_eq!(suite.target, "weather");
+        assert_eq!(
+            &source[suite.target_span.start..suite.target_span.end],
+            "weather"
+        );
+        assert_eq!(suite.status, "compiled");
         assert_eq!(&source[suite.span.start..suite.span.end], "expect");
         assert_eq!(suite.expectations[0].kind, "continuous");
         assert_eq!(suite.expectations[0].subject, "time");
+        assert_eq!(suite.expectations[0].status, "compiled");
         assert_eq!(
             &source[suite.expectations[0].span.start..suite.expectations[0].span.end],
             "time"
         );
+        let ExpectationPlan::Continuous {
+            column_span, step, ..
+        } = suite.expectations[0]
+            .execution_plan
+            .as_ref()
+            .expect("continuous execution plan")
+        else {
+            panic!("expected continuous plan");
+        };
+        assert_eq!(&source[column_span.start..column_span.end], "time");
+        let step = step.as_ref().expect("continuous step");
+        assert_eq!(step.value, 1.0);
+        assert_eq!(step.unit.as_deref(), Some("h"));
+        assert_eq!(&source[step.span.start..step.span.end], "1 h");
         assert_eq!(suite.expectations[1].kind, "between");
         assert_eq!(
             &source[suite.expectations[1].span.start..suite.expectations[1].span.end],
             "dry_bulb"
         );
+        let ExpectationPlan::Between { lower, upper, .. } = suite.expectations[1]
+            .execution_plan
+            .as_ref()
+            .expect("between execution plan")
+        else {
+            panic!("expected between plan");
+        };
+        assert_eq!(lower.value, -50.0);
+        assert_eq!(lower.unit.as_deref(), Some("degC"));
+        assert_eq!(upper.value, 60.0);
+        assert_eq!(upper.unit.as_deref(), Some("degC"));
         let review = review_json(&report);
         assert!(review.contains("\"expectation_suites\""));
         assert!(review.contains("\"binding\": \"weather.expectations\""));
+        assert!(review.contains(
+            "\"expected_step\": { \"literal\": \"1 h\", \"value\": 1, \"unit\": \"h\" }"
+        ));
+    }
+
+    #[test]
+    fn rejects_non_executable_expectations_and_invalid_continuity_steps() {
+        let source = concat!(
+            "expect weather {\n",
+            "    dry_bulb approximately 20 degC\n",
+            "    time is continuous with { step = 1 degC }\n",
+            "    other_time is continuous with { step = 0 s }\n",
+            "}\n",
+        );
+        let report = check_source("bad.eng", source, &CheckOptions::default());
+
+        for (code, text) in [
+            ("E-EXPECT-001", "dry_bulb approximately 20 degC"),
+            ("E-EXPECT-004", "degC"),
+            ("E-EXPECT-005", "0 s"),
+        ] {
+            let diagnostic = report
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.code == code)
+                .unwrap_or_else(|| panic!("missing {code}"));
+            let span = diagnostic.source_span.expect("expectation diagnostic span");
+            assert_eq!(&source[span.start..span.end], text);
+        }
+        let suite = &report.semantic_program.expectation_suites[0];
+        assert_eq!(suite.status, "invalid");
+        assert_eq!(suite.expectations[0].status, "invalid");
+        assert_eq!(suite.expectations[1].status, "invalid");
+        assert_eq!(suite.expectations[2].status, "invalid");
+    }
+
+    #[test]
+    fn validates_expectations_against_promoted_schema_columns_and_units() {
+        let source = concat!(
+            "schema SensorData {\n",
+            "    time: DateTime index\n",
+            "    label: String\n",
+            "    dry_bulb: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "sensor = promote csv file(\"missing.csv\") as SensorData\n",
+            "expect sensor {\n",
+            "    missing_column < 1\n",
+            "    label between 1 and 2\n",
+            "    dry_bulb < 10 kg\n",
+            "    dry_bulb between 300 K and 20 degC\n",
+            "}\n",
+        );
+        let report = check_source("bad.eng", source, &CheckOptions::default());
+
+        for (code, text) in [
+            ("E-EXPECT-002", "missing_column"),
+            ("E-EXPECT-003", "label"),
+            ("E-EXPECT-004", "kg"),
+            ("E-EXPECT-005", "300 K and 20 degC"),
+        ] {
+            let diagnostic = report
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.code == code)
+                .unwrap_or_else(|| panic!("missing {code}"));
+            let span = diagnostic.source_span.expect("expectation diagnostic span");
+            assert_eq!(&source[span.start..span.end], text);
+        }
+        assert_eq!(
+            report.semantic_program.expectation_suites[0].status,
+            "invalid"
+        );
     }
 
     #[test]

@@ -16,6 +16,12 @@ schema MeasuredZoneData {
     }
 }
 
+expect measured {
+    time is continuous with { step = 60 min }
+    T_zone between 273.15 K and 333.15 K
+    T_zone <= 303.15 K
+}
+
 T_supply_meas = measured(12 degC, std=0.2 K)
 Q_coil_dist = normal(mean=5 kW, std=0.8 kW, samples=31)
 Q_dist_alias = distribution(kind=normal, mean=5 kW, sigma=0.8 kW, n=31)

@@ -88,6 +88,11 @@ E-DATE-CALL-001       date constructor does not have exactly three Int arguments
 E-DATE-ARG-001        date constructor argument is not an Int literal, binding, or Args field
 E-DATE-VALUE-001      date constructor or runtime Args override is not a valid Gregorian date
 E-DATE-RESULT-001     date constructor result is assigned to a non-Date annotation
+E-EXPECT-001          table expectation is not a supported executable form
+E-EXPECT-002          table expectation references an unknown column on a known schema
+E-EXPECT-003          table expectation target has an incompatible column type
+E-EXPECT-004          table expectation step or bound has a missing or incompatible unit
+E-EXPECT-005          table expectation has a non-positive step or reversed converted range
 E-RMSE-CALL-001       rmse requires exactly two TimeSeries binding or member paths
 E-STATS-DURATION-CALL-001 duration_above requires a series and finite threshold literal
 E-STATS-DURATION-SOURCE-001 duration_above source is not a Time-axis series path

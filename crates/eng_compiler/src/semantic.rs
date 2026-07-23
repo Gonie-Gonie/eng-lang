@@ -17,7 +17,7 @@ use crate::ml::MlInfo;
 use crate::net::{NetDownloadInfo, NetRequestInfo};
 use crate::parser::{ParseContext, ParsedProgram};
 use crate::quantities::{
-    candidates_for_unit, completion_labels, first_unit_in_expression,
+    all_quantity_completions, candidates_for_unit, completion_labels, first_unit_in_expression,
     infer_quantity_from_name_and_unit, is_number_literal, normalize_unit, parse_numeric_literal,
     QuantityCompletion,
 };
@@ -30,7 +30,10 @@ use crate::temporal::{
 };
 use crate::type_info::{TypeInfo, TypeInfoSource};
 use crate::uncertainty::UncertaintyInfo;
-use crate::units::{unit_derivation, unit_info_for_symbol, UnitDerivation};
+use crate::units::{
+    convert_unit_delta_value, convert_unit_value, unit_derivation, unit_info_for_symbol,
+    UnitDerivation,
+};
 use crate::workflow::Workflow;
 use crate::{Diagnostic, InferredDeclaration};
 use std::collections::{HashMap, HashSet};
@@ -867,21 +870,148 @@ pub struct CommandStyleInfo {
     pub expression_span: SourceSpan,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExpectationValue {
+    pub literal: String,
+    pub value: f64,
+    pub unit: Option<String>,
+    pub span: SourceSpan,
+    pub unit_span: Option<SourceSpan>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExpectationOperator {
+    GreaterThan,
+    GreaterThanOrEqual,
+    LessThan,
+    LessThanOrEqual,
+}
+
+impl ExpectationOperator {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::GreaterThan => ">",
+            Self::GreaterThanOrEqual => ">=",
+            Self::LessThan => "<",
+            Self::LessThanOrEqual => "<=",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExpectationPlan {
+    Continuous {
+        column: String,
+        column_span: SourceSpan,
+        step: Option<ExpectationValue>,
+    },
+    Monotonic {
+        column: String,
+        column_span: SourceSpan,
+    },
+    Between {
+        column: String,
+        column_span: SourceSpan,
+        lower: ExpectationValue,
+        upper: ExpectationValue,
+    },
+    Bound {
+        column: String,
+        column_span: SourceSpan,
+        operator: ExpectationOperator,
+        operator_span: SourceSpan,
+        threshold: ExpectationValue,
+    },
+}
+
+impl ExpectationPlan {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Continuous { .. } => "continuous",
+            Self::Monotonic { .. } => "monotonic",
+            Self::Between { .. } => "between",
+            Self::Bound { .. } => "bound",
+        }
+    }
+
+    pub fn target(&self) -> &str {
+        match self {
+            Self::Continuous { column, .. }
+            | Self::Monotonic { column, .. }
+            | Self::Between { column, .. }
+            | Self::Bound { column, .. } => column,
+        }
+    }
+
+    pub fn target_span(&self) -> SourceSpan {
+        match self {
+            Self::Continuous { column_span, .. }
+            | Self::Monotonic { column_span, .. }
+            | Self::Between { column_span, .. }
+            | Self::Bound { column_span, .. } => *column_span,
+        }
+    }
+
+    pub fn step(&self) -> Option<&ExpectationValue> {
+        match self {
+            Self::Continuous { step, .. } => step.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn operator(&self) -> Option<ExpectationOperator> {
+        match self {
+            Self::Bound { operator, .. } => Some(*operator),
+            _ => None,
+        }
+    }
+
+    pub fn operator_span(&self) -> Option<SourceSpan> {
+        match self {
+            Self::Bound { operator_span, .. } => Some(*operator_span),
+            _ => None,
+        }
+    }
+
+    pub fn lower_bound(&self) -> Option<&ExpectationValue> {
+        match self {
+            Self::Between { lower, .. } => Some(lower),
+            _ => None,
+        }
+    }
+
+    pub fn upper_bound(&self) -> Option<&ExpectationValue> {
+        match self {
+            Self::Between { upper, .. } => Some(upper),
+            _ => None,
+        }
+    }
+
+    pub fn threshold(&self) -> Option<&ExpectationValue> {
+        match self {
+            Self::Bound { threshold, .. } => Some(threshold),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct ExpectationInfo {
     pub target: String,
     pub text: String,
     pub kind: String,
     pub subject: String,
+    pub execution_plan: Option<ExpectationPlan>,
     pub status: String,
     pub span: SourceSpan,
     pub line: usize,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ExpectationSuiteInfo {
     pub binding: String,
     pub target: String,
+    pub target_span: SourceSpan,
     pub expectations: Vec<ExpectationInfo>,
     pub status: String,
     pub span: SourceSpan,
@@ -2739,8 +2869,9 @@ pub fn analyze(program: &ParsedProgram) -> SemanticOutput {
                 expectation_suites.push(ExpectationSuiteInfo {
                     binding: expectation_suite_binding(&suite.target, expectation_suites.len()),
                     target: suite.target.clone(),
+                    target_span: suite.target_span,
                     expectations: Vec::new(),
-                    status: "recorded".to_owned(),
+                    status: "compiled".to_owned(),
                     span: suite.span,
                     line: suite.line,
                 });
@@ -2757,9 +2888,11 @@ pub fn analyze(program: &ParsedProgram) -> SemanticOutput {
                     .or(current_expectation_suite_index)
                 {
                     let target = expectation_suites[suite_index].target.clone();
-                    expectation_suites[suite_index]
-                        .expectations
-                        .push(expectation_info(expectation, &target));
+                    let info = expectation_info(expectation, &target, &mut diagnostics);
+                    if info.execution_plan.is_none() {
+                        expectation_suites[suite_index].status = "invalid".to_owned();
+                    }
+                    expectation_suites[suite_index].expectations.push(info);
                 }
             }
             AstItem::ReservedKeywordUse { keyword, span } => diagnostics.push(Diagnostic::error(
@@ -2947,51 +3080,490 @@ fn expectation_suite_binding(target: &str, index: usize) -> String {
     format!("{slug}.expectations")
 }
 
-fn expectation_info(expectation: &ExpectationDecl, target: &str) -> ExpectationInfo {
+fn expectation_info(
+    expectation: &ExpectationDecl,
+    target: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> ExpectationInfo {
     let text = expectation.text.trim().to_owned();
-    let kind = expectation_kind(&text).to_owned();
-    let subject = expectation_subject(&text).unwrap_or_else(|| target.to_owned());
+    let execution_plan = parse_expectation_plan(expectation);
+    let is_invalid = execution_plan.is_none();
+    if is_invalid {
+        diagnostics.push(
+            Diagnostic::error(
+                "E-EXPECT-001",
+                expectation.line,
+                &format!("Expectation `{text}` is not a supported executable form."),
+                Some(
+                    "Use `<column> is continuous [with { step = <duration> }]`, `<column> is monotonic`, `<column> between <value> and <value>`, or `<column> >=|>|<=|< <value>`.",
+                ),
+            )
+            .with_source_span(expectation.text_span),
+        );
+    }
+    let kind = execution_plan
+        .as_ref()
+        .map(ExpectationPlan::kind)
+        .unwrap_or("invalid")
+        .to_owned();
+    let subject = execution_plan
+        .as_ref()
+        .map(ExpectationPlan::target)
+        .unwrap_or(target)
+        .to_owned();
     ExpectationInfo {
         target: target.to_owned(),
         text,
         kind,
         subject,
-        status: "recorded".to_owned(),
+        execution_plan,
+        status: if is_invalid {
+            "invalid".to_owned()
+        } else {
+            "compiled".to_owned()
+        },
         span: expectation.span,
         line: expectation.line,
     }
 }
 
-fn expectation_kind(text: &str) -> &'static str {
-    if text.contains(" is continuous") {
-        "continuous"
-    } else if text.contains(" between ") {
-        "between"
-    } else if text.contains(" is monotonic") {
-        "monotonic"
-    } else {
-        "constraint"
+fn parse_expectation_plan(expectation: &ExpectationDecl) -> Option<ExpectationPlan> {
+    const CONTINUOUS_MARKER: &str = " is continuous";
+    const MONOTONIC_SUFFIX: &str = " is monotonic";
+    const BETWEEN_SEPARATOR: &str = " between ";
+    const AND_SEPARATOR: &str = " and ";
+
+    let text = expectation.text.as_str();
+    if let Some(marker_start) = text.find(CONTINUOUS_MARKER) {
+        let options_start = marker_start + CONTINUOUS_MARKER.len();
+        let (column_start, column_end) = expectation_trimmed_range(text, 0, marker_start)?;
+        let step = parse_continuous_expectation_step(expectation, options_start)?;
+        return Some(ExpectationPlan::Continuous {
+            column: text[column_start..column_end].to_owned(),
+            column_span: expectation_child_span(expectation.text_span, column_start, column_end),
+            step,
+        });
+    }
+
+    if let Some(column) = text.strip_suffix(MONOTONIC_SUFFIX) {
+        let (column_start, column_end) = expectation_trimmed_range(text, 0, column.len())?;
+        return Some(ExpectationPlan::Monotonic {
+            column: text[column_start..column_end].to_owned(),
+            column_span: expectation_child_span(expectation.text_span, column_start, column_end),
+        });
+    }
+
+    if let Some(between_start) = text.find(BETWEEN_SEPARATOR) {
+        let bounds_start = between_start + BETWEEN_SEPARATOR.len();
+        let and_relative = text[bounds_start..].find(AND_SEPARATOR)?;
+        let and_start = bounds_start + and_relative;
+        let upper_start = and_start + AND_SEPARATOR.len();
+        let (column_start, column_end) = expectation_trimmed_range(text, 0, between_start)?;
+        let lower_range = expectation_trimmed_range(text, bounds_start, and_start)?;
+        let upper_range = expectation_trimmed_range(text, upper_start, text.len())?;
+        return Some(ExpectationPlan::Between {
+            column: text[column_start..column_end].to_owned(),
+            column_span: expectation_child_span(expectation.text_span, column_start, column_end),
+            lower: parse_expectation_value(expectation.text_span, text, lower_range)?,
+            upper: parse_expectation_value(expectation.text_span, text, upper_range)?,
+        });
+    }
+
+    for (symbol, operator) in [
+        (">=", ExpectationOperator::GreaterThanOrEqual),
+        ("<=", ExpectationOperator::LessThanOrEqual),
+        (">", ExpectationOperator::GreaterThan),
+        ("<", ExpectationOperator::LessThan),
+    ] {
+        let Some(operator_start) = text.find(symbol) else {
+            continue;
+        };
+        let threshold_start = operator_start + symbol.len();
+        let (column_start, column_end) = expectation_trimmed_range(text, 0, operator_start)?;
+        let threshold_range = expectation_trimmed_range(text, threshold_start, text.len())?;
+        return Some(ExpectationPlan::Bound {
+            column: text[column_start..column_end].to_owned(),
+            column_span: expectation_child_span(expectation.text_span, column_start, column_end),
+            operator,
+            operator_span: expectation_child_span(
+                expectation.text_span,
+                operator_start,
+                operator_start + symbol.len(),
+            ),
+            threshold: parse_expectation_value(expectation.text_span, text, threshold_range)?,
+        });
+    }
+
+    None
+}
+
+fn parse_continuous_expectation_step(
+    expectation: &ExpectationDecl,
+    options_start: usize,
+) -> Option<Option<ExpectationValue>> {
+    let text = expectation.text.as_str();
+    let Some((start, end)) = expectation_trimmed_range(text, options_start, text.len()) else {
+        return Some(None);
+    };
+    let options = text.get(start..end)?;
+    let after_with = options.strip_prefix("with")?.trim();
+    let body = after_with.strip_prefix('{')?.strip_suffix('}')?.trim();
+    let (key, value) = body.split_once('=')?;
+    if key.trim() != "step" || value.contains('=') {
+        return None;
+    }
+    let value_offset = text.get(start..end)?.find(value)? + start;
+    let value_range = expectation_trimmed_range(text, value_offset, value_offset + value.len())?;
+    Some(Some(parse_expectation_value(
+        expectation.text_span,
+        text,
+        value_range,
+    )?))
+}
+
+fn parse_expectation_value(
+    expectation_span: SourceSpan,
+    text: &str,
+    range: (usize, usize),
+) -> Option<ExpectationValue> {
+    let (start, end) = range;
+    let literal = text.get(start..end)?;
+    let (value, unit) = parse_numeric_literal(literal)?;
+    if !value.is_finite() {
+        return None;
+    }
+    let unit_span = unit.as_deref().and_then(|unit| {
+        let unit_start = literal.rfind(unit)? + start;
+        Some(expectation_child_span(
+            expectation_span,
+            unit_start,
+            unit_start + unit.len(),
+        ))
+    });
+    Some(ExpectationValue {
+        literal: literal.to_owned(),
+        value,
+        unit,
+        span: expectation_child_span(expectation_span, start, end),
+        unit_span,
+    })
+}
+
+fn expectation_trimmed_range(text: &str, start: usize, end: usize) -> Option<(usize, usize)> {
+    let value = text.get(start..end)?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let leading = value.len() - value.trim_start().len();
+    let trimmed_start = start + leading;
+    Some((trimmed_start, trimmed_start + trimmed.len()))
+}
+
+fn expectation_child_span(parent: SourceSpan, start: usize, end: usize) -> SourceSpan {
+    SourceSpan::new_in_source(
+        parent.source_id,
+        parent.start + start,
+        parent.start + end,
+        parent.line,
+        parent.column + start,
+    )
+}
+
+pub fn validate_expectation_plans(program: &mut SemanticProgram) -> Vec<Diagnostic> {
+    let target_schemas = program
+        .csv_promotions
+        .iter()
+        .map(|promotion| (promotion.binding.clone(), promotion.schema_name.clone()))
+        .chain(
+            program
+                .db_reads
+                .iter()
+                .map(|read| (read.binding.clone(), read.schema_name.clone())),
+        )
+        .collect::<HashMap<_, _>>();
+    let schemas = program
+        .schemas
+        .iter()
+        .cloned()
+        .map(|schema| (schema.name.clone(), schema))
+        .collect::<HashMap<_, _>>();
+    let mut diagnostics = Vec::new();
+
+    for suite in &mut program.expectation_suites {
+        let schema = target_schemas
+            .get(&suite.target)
+            .and_then(|schema_name| schemas.get(schema_name));
+        let mut suite_valid = suite.status != "invalid";
+        for expectation in &mut suite.expectations {
+            let Some(plan) = expectation.execution_plan.as_ref() else {
+                suite_valid = false;
+                continue;
+            };
+            let diagnostics_before = diagnostics.len();
+            validate_continuous_expectation_step(plan, &mut diagnostics);
+            if let Some(schema) = schema {
+                validate_expectation_plan_for_schema(&suite.target, schema, plan, &mut diagnostics);
+            }
+            if diagnostics.len() > diagnostics_before {
+                expectation.status = "invalid".to_owned();
+                suite_valid = false;
+            } else {
+                expectation.status = "compiled".to_owned();
+            }
+        }
+        suite.status = if suite_valid { "compiled" } else { "invalid" }.to_owned();
+    }
+
+    diagnostics
+}
+
+fn validate_continuous_expectation_step(plan: &ExpectationPlan, diagnostics: &mut Vec<Diagnostic>) {
+    let ExpectationPlan::Continuous {
+        step: Some(step), ..
+    } = plan
+    else {
+        return;
+    };
+    if step.value <= 0.0 {
+        diagnostics.push(
+            Diagnostic::error(
+                "E-EXPECT-005",
+                step.span.line,
+                "Continuous expectation step must be greater than zero.",
+                Some("Use a positive duration such as `1 h` or `15 min`."),
+            )
+            .with_source_span(step.span),
+        );
+        return;
+    }
+    let Some(unit) = step.unit.as_deref() else {
+        diagnostics.push(
+            Diagnostic::error(
+                "E-EXPECT-004",
+                step.span.line,
+                "Continuous expectation step requires an explicit time unit.",
+                Some("Write the step as a duration such as `1 h` or `900 s`."),
+            )
+            .with_source_span(step.span),
+        );
+        return;
+    };
+    if !unit_compatible_with_quantity("Duration", unit)
+        || convert_unit_delta_value(step.value, unit, "s").is_none()
+    {
+        diagnostics.push(
+            Diagnostic::error(
+                "E-EXPECT-004",
+                step.span.line,
+                &format!(
+                    "Continuous expectation step `{}` is not a time duration.",
+                    step.literal
+                ),
+                Some("Use a registered time unit such as `s`, `min`, or `h`."),
+            )
+            .with_source_span(step.unit_span.unwrap_or(step.span)),
+        );
     }
 }
 
-fn expectation_subject(text: &str) -> Option<String> {
-    let trimmed = text.trim();
-    if let Some((left, _)) = trimmed.split_once(" is ") {
-        return Some(left.trim().to_owned());
-    }
-    if let Some((left, _)) = trimmed.split_once(" between ") {
-        return Some(left.trim().to_owned());
-    }
-    for operator in ["<=", ">=", "==", "!=", "<", ">"] {
-        if let Some((left, _)) = trimmed.split_once(operator) {
-            return Some(left.trim().to_owned());
+fn validate_expectation_plan_for_schema(
+    table_name: &str,
+    schema: &SchemaInfo,
+    plan: &ExpectationPlan,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let Some(column) = schema
+        .columns
+        .iter()
+        .find(|column| column.name == plan.target())
+    else {
+        diagnostics.push(
+            Diagnostic::error(
+                "E-EXPECT-002",
+                plan.target_span().line,
+                &format!(
+                    "Expectation for table `{table_name}` references unknown `{}` column `{}`.",
+                    schema.name,
+                    plan.target()
+                ),
+                Some("Correct the column name or update the table schema."),
+            )
+            .with_source_span(plan.target_span()),
+        );
+        return;
+    };
+
+    match plan {
+        ExpectationPlan::Continuous { .. } => {
+            if column.type_name != "DateTime" {
+                push_expectation_type_diagnostic(
+                    column,
+                    plan,
+                    "Continuous",
+                    "DateTime",
+                    diagnostics,
+                );
+            }
+        }
+        ExpectationPlan::Monotonic { .. } => {
+            if column.type_name != "DateTime" && !expectation_column_is_numeric(column) {
+                push_expectation_type_diagnostic(
+                    column,
+                    plan,
+                    "Monotonic",
+                    "DateTime or numeric",
+                    diagnostics,
+                );
+            }
+        }
+        ExpectationPlan::Between { lower, upper, .. } => {
+            if !expectation_column_is_numeric(column) {
+                push_expectation_type_diagnostic(column, plan, "Range", "numeric", diagnostics);
+                return;
+            }
+            let converted_lower = validate_expectation_value(column, lower, diagnostics);
+            let converted_upper = validate_expectation_value(column, upper, diagnostics);
+            if converted_lower
+                .zip(converted_upper)
+                .is_some_and(|(lower, upper)| lower > upper)
+            {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "E-EXPECT-005",
+                        lower.span.line,
+                        &format!(
+                            "Expectation lower bound is greater than its upper bound after unit conversion for `{}`.",
+                            column.name
+                        ),
+                        Some("Choose an inclusive lower bound less than or equal to the upper bound."),
+                    )
+                    .with_source_span(expectation_bounds_span(lower, upper)),
+                );
+            }
+        }
+        ExpectationPlan::Bound { threshold, .. } => {
+            if !expectation_column_is_numeric(column) {
+                push_expectation_type_diagnostic(column, plan, "Bound", "numeric", diagnostics);
+                return;
+            }
+            validate_expectation_value(column, threshold, diagnostics);
         }
     }
-    trimmed
-        .split_whitespace()
-        .next()
-        .filter(|subject| !subject.is_empty())
-        .map(str::to_owned)
+}
+
+fn push_expectation_type_diagnostic(
+    column: &crate::schema::SchemaColumn,
+    plan: &ExpectationPlan,
+    expectation_kind: &str,
+    expected_type: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    diagnostics.push(
+        Diagnostic::error(
+            "E-EXPECT-003",
+            plan.target_span().line,
+            &format!(
+                "{expectation_kind} expectation target `{}` has type `{}` instead of {expected_type} data.",
+                column.name, column.type_name
+            ),
+            Some("Choose a column compatible with the expectation operation."),
+        )
+        .with_source_span(plan.target_span()),
+    );
+}
+
+fn validate_expectation_value(
+    column: &crate::schema::SchemaColumn,
+    value: &ExpectationValue,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<f64> {
+    if let Some(unit) = value.unit.as_deref() {
+        let is_registered = !candidates_for_unit(unit).is_empty();
+        if is_registered && !expectation_unit_matches_type(&column.type_name, unit) {
+            diagnostics.push(
+                Diagnostic::error(
+                    "E-EXPECT-004",
+                    value.span.line,
+                    &format!(
+                        "Expectation value `{}` is not compatible with `{}` column `{}`.",
+                        value.literal, column.type_name, column.name
+                    ),
+                    Some("Use a unit compatible with the expected column quantity."),
+                )
+                .with_source_span(value.unit_span.unwrap_or(value.span)),
+            );
+            return None;
+        }
+    }
+
+    let Some(converted) = expectation_value_in_column_unit(column, value) else {
+        diagnostics.push(
+            Diagnostic::error(
+                "E-EXPECT-004",
+                value.span.line,
+                &format!(
+                    "Expectation value `{}` cannot be converted to the display unit of column `{}`.",
+                    value.literal, column.name
+                ),
+                Some("Use the schema column unit or another registered compatible unit."),
+            )
+            .with_source_span(value.unit_span.unwrap_or(value.span)),
+        );
+        return None;
+    };
+    Some(converted)
+}
+
+fn expectation_value_in_column_unit(
+    column: &crate::schema::SchemaColumn,
+    value: &ExpectationValue,
+) -> Option<f64> {
+    let Some(source_unit) = value.unit.as_deref() else {
+        return Some(value.value);
+    };
+    let target_unit = expectation_column_unit(column)?;
+    if column.type_name == "TemperatureDelta" {
+        convert_unit_delta_value(value.value, source_unit, target_unit)
+    } else {
+        convert_unit_value(value.value, source_unit, target_unit)
+    }
+}
+
+fn expectation_column_unit(column: &crate::schema::SchemaColumn) -> Option<&str> {
+    column.unit.as_deref().or_else(|| {
+        all_quantity_completions()
+            .iter()
+            .find(|completion| completion.quantity_kind == column.type_name)
+            .map(|completion| completion.canonical_unit)
+            .or_else(|| {
+                matches!(column.type_name.as_str(), "Int" | "Float" | "Number").then_some("1")
+            })
+    })
+}
+
+fn expectation_unit_matches_type(type_name: &str, unit: &str) -> bool {
+    if matches!(type_name, "Int" | "Float" | "Number") {
+        return normalize_unit(unit) == "1";
+    }
+    unit_compatible_with_quantity(type_name, unit)
+}
+
+fn expectation_column_is_numeric(column: &crate::schema::SchemaColumn) -> bool {
+    matches!(column.type_name.as_str(), "Int" | "Float" | "Number")
+        || all_quantity_completions()
+            .iter()
+            .any(|completion| completion.quantity_kind == column.type_name)
+}
+
+fn expectation_bounds_span(lower: &ExpectationValue, upper: &ExpectationValue) -> SourceSpan {
+    SourceSpan::new_in_source(
+        lower.span.source_id,
+        lower.span.start,
+        upper.span.end,
+        lower.span.line,
+        lower.span.column,
+    )
 }
 
 fn analyze_command_style_decl(

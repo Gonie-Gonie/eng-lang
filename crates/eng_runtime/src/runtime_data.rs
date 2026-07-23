@@ -7,9 +7,10 @@ use eng_compiler::{
     all_quantity_completions, all_unit_infos, convert_unit_delta_value, convert_unit_value,
     format_gregorian_date, normalize_unit, parse_gregorian_date, parse_numeric_literal,
     parse_percentile_fraction, parse_zoned_datetime_seconds, rmse_operands,
-    timeseries_statistic_operands, CheckReport, SchemaColumn, SchemaConstraintOperator,
-    SchemaConstraintPlan, SchemaConstraintValue, SchemaInfo, BEHAVIOR_GRAPH_EXECUTED,
-    BEHAVIOR_GRAPH_NOT_EXECUTED, BEHAVIOR_IDENTITY_RUNTIME, BEHAVIOR_RELATIONSHIP_EXECUTED,
+    timeseries_statistic_operands, CheckReport, ExpectationOperator, ExpectationPlan,
+    ExpectationValue, SchemaColumn, SchemaConstraintOperator, SchemaConstraintPlan,
+    SchemaConstraintValue, SchemaInfo, BEHAVIOR_GRAPH_EXECUTED, BEHAVIOR_GRAPH_NOT_EXECUTED,
+    BEHAVIOR_IDENTITY_RUNTIME, BEHAVIOR_RELATIONSHIP_EXECUTED,
     BEHAVIOR_RUNTIME_DIAGNOSTICS_AVAILABLE, BEHAVIOR_SOLUTION_NOT_EXECUTED,
     BEHAVIOR_STATUS_DECLARED, BEHAVIOR_STATUS_EXECUTED, BEHAVIOR_STATUS_NOT_DECLARED,
     BEHAVIOR_VARIABLE_NOT_EVALUATED,
@@ -1579,10 +1580,22 @@ pub struct RuntimeExpectation {
     pub kind: String,
     pub subject: String,
     pub text: String,
+    pub expected_step: Option<RuntimeExpectationValue>,
+    pub operator: Option<String>,
+    pub lower_bound: Option<RuntimeExpectationValue>,
+    pub upper_bound: Option<RuntimeExpectationValue>,
+    pub threshold: Option<RuntimeExpectationValue>,
     pub matched_result: Option<String>,
     pub status: String,
     pub reason: String,
     pub line: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeExpectationValue {
+    pub literal: String,
+    pub value: f64,
+    pub unit: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -3274,12 +3287,8 @@ pub(crate) fn materialize_runtime_data_with_result_dir(
         &data.uncertainties,
         &data.timeseries_coverage,
     );
-    data.expectation_suites = materialize_expectation_suites(
-        report,
-        &data.tables,
-        &data.timeseries_coverage,
-        &data.policy_results,
-    );
+    let expectation_tables = materialize_expectation_tables(report, &data.tables);
+    data.expectation_suites = materialize_expectation_suites(report, &expectation_tables);
     data.quality_results = materialize_quality_results(
         &data.timeseries_quality,
         &data.validations,
@@ -4928,8 +4937,6 @@ fn timeseries_quality_status_reason(
 fn materialize_expectation_suites(
     report: &CheckReport,
     tables: &[RuntimeTable],
-    coverage: &[RuntimeTimeSeriesCoverage],
-    policy_results: &[RuntimePolicyResult],
 ) -> Vec<RuntimeExpectationSuite> {
     report
         .semantic_program
@@ -4940,13 +4947,7 @@ fn materialize_expectation_suites(
                 .expectations
                 .iter()
                 .map(|expectation| {
-                    materialize_expectation_result(
-                        expectation,
-                        &suite.target,
-                        tables,
-                        coverage,
-                        policy_results,
-                    )
+                    materialize_expectation_result(expectation, &suite.target, tables)
                 })
                 .collect::<Vec<_>>();
             let passed_count = expectations
@@ -4983,49 +4984,123 @@ fn materialize_expectation_suites(
         .collect()
 }
 
+fn materialize_expectation_tables(
+    report: &CheckReport,
+    tables: &[RuntimeTable],
+) -> Vec<RuntimeTable> {
+    let mut available_tables = tables.to_vec();
+
+    for transform in &report.semantic_program.table_transforms {
+        if available_tables
+            .iter()
+            .any(|table| table.binding == transform.binding)
+        {
+            continue;
+        }
+        let Some(source_table) = available_tables
+            .iter()
+            .find(|table| table.binding == transform.source_table)
+            .cloned()
+        else {
+            continue;
+        };
+        let source_rows = (0..source_table.row_count).collect::<Vec<_>>();
+        let rows = match transform.operation.as_str() {
+            "filter" => {
+                table_transform_row_diagnostics(report, &source_table, &source_rows, transform)
+                    .into_iter()
+                    .filter(|diagnostic| diagnostic.status == "matched")
+                    .map(|diagnostic| diagnostic.row_index.saturating_sub(1))
+                    .collect::<Vec<_>>()
+            }
+            "sort" => sorted_table_transform_rows(&source_table, &source_rows, transform),
+            "select" => source_rows,
+            _ => continue,
+        };
+        let selected_columns = (transform.operation == "select").then(|| {
+            transform
+                .selected_columns
+                .iter()
+                .filter(|column| column.status == "accepted")
+                .map(|column| column.name.as_str())
+                .collect::<HashSet<_>>()
+        });
+        let columns = source_table
+            .columns
+            .iter()
+            .filter(|column| {
+                selected_columns
+                    .as_ref()
+                    .is_none_or(|selected| selected.contains(column.name.as_str()))
+            })
+            .map(|column| runtime_column_rows(column, &rows))
+            .collect::<Vec<_>>();
+        available_tables.push(RuntimeTable {
+            binding: transform.binding.clone(),
+            schema_name: transform
+                .schema_name
+                .clone()
+                .unwrap_or_else(|| source_table.schema_name.clone()),
+            source: format!("{} {}", transform.operation, transform.source_table),
+            source_hash: None,
+            row_count: rows.len(),
+            columns,
+            parse_failures: runtime_parse_failures_for_rows(&source_table.parse_failures, &rows),
+            line: transform.line,
+        });
+    }
+
+    available_tables
+}
+
 fn materialize_expectation_result(
     expectation: &eng_compiler::ExpectationInfo,
     suite_target: &str,
     tables: &[RuntimeTable],
-    coverage: &[RuntimeTimeSeriesCoverage],
-    policy_results: &[RuntimePolicyResult],
 ) -> RuntimeExpectation {
-    let text = expectation.text.trim();
-    let policy_match =
-        matching_policy_result(suite_target, text, &expectation.subject, policy_results);
-    let evaluated = if text.contains(" is continuous") {
-        evaluate_continuous_expectation(suite_target, &expectation.subject, coverage)
-    } else if text.contains(" is monotonic") {
-        evaluate_monotonic_expectation(suite_target, &expectation.subject, tables)
-    } else if let Some((column, min, max)) = parse_between_constraint(text) {
-        evaluate_between_expectation(suite_target, &column, min, max, tables)
-    } else if let Some(bound) = parse_bound_constraint(text) {
-        evaluate_bound_expectation(suite_target, &bound, tables)
-    } else {
-        None
-    };
-    let (status, reason, matched_result) = if let Some(result) = evaluated {
-        result
-    } else if let Some(policy) = policy_match {
-        (
-            policy_quality_status(policy).to_owned(),
-            policy_quality_reason(policy).to_owned(),
-            Some(format!(
-                "policy_result:{}.{}",
-                policy.binding, policy.target
-            )),
-        )
-    } else {
-        (
-            "warning".to_owned(),
-            "expectation was recorded but no runtime evaluator matched it".to_owned(),
-            None,
-        )
+    let plan = expectation.execution_plan.as_ref();
+    let (status, reason, matched_result) = match plan {
+        Some(ExpectationPlan::Continuous { column, step, .. }) => {
+            evaluate_continuous_expectation(suite_target, column, step.as_ref(), tables)
+        }
+        Some(ExpectationPlan::Monotonic { column, .. }) => {
+            evaluate_monotonic_expectation(suite_target, column, tables)
+        }
+        Some(ExpectationPlan::Between {
+            column,
+            lower,
+            upper,
+            ..
+        }) => evaluate_between_expectation(suite_target, column, lower, upper, tables),
+        Some(ExpectationPlan::Bound {
+            column,
+            operator,
+            threshold,
+            ..
+        }) => evaluate_bound_expectation(suite_target, column, *operator, threshold, tables),
+        None => {
+            expectation_execution_failure("compiler did not provide an executable expectation plan")
+        }
     };
     RuntimeExpectation {
         kind: expectation.kind.clone(),
         subject: expectation.subject.clone(),
         text: expectation.text.clone(),
+        expected_step: plan
+            .and_then(ExpectationPlan::step)
+            .map(runtime_expectation_value),
+        operator: plan
+            .and_then(ExpectationPlan::operator)
+            .map(|operator| operator.as_str().to_owned()),
+        lower_bound: plan
+            .and_then(ExpectationPlan::lower_bound)
+            .map(runtime_expectation_value),
+        upper_bound: plan
+            .and_then(ExpectationPlan::upper_bound)
+            .map(runtime_expectation_value),
+        threshold: plan
+            .and_then(ExpectationPlan::threshold)
+            .map(runtime_expectation_value),
         matched_result,
         status,
         reason,
@@ -5033,97 +5108,211 @@ fn materialize_expectation_result(
     }
 }
 
-fn matching_policy_result<'a>(
-    suite_target: &str,
-    text: &str,
-    subject: &str,
-    policy_results: &'a [RuntimePolicyResult],
-) -> Option<&'a RuntimePolicyResult> {
-    policy_results.iter().find(|policy| {
-        policy.kind == "constraint"
-            && policy.binding == suite_target
-            && (policy.policy.trim() == text.trim() || policy.target == subject)
-    })
-}
-
 fn evaluate_continuous_expectation(
     suite_target: &str,
-    subject: &str,
-    coverage: &[RuntimeTimeSeriesCoverage],
-) -> Option<(String, String, Option<String>)> {
-    let coverage = coverage.iter().find(|coverage| {
-        coverage.source_table == suite_target
-            && (coverage.source_column == subject
-                || coverage.binding == format!("{suite_target}.{subject}.coverage"))
-    })?;
-    if coverage.status == "complete" {
-        Some((
+    column_name: &str,
+    step: Option<&ExpectationValue>,
+    tables: &[RuntimeTable],
+) -> (String, String, Option<String>) {
+    let Ok((table, column)) = expectation_table_column(suite_target, column_name, tables) else {
+        return expectation_execution_failure(&format!(
+            "runtime table column `{suite_target}.{column_name}` is unavailable"
+        ));
+    };
+    if column.type_name != "DateTime" {
+        return expectation_execution_failure(&format!(
+            "continuous expectation requires a DateTime column, but `{column_name}` is `{}`",
+            column.type_name
+        ));
+    }
+    let RuntimeValues::Text(raw_values) = &column.values else {
+        return expectation_execution_failure(&format!(
+            "DateTime column `{column_name}` does not contain timestamp values"
+        ));
+    };
+    let values = raw_values
+        .iter()
+        .map(|value| parse_utc_timestamp_seconds(value.trim()).map(|value| value as f64))
+        .collect::<Option<Vec<_>>>();
+    let Some(values) = values else {
+        return expectation_execution_failure(&format!(
+            "DateTime column `{column_name}` contains missing or invalid timestamps"
+        ));
+    };
+    if values.len() < 2 {
+        return (
             "passed".to_owned(),
-            "time axis coverage is complete".to_owned(),
-            Some(format!("timeseries_coverage:{}", coverage.binding)),
-        ))
+            "fewer than two timestamps leave no continuity interval to violate".to_owned(),
+            Some(expectation_table_column_reference(table, column)),
+        );
+    }
+    let expected_step = match step {
+        Some(step) => match expectation_duration_seconds(step) {
+            Ok(step) => step,
+            Err(reason) => return expectation_execution_failure(&reason),
+        },
+        None => match nominal_step_from_values(&values) {
+            Some(step) if step.is_finite() && step > 0.0 => step,
+            _ => {
+                return expectation_execution_failure(
+                    "continuous expectation could not infer a positive timestamp step",
+                )
+            }
+        },
+    };
+    let tolerance = time_step_tolerance(expected_step);
+    let failed_count = values
+        .windows(2)
+        .filter(|window| {
+            let actual_step = window[1] - window[0];
+            actual_step <= 0.0 || (actual_step - expected_step).abs() > tolerance
+        })
+        .count();
+    let interval_count = values.len() - 1;
+    let matched_result = Some(expectation_table_column_reference(table, column));
+    if failed_count == 0 {
+        (
+            "passed".to_owned(),
+            format!(
+                "all {interval_count} timestamp interval(s) match the expected {} s step",
+                format_number(expected_step)
+            ),
+            matched_result,
+        )
     } else {
-        Some((
+        (
             "failed".to_owned(),
-            "time axis coverage is incomplete".to_owned(),
-            Some(format!("timeseries_coverage:{}", coverage.binding)),
-        ))
+            format!(
+                "{failed_count} of {interval_count} timestamp interval(s) differ from the expected {} s step",
+                format_number(expected_step)
+            ),
+            matched_result,
+        )
     }
 }
 
 fn evaluate_between_expectation(
     suite_target: &str,
     column_name: &str,
-    min: f64,
-    max: f64,
+    lower: &ExpectationValue,
+    upper: &ExpectationValue,
     tables: &[RuntimeTable],
-) -> Option<(String, String, Option<String>)> {
-    let table = tables.iter().find(|table| table.binding == suite_target)?;
-    let column = table.column(column_name)?;
-    let values = numeric_values(column);
+) -> (String, String, Option<String>) {
+    let Ok((table, column)) = expectation_table_column(suite_target, column_name, tables) else {
+        return expectation_execution_failure(&format!(
+            "runtime table column `{suite_target}.{column_name}` is unavailable"
+        ));
+    };
+    let RuntimeValues::Number(values) = &column.values else {
+        return expectation_execution_failure(&format!(
+            "between expectation requires a numeric column, but `{column_name}` is `{}`",
+            column.type_name
+        ));
+    };
+    let min = match expectation_value_in_runtime_column_unit(column, lower) {
+        Ok(value) => value,
+        Err(reason) => return expectation_execution_failure(&reason),
+    };
+    let max = match expectation_value_in_runtime_column_unit(column, upper) {
+        Ok(value) => value,
+        Err(reason) => return expectation_execution_failure(&reason),
+    };
+    if min > max {
+        return expectation_execution_failure(
+            "between expectation lower bound exceeds its upper bound after unit conversion",
+        );
+    }
+    let checked_count = values.iter().flatten().count();
+    if checked_count == 0 && table.row_count > 0 {
+        return expectation_execution_failure(&format!(
+            "numeric column `{column_name}` has no values to evaluate"
+        ));
+    }
     let failed_count = values
         .iter()
         .filter(|value| value.is_some_and(|value| value < min || value > max))
         .count();
+    let unit = expectation_runtime_column_unit(column).unwrap_or("1");
+    let matched_result = Some(expectation_table_column_reference(table, column));
     if failed_count == 0 {
-        Some((
+        (
             "passed".to_owned(),
-            "all numeric values are inside the expected range".to_owned(),
-            None,
-        ))
+            format!(
+                "all {checked_count} numeric value(s) are inside [{}, {}] {unit}",
+                format_number(min),
+                format_number(max)
+            ),
+            matched_result,
+        )
     } else {
-        Some((
+        (
             "failed".to_owned(),
-            format!("{failed_count} numeric value(s) are outside the expected range"),
-            None,
-        ))
+            format!(
+                "{failed_count} of {checked_count} numeric value(s) are outside [{}, {}] {unit}",
+                format_number(min),
+                format_number(max)
+            ),
+            matched_result,
+        )
     }
 }
 
 fn evaluate_bound_expectation(
     suite_target: &str,
-    bound: &BoundConstraint,
+    column_name: &str,
+    operator: ExpectationOperator,
+    threshold: &ExpectationValue,
     tables: &[RuntimeTable],
-) -> Option<(String, String, Option<String>)> {
-    let table = tables.iter().find(|table| table.binding == suite_target)?;
-    let column = table.column(&bound.column)?;
-    let values = numeric_values(column);
+) -> (String, String, Option<String>) {
+    let Ok((table, column)) = expectation_table_column(suite_target, column_name, tables) else {
+        return expectation_execution_failure(&format!(
+            "runtime table column `{suite_target}.{column_name}` is unavailable"
+        ));
+    };
+    let RuntimeValues::Number(values) = &column.values else {
+        return expectation_execution_failure(&format!(
+            "bound expectation requires a numeric column, but `{column_name}` is `{}`",
+            column.type_name
+        ));
+    };
+    let threshold = match expectation_value_in_runtime_column_unit(column, threshold) {
+        Ok(value) => value,
+        Err(reason) => return expectation_execution_failure(&reason),
+    };
+    let checked_count = values.iter().flatten().count();
+    if checked_count == 0 && table.row_count > 0 {
+        return expectation_execution_failure(&format!(
+            "numeric column `{column_name}` has no values to evaluate"
+        ));
+    }
     let failed_count = values
         .iter()
-        .filter(|value| value.is_some_and(|value| !bound.accepts(value)))
+        .filter(|value| {
+            value.is_some_and(|value| !expectation_operator_accepts(operator, value, threshold))
+        })
         .count();
+    let unit = expectation_runtime_column_unit(column).unwrap_or("1");
+    let matched_result = Some(expectation_table_column_reference(table, column));
     if failed_count == 0 {
-        Some((
+        (
             "passed".to_owned(),
-            "all numeric values satisfy the expected bound".to_owned(),
-            None,
-        ))
+            format!(
+                "all {checked_count} numeric value(s) satisfy {} {} {unit}",
+                operator.as_str(),
+                format_number(threshold)
+            ),
+            matched_result,
+        )
     } else {
-        Some((
+        (
             "failed".to_owned(),
-            format!("{failed_count} numeric value(s) violate the expected bound"),
-            None,
-        ))
+            format!(
+                "{failed_count} of {checked_count} numeric value(s) violate {} {} {unit}",
+                operator.as_str(),
+                format_number(threshold)
+            ),
+            matched_result,
+        )
     }
 }
 
@@ -5131,45 +5320,152 @@ fn evaluate_monotonic_expectation(
     suite_target: &str,
     column_name: &str,
     tables: &[RuntimeTable],
-) -> Option<(String, String, Option<String>)> {
-    let table = tables.iter().find(|table| table.binding == suite_target)?;
-    let column = table.column(column_name)?;
-    let failed = match &column.values {
-        RuntimeValues::Number(values) => values
-            .iter()
-            .flatten()
-            .try_fold(None, |previous: Option<f64>, value| {
-                if previous.is_some_and(|previous| *value < previous) {
-                    Err(())
-                } else {
-                    Ok(Some(*value))
-                }
-            })
-            .is_err(),
-        RuntimeValues::Text(values) => values
-            .iter()
-            .filter_map(|value| parse_utc_timestamp_seconds(value))
-            .try_fold(None, |previous: Option<i64>, value| {
-                if previous.is_some_and(|previous| value < previous) {
-                    Err(())
-                } else {
-                    Ok(Some(value))
-                }
-            })
-            .is_err(),
+) -> (String, String, Option<String>) {
+    let Ok((table, column)) = expectation_table_column(suite_target, column_name, tables) else {
+        return expectation_execution_failure(&format!(
+            "runtime table column `{suite_target}.{column_name}` is unavailable"
+        ));
     };
-    if failed {
-        Some((
+    let (checked_count, failed_count) = match &column.values {
+        RuntimeValues::Number(values) => {
+            let values = values.iter().flatten().copied().collect::<Vec<_>>();
+            (
+                values.len(),
+                values
+                    .windows(2)
+                    .filter(|window| window[1] < window[0])
+                    .count(),
+            )
+        }
+        RuntimeValues::Text(values) if column.type_name == "DateTime" => {
+            let timestamps = values
+                .iter()
+                .map(|value| parse_utc_timestamp_seconds(value.trim()))
+                .collect::<Option<Vec<_>>>();
+            let Some(timestamps) = timestamps else {
+                return expectation_execution_failure(&format!(
+                    "DateTime column `{column_name}` contains missing or invalid timestamps"
+                ));
+            };
+            (
+                timestamps.len(),
+                timestamps
+                    .windows(2)
+                    .filter(|window| window[1] < window[0])
+                    .count(),
+            )
+        }
+        RuntimeValues::Text(_) => {
+            return expectation_execution_failure(&format!(
+            "monotonic expectation requires numeric or DateTime data, but `{column_name}` is `{}`",
+            column.type_name
+        ))
+        }
+    };
+    if checked_count == 0 && table.row_count > 0 {
+        return expectation_execution_failure(&format!(
+            "column `{column_name}` has no values to evaluate"
+        ));
+    }
+    let matched_result = Some(expectation_table_column_reference(table, column));
+    if failed_count > 0 {
+        (
             "failed".to_owned(),
-            "column values are not monotonic".to_owned(),
-            None,
-        ))
+            format!(
+                "{failed_count} descending transition(s) violate monotonic ordering across {checked_count} value(s)"
+            ),
+            matched_result,
+        )
     } else {
-        Some((
+        (
             "passed".to_owned(),
-            "column values are monotonic".to_owned(),
-            None,
-        ))
+            format!("all {checked_count} value(s) are monotonic"),
+            matched_result,
+        )
+    }
+}
+
+fn expectation_table_column<'a>(
+    suite_target: &str,
+    column_name: &str,
+    tables: &'a [RuntimeTable],
+) -> Result<(&'a RuntimeTable, &'a RuntimeColumn), ()> {
+    let table = tables
+        .iter()
+        .find(|table| table.binding == suite_target)
+        .ok_or(())?;
+    let column = table.column(column_name).ok_or(())?;
+    Ok((table, column))
+}
+
+fn expectation_table_column_reference(table: &RuntimeTable, column: &RuntimeColumn) -> String {
+    format!("table_column:{}.{}", table.binding, column.name)
+}
+
+fn expectation_execution_failure(reason: &str) -> (String, String, Option<String>) {
+    ("failed".to_owned(), reason.to_owned(), None)
+}
+
+fn runtime_expectation_value(value: &ExpectationValue) -> RuntimeExpectationValue {
+    RuntimeExpectationValue {
+        literal: value.literal.clone(),
+        value: value.value,
+        unit: value.unit.clone(),
+    }
+}
+
+fn expectation_duration_seconds(value: &ExpectationValue) -> Result<f64, String> {
+    let Some(unit) = value.unit.as_deref() else {
+        return Err("continuous expectation step has no time unit".to_owned());
+    };
+    convert_unit_delta_value(value.value, unit, "s").ok_or_else(|| {
+        format!(
+            "continuous expectation step `{}` cannot be converted to seconds",
+            value.literal
+        )
+    })
+}
+
+fn expectation_value_in_runtime_column_unit(
+    column: &RuntimeColumn,
+    value: &ExpectationValue,
+) -> Result<f64, String> {
+    let Some(source_unit) = value.unit.as_deref() else {
+        return Ok(value.value);
+    };
+    let Some(target_unit) = expectation_runtime_column_unit(column) else {
+        return Err(format!(
+            "runtime column `{}` does not expose a display unit for `{}`",
+            column.name, value.literal
+        ));
+    };
+    let converted = if column.type_name == "TemperatureDelta" {
+        convert_unit_delta_value(value.value, source_unit, target_unit)
+    } else {
+        convert_unit_value(value.value, source_unit, target_unit)
+    };
+    converted.ok_or_else(|| {
+        format!(
+            "expectation value `{}` cannot be converted from `{source_unit}` to `{target_unit}` for column `{}`",
+            value.literal, column.name
+        )
+    })
+}
+
+fn expectation_runtime_column_unit(column: &RuntimeColumn) -> Option<&str> {
+    column
+        .unit
+        .as_deref()
+        .or(column.canonical_unit.as_deref())
+        .or_else(|| matches!(column.type_name.as_str(), "Int" | "Float" | "Number").then_some("1"))
+}
+
+fn expectation_operator_accepts(operator: ExpectationOperator, value: f64, threshold: f64) -> bool {
+    match operator {
+        ExpectationOperator::GreaterThan => value > threshold,
+        ExpectationOperator::GreaterThanOrEqual => value >= threshold,
+        ExpectationOperator::LessThan => value < threshold,
+        ExpectationOperator::LessThanOrEqual => value <= threshold,
     }
 }
 
@@ -5363,18 +5659,6 @@ fn policy_quality_status(policy: &RuntimePolicyResult) -> &'static str {
     match policy.status.as_str() {
         "executed" | "validated" => "passed",
         other => quality_result_status(other),
-    }
-}
-
-fn policy_quality_reason(policy: &RuntimePolicyResult) -> &'static str {
-    if !policy.violations.is_empty() {
-        "schema constraint policy reported row-level violations"
-    } else if matches!(policy.status.as_str(), "executed" | "validated") {
-        "schema constraint policy passed"
-    } else if policy.status == "execution_error" {
-        "schema constraint policy could not be executed"
-    } else {
-        "schema constraint policy was recorded but not executed"
     }
 }
 
@@ -22247,53 +22531,6 @@ fn missing_rows(column: &RuntimeColumn) -> Vec<usize> {
             .map(|(index, _)| index + 2)
             .collect(),
     }
-}
-
-fn parse_between_constraint(text: &str) -> Option<(String, f64, f64)> {
-    let (column, rest) = text.split_once(" between ")?;
-    let (min_part, max_part) = rest.split_once(" and ")?;
-    Some((
-        column.trim().to_owned(),
-        first_number(min_part)?,
-        first_number(max_part)?,
-    ))
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct BoundConstraint {
-    column: String,
-    operator: String,
-    threshold: f64,
-}
-
-impl BoundConstraint {
-    fn accepts(&self, value: f64) -> bool {
-        match self.operator.as_str() {
-            ">=" => value >= self.threshold,
-            ">" => value > self.threshold,
-            "<=" => value <= self.threshold,
-            "<" => value < self.threshold,
-            _ => true,
-        }
-    }
-}
-
-fn parse_bound_constraint(text: &str) -> Option<BoundConstraint> {
-    for operator in [">=", "<=", ">", "<"] {
-        if let Some((column, rest)) = text.split_once(operator) {
-            return Some(BoundConstraint {
-                column: column.trim().to_owned(),
-                operator: operator.to_owned(),
-                threshold: first_number(rest)?,
-            });
-        }
-    }
-    None
-}
-
-fn first_number(text: &str) -> Option<f64> {
-    text.split_whitespace()
-        .find_map(|part| part.parse::<f64>().ok())
 }
 
 fn parse_plot_options(source: &str) -> PlotOptions {

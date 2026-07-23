@@ -207,6 +207,19 @@ conversion. `execution_error` is a defensive runtime state for an invalid or
 unavailable checked plan. Normal source mistakes are rejected by the compiler
 and do not become recorded constraint metadata.
 
+Table expectation lines follow the same compiler-owned boundary. The semantic
+model stores `ExpectationPlan::Continuous`, `Monotonic`, `Between`, or `Bound`
+with typed values and exact child spans. Known promoted schemas are checked for
+column existence, compatible target type, unit conversion, and ordered ranges at
+compile time. Runtime resolves the actual materialized table column and executes
+that plan directly. Filtered, selected, and sorted targets are projected as
+ordered expectation-only table views so their actual retained rows, visible
+columns, and sort order are checked without duplicating them in the public table
+artifact list. Runtime neither reparses the source line nor treats a schema
+policy result as an expectation result. Continuity steps are duration values
+converted to seconds, absolute-temperature bounds use affine conversion, and
+temperature-delta bounds use scale-only conversion.
+
 ## Current Limits
 
 Implemented for the official CSV path:

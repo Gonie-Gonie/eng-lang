@@ -900,17 +900,28 @@ fn parse_expectation_suite_decl(
     if !contains_symbol(tokens, Symbol::LBrace) {
         return None;
     }
-    let target = line_text
-        .trim_start()
-        .strip_prefix("expect")?
-        .trim()
-        .trim_end_matches('{')
-        .trim();
+    let brace_index = tokens
+        .iter()
+        .position(|token| matches!(token.kind, TokenKind::Symbol(Symbol::LBrace)))?;
+    let target_tokens = tokens.get(1..brace_index)?;
+    let target_first = target_tokens.first()?;
+    let target_last = target_tokens.last()?;
+    let line_start = target_first.span.column.checked_sub(1)?;
+    let text_end =
+        line_start.checked_add(target_last.span.end.checked_sub(target_first.span.start)?)?;
+    let target = line_text.get(line_start..text_end)?.trim();
     if target.is_empty() {
         return None;
     }
     Some(ExpectationSuiteDecl {
         target: target.to_owned(),
+        target_span: SourceSpan::new_in_source(
+            target_first.span.source_id,
+            target_first.span.start,
+            target_last.span.end,
+            target_first.span.line,
+            target_first.span.column,
+        ),
         line: first.span.line,
         span: first.span,
     })
@@ -929,13 +940,20 @@ fn parse_expectation_decl(
     if matches!(first.kind, TokenKind::Symbol(Symbol::RBrace)) {
         return None;
     }
-    let text = line_text.trim();
-    if text.is_empty() || text == "}" {
-        return None;
-    }
+    let last = tokens.last()?;
+    let line_start = first.span.column.checked_sub(1)?;
+    let text_end = line_start.checked_add(last.span.end.checked_sub(first.span.start)?)?;
+    let text = line_text.get(line_start..text_end)?;
     Some(ExpectationDecl {
         suite_line: owner_line,
         text: text.to_owned(),
+        text_span: SourceSpan::new_in_source(
+            first.span.source_id,
+            first.span.start,
+            last.span.end,
+            first.span.line,
+            first.span.column,
+        ),
         line: first.span.line,
         span: first.span,
     })
