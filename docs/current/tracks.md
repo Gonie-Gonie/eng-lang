@@ -75,9 +75,10 @@ and next cleanup action.
   imported state-space, immutable class-object, and complete system-owned
   component-graph metadata without exposing ordinary system-local names at
   root. It can also verify an unchanged typed Args block and expose registry
-  quantity `args.<field>` values to a changed scalar suffix. A changed direct
-  scalar class-object field or zero-argument method binding can reuse preserved
-  metadata and feed later scalar declarations. Separate changed-block paths
+  quantity `args.<field>` values to a changed scalar suffix. A changed scalar
+  class-object field chain or zero-argument method in a fast binding or
+  compatible explicit declaration can reuse preserved metadata; numeric
+  results can feed later scalar declarations. Separate changed-block paths
   reparse one root Args block, one root pure scalar function, one root schema,
   or one native sampling owner plus its flat `with` block, and reanalyze the
   complete following suffix of independent scalars and direct primitive sample

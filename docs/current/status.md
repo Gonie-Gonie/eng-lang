@@ -256,9 +256,10 @@ review material. It is not a broad solver claim.
   scalar arguments. Compiler-owned dimensionless math calls are accepted in
   the same direct, nested, and arithmetic shapes when each argument is
   dimensionless; explicit and `const` results must match their annotations.
-  A fast binding may also change between a verified direct scalar
-  class-object field and a zero-argument method call; its typed result may feed
-  later scalar declarations in that suffix. Composite member expressions,
+  A fast binding or compatible explicit declaration may also change between a
+  verified scalar class-object field chain and a zero-argument method call;
+  numeric results may feed later scalar declarations in that suffix. Explicit
+  annotations are checked against the resolved member type. Composite member expressions,
   argument-bearing methods, unknown members, and non-scalar fields retain full
   analysis.
   Full checks recursively validate those nested calls, including calls inside
@@ -341,7 +342,9 @@ review material. It is not a broad solver claim.
   and simple validations materialize natively; mutation, inheritance, argument
   methods, polymorphic dispatch, and simulation lowering remain outside scope.
   Invalid field chains select the exact unknown or non-object segment and report
-  the available fields or the path where traversal must stop.
+  the available fields or the path where traversal must stop. Incompatible
+  explicit member annotations select the complete RHS and are not registered as
+  executable aliases.
 
 ## Supported But Narrow Main Behavior
 

@@ -5126,6 +5126,10 @@ pub(crate) fn command_test(_args: Vec<String>) -> ExitCode {
             "E-CLASS-FIELD-ACCESS-002",
         ),
         (
+            "examples/diagnostics/error_messages/class_member_annotation_mismatch.eng",
+            "E-CLASS-MEMBER-TYPE-001",
+        ),
+        (
             "examples/diagnostics/error_messages/class_copy_unknown_source.eng",
             "E-CLASS-COPY-001",
         ),

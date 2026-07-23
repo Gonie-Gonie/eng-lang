@@ -1,0 +1,10 @@
+class Zone {
+    capacity: HeatCapacity [J/K]
+}
+
+office = Zone {
+    capacity = 120000 J/K
+}
+
+# Error: the explicit annotation must match the selected class member.
+capacity_label: String = office.capacity

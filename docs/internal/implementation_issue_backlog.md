@@ -514,13 +514,16 @@ Current coverage:
   report sections.
 - Compiler semantic analysis records `class_summary` and `object_summary`,
   evaluates supported object validation rules, checks required/unknown/typed
-  fields, and validates zero-argument method declarations/calls.
+  fields, validates zero-argument method declarations/calls, and makes
+  compatible explicitly annotated field/method aliases executable. An
+  incompatible annotation receives a ranged diagnostic and no executable alias.
 - CLI smoke checks class/object review and report artifacts including
   validation count, method count, copy-with construction, field access, and
   generated report HTML.
 - Error-message fixtures cover missing required fields, unknown fields,
   incompatible field values, validation failures, method return mismatches,
-  unknown method calls, and copy-with unknown sources.
+  unknown method calls, incompatible member annotations, and copy-with unknown
+  sources.
 - IDE object-summary inspection and LSP hover/member/object-literal completion
   expose class fields, defaults, required fields, and units.
 - `docs/internal/class_object/README.md`, the feature maturity matrix, and stable-core

@@ -25789,6 +25789,48 @@ copy_missing = nope with {
     }
 
     #[test]
+    fn explicit_class_member_diagnostic_uses_exact_utf16_source_range() {
+        let source = concat!(
+            "prefix = \"😀\"\r\n",
+            "class Zone {\r\n",
+            "    capacity: HeatCapacity [J/K]\r\n",
+            "}\r\n",
+            "office = Zone {\r\n",
+            "    capacity = 120000 J/K\r\n",
+            "}\r\n",
+            "capacity_label: String = office.capacity // repeated office.capacity 😀\r\n",
+        );
+        let snapshot = snapshot_for_source(
+            Path::new("explicit_class_member_diagnostic_utf16.eng"),
+            source,
+        );
+        let line_index = source
+            .lines()
+            .position(|line| line.contains("capacity_label:"))
+            .expect("explicit class member declaration line");
+        let line = source.lines().nth(line_index).expect("source line");
+        let expected = "office.capacity";
+        let byte_start = line.find(expected).expect("class member expression");
+        let diagnostic = snapshot
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "E-CLASS-MEMBER-TYPE-001")
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing class member diagnostic: {:?}",
+                    snapshot.diagnostics
+                )
+            });
+
+        assert_eq!(diagnostic.line, line_index + 1);
+        assert_eq!(diagnostic.start_character, utf16_len(&line[..byte_start]));
+        assert_eq!(
+            diagnostic.end_character,
+            utf16_len(&line[..byte_start + expected.len()])
+        );
+    }
+
+    #[test]
     fn object_literal_completion_marks_required_and_default_fields() {
         let source = r#"class Construction {
     name: String

@@ -1616,7 +1616,7 @@ fn parse_const_decl(tokens: &[Token], line_text: &str, context: ParseContext) ->
     if !matches!(third.kind, TokenKind::Symbol(Symbol::Colon)) {
         return None;
     }
-    let parts = typed_declaration_parts(first.span, line_text)?;
+    let parts = typed_declaration_parts(tokens, first.span, line_text)?;
     let expression = parts.expression?;
     let expression_span = parts.expression_span?;
     Some(ConstDecl {
@@ -2075,7 +2075,7 @@ fn parse_system_variable_decl(
         return None;
     }
 
-    let parts = typed_declaration_parts(first.span, line_text)?;
+    let parts = typed_declaration_parts(tokens, first.span, line_text)?;
 
     Some(SystemVariableDecl {
         role: role.to_owned(),
@@ -2166,7 +2166,7 @@ fn parse_operator_decl(
     if !matches!(third.kind, TokenKind::Symbol(Symbol::Colon)) {
         return None;
     }
-    let parts = typed_declaration_parts(first.span, line_text)?;
+    let parts = typed_declaration_parts(tokens, first.span, line_text)?;
     Some(ExplicitDecl {
         name: name.clone(),
         name_span: second.span,
@@ -4223,7 +4223,7 @@ fn parse_explicit_decl(
         return None;
     }
 
-    let parts = typed_declaration_parts(first.span, line_text)?;
+    let parts = typed_declaration_parts(tokens, first.span, line_text)?;
 
     Some(ExplicitDecl {
         name,
@@ -4294,13 +4294,21 @@ fn typed_annotation_parts(
 }
 
 fn typed_declaration_parts(
+    tokens: &[Token],
     line_anchor: SourceSpan,
     line_text: &str,
 ) -> Option<TypedDeclarationParts> {
-    let raw_after_colon = line_text.split_once(':')?.1.trim();
-    let (type_part, expression) = raw_after_colon
+    let first = tokens.first()?;
+    let line_start = first
+        .span
+        .start
+        .checked_sub(first.span.column.checked_sub(1)?)?;
+    let code_end = tokens.last()?.span.end.checked_sub(line_start)?;
+    let code = line_text.get(..code_end)?.trim_end();
+    let raw_after_colon = code.split_once(':')?.1.trim();
+    let (type_part, expression_source) = raw_after_colon
         .split_once('=')
-        .map(|(left, right)| (left.trim(), Some(right.trim().to_owned())))
+        .map(|(left, right)| (left.trim(), Some(right.trim())))
         .unwrap_or((raw_after_colon, None));
     let (type_name, unit) = split_type_and_unit(type_part);
     if type_name.is_empty() {
@@ -4312,8 +4320,9 @@ fn typed_declaration_parts(
         type_span,
         unit,
         unit_span,
-        expression,
-        expression_span: source_span_after_equals(line_anchor, line_text),
+        expression: expression_source.map(str::to_owned),
+        expression_span: expression_source
+            .and_then(|expression| source_span_for_subslice(line_anchor, line_text, expression)),
     })
 }
 

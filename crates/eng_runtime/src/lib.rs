@@ -24241,6 +24241,57 @@ mod tests {
     }
 
     #[test]
+    fn run_source_executes_annotated_chained_class_members() {
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repo root");
+        let source_dir = repo_root
+            .join("build")
+            .join("runtime-annotated-class-members");
+        let build_root = repo_root
+            .join("build")
+            .join("runtime-annotated-class-members-result");
+        let _ = fs::remove_dir_all(&source_dir);
+        let _ = fs::remove_dir_all(&build_root);
+        fs::create_dir_all(&source_dir).expect("source dir");
+        let virtual_path = source_dir.join("__ide_terminal__.eng");
+        let source = r#"class Zone {
+    name: String
+    capacity: HeatCapacity [J/K]
+    method summary() -> String = self.name
+}
+
+class Building {
+    zone: Zone
+}
+
+office = Zone {
+    name = "Office"
+    capacity = 120000 J/K
+}
+
+building = Building {
+    zone = office
+}
+
+zone_name: String = building.zone.name
+zone_capacity: HeatCapacity [kJ/K] = building.zone.capacity
+zone_summary: String = building.zone.summary()
+print "name={zone_name} capacity={zone_capacity: .1 kJ/K} summary={zone_summary}"
+"#;
+
+        let output =
+            run_source(&virtual_path, source, &build_root, &RunOptions::default()).expect("run");
+
+        assert_eq!(
+            output.stdout.trim(),
+            "name=Office capacity=120.0 kJ/K summary=Office"
+        );
+        assert!(!virtual_path.exists());
+    }
+
+    #[test]
     fn run_source_evaluates_url_and_environment_value_constructors() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")

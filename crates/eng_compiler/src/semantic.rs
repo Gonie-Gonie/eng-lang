@@ -1591,12 +1591,14 @@ pub(crate) struct IncrementalScalarDeclarationAnalysis {
 /// with component parameter validation; workflow expressions and non-scalar functions cannot enter
 /// this local semantic path. Preserved non-scalar or axis-bearing prefix bindings may remain in the
 /// trusted report, but suffix expressions cannot use them as aliases or operands, and every new
-/// suffix binding must resolve to a registered scalar quantity. Trusted Args metadata may expose
+/// suffix binding must resolve to a registered scalar quantity, except for a complete verified
+/// scalar class-member RHS. Trusted Args metadata may expose
 /// numeric `args.<field>` bindings to the same expression checks without adding those pseudo
 /// bindings to the returned semantic vectors.
-/// When the caller supplies verified class and object metadata, a fast binding may also use one
-/// scalar object-field chain or zero-argument method call. That member-derived binding may feed
-/// later aliases and arithmetic in the same suffix. Verified root sample-table bindings may
+/// When the caller supplies verified class and object metadata, a fast binding or compatible
+/// explicit declaration may also use one scalar object-field chain or zero-argument method call.
+/// That member-derived numeric binding may feed later aliases and arithmetic in the same suffix.
+/// Verified root sample-table bindings may
 /// expose one direct primitive metadata member such as `sample_count`, `method`, or `row_preview`;
 /// those `Count` or `String` results cannot feed later suffix expressions. Member access embedded
 /// inside a larger expression remains outside this path.
@@ -1655,6 +1657,7 @@ pub(crate) fn analyze_incremental_scalar_declarations(
     let mut timeseries_kernels = Vec::new();
     let mut fast_binding_count = 0usize;
     let mut explicit_declaration_count = 0usize;
+    let mut inferred_explicit_declaration_count = 0usize;
     let mut const_declaration_count = 0usize;
 
     for item in &program.items {
@@ -1695,14 +1698,27 @@ pub(crate) fn analyze_incremental_scalar_declarations(
             }
             AstItem::ExplicitDecl(declaration) if declaration.context == ParseContext::TopLevel => {
                 let expression = declaration.expression.as_deref()?;
-                if !registered_scalar_quantity_kind(&declaration.type_name)
-                    || !supports_incremental_annotated_scalar_expression(
-                        expression,
-                        &declaration.type_name,
-                        &available_bindings,
-                        functions,
-                    )
-                {
+                let supports_class_member = declaration.expression_span.is_some_and(|span| {
+                    incremental_class_member_semantic_type(expression, span, classes, class_objects)
+                        .is_some_and(|actual| {
+                            class_field_types_compatible(
+                                &SemanticType {
+                                    quantity_kind: declaration.type_name.clone(),
+                                    display_unit: declaration.unit.clone().unwrap_or_default(),
+                                },
+                                &actual,
+                            )
+                        })
+                });
+                let supports_annotated_scalar =
+                    registered_scalar_quantity_kind(&declaration.type_name)
+                        && supports_incremental_annotated_scalar_expression(
+                            expression,
+                            &declaration.type_name,
+                            &available_bindings,
+                            functions,
+                        );
+                if !supports_annotated_scalar && !supports_class_member {
                     return None;
                 }
                 analyze_explicit_decl(
@@ -1718,9 +1734,15 @@ pub(crate) fn analyze_incremental_scalar_declarations(
                         integrations: &mut integrations,
                         functions,
                         args_blocks,
+                        classes,
+                        class_objects,
                     },
                 );
                 explicit_declaration_count = explicit_declaration_count.checked_add(1)?;
+                if supports_class_member {
+                    inferred_explicit_declaration_count =
+                        inferred_explicit_declaration_count.checked_add(1)?;
+                }
             }
             AstItem::Const(declaration) if declaration.context == ParseContext::TopLevel => {
                 if !registered_scalar_quantity_kind(&declaration.type_name)
@@ -1754,12 +1776,41 @@ pub(crate) fn analyze_incremental_scalar_declarations(
     let annotated_declaration_count =
         explicit_declaration_count.checked_add(const_declaration_count)?;
     let declaration_count = fast_binding_count.checked_add(annotated_declaration_count)?;
+    let inferred_declaration_count =
+        fast_binding_count.checked_add(inferred_explicit_declaration_count)?;
     let output_types_are_supported = program
         .items
         .iter()
         .zip(&typed_bindings[prefix_count..])
         .all(|(item, binding)| {
             registered_scalar_quantity_kind(&binding.semantic_type.quantity_kind)
+                || match item {
+                    AstItem::FastBinding(declaration) => incremental_class_member_semantic_type(
+                        &declaration.expression,
+                        declaration.expression_span,
+                        classes,
+                        class_objects,
+                    )
+                    .is_some_and(|actual| {
+                        class_field_types_compatible(&binding.semantic_type, &actual)
+                    }),
+                    AstItem::ExplicitDecl(declaration) => declaration
+                        .expression
+                        .as_deref()
+                        .zip(declaration.expression_span)
+                        .and_then(|(expression, span)| {
+                            incremental_class_member_semantic_type(
+                                expression,
+                                span,
+                                classes,
+                                class_objects,
+                            )
+                        })
+                        .is_some_and(|actual| {
+                            class_field_types_compatible(&binding.semantic_type, &actual)
+                        }),
+                    _ => false,
+                }
                 || matches!(
                     item,
                     AstItem::FastBinding(declaration)
@@ -1772,7 +1823,7 @@ pub(crate) fn analyze_incremental_scalar_declarations(
                 )
         });
     if !diagnostics.is_empty()
-        || inferred_declarations.len() != fast_binding_count
+        || inferred_declarations.len() != inferred_declaration_count
         || consts.len() != const_declaration_count
         || expected_types.len() != annotated_declaration_count
         || typed_bindings.len() != prefix_count.checked_add(declaration_count)?
@@ -1908,7 +1959,10 @@ fn incremental_class_member_semantic_type(
             );
             diagnostics.is_empty().then_some(semantic_type).flatten()
         })?;
-    registered_scalar_quantity_kind(&semantic_type.quantity_kind).then_some(semantic_type)
+    (registered_scalar_quantity_kind(&semantic_type.quantity_kind)
+        || preview_scalar_type(&semantic_type.quantity_kind)
+        || temporal_scalar_type(&semantic_type.quantity_kind))
+    .then_some(semantic_type)
 }
 
 pub(crate) fn supports_incremental_annotated_scalar_expression(
@@ -2641,6 +2695,8 @@ pub fn analyze(program: &ParsedProgram) -> SemanticOutput {
                             integrations: &mut integrations,
                             functions: &functions,
                             args_blocks: &args_blocks,
+                            classes: &classes,
+                            class_objects: &class_objects,
                         },
                     );
                 }
@@ -15829,6 +15885,8 @@ struct ExplicitAnalysisOutputs<'a> {
     integrations: &'a mut Vec<IntegrationInfo>,
     functions: &'a [FunctionInfo],
     args_blocks: &'a [ArgsBlockInfo],
+    classes: &'a [ClassInfo],
+    class_objects: &'a [ClassObjectInfo],
 }
 
 fn analyze_explicit_decl(declaration: &ExplicitDecl, outputs: ExplicitAnalysisOutputs<'_>) {
@@ -15843,10 +15901,15 @@ fn analyze_explicit_decl(declaration: &ExplicitDecl, outputs: ExplicitAnalysisOu
         integrations,
         functions,
         args_blocks,
+        classes,
+        class_objects,
     } = outputs;
     expected_types.push(expected_type_from_explicit_decl(declaration));
     let available_bindings = typed_bindings.clone();
     let mut records_computed_expression = false;
+    let mut class_member_type = None;
+    let mut class_member_expression_recognized = false;
+    let mut records_class_member_expression = false;
 
     if let Some(expression) = &declaration.expression {
         check_dimensionless_operation(
@@ -15893,6 +15956,28 @@ fn analyze_explicit_decl(declaration: &ExplicitDecl, outputs: ExplicitAnalysisOu
         }
         if declaration.context == ParseContext::TopLevel {
             if let Some(expression_span) = declaration.expression_span {
+                class_member_expression_recognized =
+                    object_field_access_resolution(expression, classes, class_objects).is_some()
+                        || parse_object_method_call(expression, expression_span).is_some();
+                let diagnostic_start = diagnostics.len();
+                let method_call_type = validate_object_method_call_expression(
+                    expression,
+                    expression_span,
+                    classes,
+                    class_objects,
+                    diagnostics,
+                );
+                let field_access_type = validate_object_field_access_expression(
+                    expression,
+                    expression_span,
+                    classes,
+                    class_objects,
+                    diagnostics,
+                );
+                class_member_type = field_access_type.or(method_call_type);
+                records_class_member_expression =
+                    class_member_type.is_some() && diagnostics.len() == diagnostic_start;
+
                 let is_computed_scalar_call = parse_function_call(expression)
                     .is_some_and(|call| matches!(call.name.as_str(), "rmse" | "duration_above"));
                 if is_computed_scalar_call {
@@ -15927,6 +16012,22 @@ fn analyze_explicit_decl(declaration: &ExplicitDecl, outputs: ExplicitAnalysisOu
         .unwrap_or_else(|| default_unit_for_quantity(&declaration.type_name));
     let canonical_unit = default_unit_for_quantity(&declaration.type_name);
     let dimension = dimension_for_quantity(&declaration.type_name);
+    if records_class_member_expression {
+        let expected = SemanticType {
+            quantity_kind: declaration.type_name.clone(),
+            display_unit: display_unit.clone(),
+        };
+        if let Some(actual) = class_member_type.as_ref() {
+            if !class_field_types_compatible(&expected, actual) {
+                diagnostics.push(explicit_class_member_type_diagnostic(
+                    declaration,
+                    &expected,
+                    actual,
+                ));
+                records_class_member_expression = false;
+            }
+        }
+    }
     typed_bindings.push(TypedBinding {
         name: declaration.name.clone(),
         semantic_type: SemanticType {
@@ -15971,7 +16072,8 @@ fn analyze_explicit_decl(declaration: &ExplicitDecl, outputs: ExplicitAnalysisOu
             (&declaration.expression, declaration.expression_span)
         {
             if expression.trim_start().starts_with("select_first_row(")
-                || is_simple_member_expression(expression)
+                || records_class_member_expression
+                || (is_simple_member_expression(expression) && !class_member_expression_recognized)
                 || records_computed_expression
             {
                 inferred_declarations.push(InferredDeclaration {
@@ -15984,6 +16086,39 @@ fn analyze_explicit_decl(declaration: &ExplicitDecl, outputs: ExplicitAnalysisOu
                 });
             }
         }
+    }
+}
+
+fn explicit_class_member_type_diagnostic(
+    declaration: &ExplicitDecl,
+    expected: &SemanticType,
+    actual: &SemanticType,
+) -> Diagnostic {
+    let actual_annotation = semantic_type_annotation_label(actual);
+    let expected_annotation = semantic_type_annotation_label(expected);
+    Diagnostic::error(
+        "E-CLASS-MEMBER-TYPE-001",
+        declaration.line,
+        &format!(
+            "Explicit declaration `{}` expects `{expected_annotation}`, but class member expression `{}` has type `{actual_annotation}`.",
+            declaration.name,
+            declaration.expression.as_deref().unwrap_or_default(),
+        ),
+        Some(&format!(
+            "Change the annotation to `{actual_annotation}` or select a class member compatible with `{expected_annotation}`."
+        )),
+    )
+    .with_source_span(declaration.expression_span.unwrap_or(declaration.name_span))
+}
+
+fn semantic_type_annotation_label(semantic_type: &SemanticType) -> String {
+    if semantic_type.display_unit.is_empty() || semantic_type.display_unit == "unknown" {
+        semantic_type.quantity_kind.clone()
+    } else {
+        format!(
+            "{} [{}]",
+            semantic_type.quantity_kind, semantic_type.display_unit
+        )
     }
 }
 

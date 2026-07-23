@@ -170,6 +170,7 @@ E-CLASS-FIELD-TYPE-001 class field value has an incompatible type or quantity
 E-CLASS-FIELD-TYPE-002 class declaration uses an unknown field type
 E-CLASS-FIELD-ACCESS-001 class-object field access references an unknown field
 E-CLASS-FIELD-ACCESS-002 class-object field access continues through a non-object field
+E-CLASS-MEMBER-TYPE-001 explicit declaration annotation does not match its class member result
 E-CLASS-VALIDATION-001 class validation is not a supported comparison
 E-CLASS-VALIDATION-002 object value violates a class validation
 E-CLASS-METHOD-SELF-001 class method cannot resolve its direct self field

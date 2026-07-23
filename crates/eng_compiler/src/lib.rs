@@ -682,7 +682,8 @@ pub fn recheck_explicit_scalar_declaration_suffix_incrementally(
 ///
 /// The unified entry point may also preserve an unchanged richer prefix before the final scalar
 /// suffix. This requires a clean prior report; registered scalar types for every old and new suffix
-/// result; exact independent tail ownership for each patched semantic vector; cache and axis
+/// result, except for a complete verified scalar class-member RHS; exact independent tail
+/// ownership for each patched semantic vector; cache and axis
 /// metadata that can be regenerated from the prior semantic program; and an isolated old-suffix
 /// analysis that matches the report. Unchanged root scalar helpers, non-scalar or axis-bearing
 /// bindings, cached boundaries, and command metadata such as `print` may therefore remain
@@ -704,10 +705,11 @@ pub fn recheck_explicit_scalar_declaration_suffix_incrementally(
 /// declarations; arbitrary system-local executable bindings remain outside the module boundary.
 /// Imported class objects must reproduce their literal/copy construction, explicit and inherited
 /// fields, source provenance, validation results, and parallel typed/hover/type records exactly;
-/// duplicate object binding names are rejected. Once verified, a changed fast-binding suffix may
-/// read one scalar field or call one zero-argument method as its complete RHS, and later suffix
-/// declarations may reuse that derived scalar. Composite member expressions still use a full
-/// check. Only root
+/// duplicate object binding names are rejected. Once verified, a changed fast binding or explicit
+/// declaration may read one scalar field chain or call one zero-argument method as its complete
+/// RHS. Explicit annotations must match the resolved member type, and later numeric suffix
+/// declarations may reuse the derived scalar. Composite member expressions still use a full check.
+/// Only root
 /// import declaration lines are reparsed for verification; imported definitions and other richer
 /// prefix constructs are not reparsed or reanalyzed.
 /// An unchanged root `args { ... }` block may also remain in that prefix when its declaration,
@@ -2229,11 +2231,13 @@ fn recheck_parsed_scalar_declaration_suffix(
         .explicit_declaration_count
         .checked_add(previous_suffix.const_declaration_count)?;
     let previous_declaration_count = previous_suffix.declarations.len();
+    let previous_inferred_declaration_count =
+        incremental_suffix_inferred_declaration_count(report, previous_suffix)?;
     let record_offsets = IncrementalScalarRecordOffsets {
         inferred: report
             .inferred_declarations
             .len()
-            .checked_sub(previous_suffix.fast_binding_count)?,
+            .checked_sub(previous_inferred_declaration_count)?,
         const_info: report
             .semantic_program
             .consts
@@ -2321,6 +2325,7 @@ fn recheck_parsed_scalar_declaration_suffix(
             previous_suffix,
             record_offsets,
             previous_prefix_lines,
+            previous_inferred_declaration_count,
         );
     if !scalar_only_contract && !rich_prefix_contract {
         return None;
@@ -2392,13 +2397,12 @@ fn recheck_parsed_scalar_declaration_suffix(
         &report.semantic_program.classes,
         &report.semantic_program.class_objects,
     )?;
-    if previous_analysis.inferred_declarations.len() != previous_suffix.fast_binding_count
+    if previous_analysis.inferred_declarations.len() != previous_inferred_declaration_count
         || previous_analysis.consts.len() != previous_suffix.const_declaration_count
         || previous_analysis.expected_types.len()
             != previous_suffix
                 .explicit_declaration_count
                 .checked_add(previous_suffix.const_declaration_count)?
-        || source_analysis.inferred_declarations.len() != source_suffix.fast_binding_count
         || source_analysis.consts.len() != source_suffix.const_declaration_count
         || source_analysis.expected_types.len()
             != source_suffix
@@ -2744,6 +2748,56 @@ struct ScalarDeclarationRecord {
     name: String,
     line: usize,
     kind: ScalarDeclarationKind,
+}
+
+fn incremental_suffix_inferred_declaration_count(
+    report: &CheckReport,
+    suffix: &ParsedScalarDeclarationSuffix,
+) -> Option<usize> {
+    let declaration_kind = |name: &str, line: usize| {
+        suffix
+            .declarations
+            .iter()
+            .find(|declaration| declaration.name == name && declaration.line == line)
+            .map(|declaration| declaration.kind)
+    };
+    let belongs_to_suffix = |declaration: &InferredDeclaration| {
+        declaration.expression_span.source_id == SourceSpan::ROOT_SOURCE_ID
+            && declaration_kind(&declaration.name, declaration.line).is_some()
+    };
+    let count = report
+        .inferred_declarations
+        .iter()
+        .filter(|declaration| belongs_to_suffix(declaration))
+        .count();
+    let offset = report.inferred_declarations.len().checked_sub(count)?;
+    if report.inferred_declarations[..offset]
+        .iter()
+        .any(&belongs_to_suffix)
+    {
+        return None;
+    }
+
+    let mut inferred_keys = HashSet::new();
+    if !report.inferred_declarations[offset..]
+        .iter()
+        .all(|declaration| {
+            belongs_to_suffix(declaration)
+                && declaration_kind(&declaration.name, declaration.line)
+                    != Some(ScalarDeclarationKind::ConstDeclaration)
+                && inferred_keys.insert((declaration.name.as_str(), declaration.line))
+        })
+        || !suffix
+            .declarations
+            .iter()
+            .filter(|declaration| declaration.kind == ScalarDeclarationKind::FastBinding)
+            .all(|declaration| {
+                inferred_keys.contains(&(declaration.name.as_str(), declaration.line))
+            })
+    {
+        return None;
+    }
+    Some(count)
 }
 
 #[derive(Clone, Copy)]
@@ -4084,6 +4138,7 @@ fn incremental_rich_prefix_supports_scalar_suffix(
     suffix: &ParsedScalarDeclarationSuffix,
     offsets: IncrementalScalarRecordOffsets,
     prefix_lines: &[source::SourceLine],
+    inferred_declaration_count: usize,
 ) -> bool {
     let Some(annotated_declaration_count) = suffix
         .explicit_declaration_count
@@ -4115,7 +4170,7 @@ fn incremental_rich_prefix_supports_scalar_suffix(
             .inferred_declarations
             .len()
             .checked_sub(offsets.inferred)
-            == Some(suffix.fast_binding_count)
+            == Some(inferred_declaration_count)
         && report
             .semantic_program
             .consts
@@ -18725,11 +18780,15 @@ imported_better_wall = imported_wall with {
         let main_path = root.join("main.eng");
         let previous_source = r#"use "shared.eng"
 imported_wall_value = imported_better_wall.conductance
+annotated_imported_value: Conductance [W/K] = imported_better_wall.conductance
+annotated_imported_name: String = imported_better_wall.name
 factor = 0.5
 adjusted_conductance = imported_wall_value * factor
 "#;
         let source = r#"use "shared.eng"
 imported_wall_value = imported_better_wall.value()
+annotated_imported_value: Conductance [W/K] = imported_better_wall.value()
+annotated_imported_name: String = imported_better_wall.name
 factor = 0.75
 adjusted_conductance = imported_wall_value * factor
 "#;
@@ -18808,6 +18867,17 @@ adjusted_conductance = imported_wall_value * factor
             .find(|declaration| declaration.name == "imported_wall_value")
             .expect("changed method access should retain inferred metadata");
         assert_eq!(reused_member.expression, "imported_better_wall.value()");
+        for (name, expression) in [
+            ("annotated_imported_value", "imported_better_wall.value()"),
+            ("annotated_imported_name", "imported_better_wall.name"),
+        ] {
+            let declaration = reused
+                .inferred_declarations
+                .iter()
+                .find(|declaration| declaration.name == name)
+                .unwrap_or_else(|| panic!("missing incremental declaration `{name}`"));
+            assert_eq!(declaration.expression, expression);
+        }
         let adjusted = reused
             .semantic_program
             .typed_bindings
@@ -23342,6 +23412,9 @@ system Envelope {
             "campus_zone_name = campus.building.zone.name\n",
             "campus_zone_summary = campus.building.zone.summary()\n",
             "campus_method_zone_name = campus.zone_name()\n",
+            "annotated_zone_name: String = building.zone.name // nested field\n",
+            "annotated_zone_capacity: HeatCapacity [J/K] = building.zone.capacity\n",
+            "annotated_zone_summary: String = building.zone.summary() // nested method\n",
         );
         let report = check_source("chained_class_access.eng", source, &CheckOptions::default());
 
@@ -23354,6 +23427,9 @@ system Envelope {
             ("campus_zone_name", "String", ""),
             ("campus_zone_summary", "String", ""),
             ("campus_method_zone_name", "String", ""),
+            ("annotated_zone_name", "String", "unknown"),
+            ("annotated_zone_capacity", "HeatCapacity", "J/K"),
+            ("annotated_zone_summary", "String", "unknown"),
         ] {
             let binding = report
                 .semantic_program
@@ -23363,6 +23439,18 @@ system Envelope {
                 .unwrap_or_else(|| panic!("missing typed binding `{binding_name}`"));
             assert_eq!(binding.semantic_type.quantity_kind, quantity_kind);
             assert_eq!(binding.semantic_type.display_unit, display_unit);
+        }
+        for (name, expression) in [
+            ("annotated_zone_name", "building.zone.name"),
+            ("annotated_zone_capacity", "building.zone.capacity"),
+            ("annotated_zone_summary", "building.zone.summary()"),
+        ] {
+            let declaration = report
+                .inferred_declarations
+                .iter()
+                .find(|declaration| declaration.name == name)
+                .unwrap_or_else(|| panic!("missing executable declaration `{name}`"));
+            assert_eq!(declaration.expression, expression);
         }
         let building = report
             .semantic_program
@@ -23378,6 +23466,76 @@ system Envelope {
             .find(|class_info| class_info.name == "Campus")
             .expect("Campus class metadata");
         assert_eq!(campus.methods[0].status, "typed");
+    }
+
+    #[test]
+    fn explicit_class_member_declarations_reject_invalid_fields_and_annotations() {
+        let source = concat!(
+            "class Zone {\n",
+            "    name: String\n",
+            "    capacity: HeatCapacity [J/K]\n",
+            "}\n",
+            "class Building {\n",
+            "    zone: Zone\n",
+            "}\n",
+            "office = Zone {\n",
+            "    name = \"Office\"\n",
+            "    capacity = 120000 J/K\n",
+            "}\n",
+            "building = Building {\n",
+            "    zone = office\n",
+            "}\n",
+            "wrong_type: String = building.zone.capacity // repeated building.zone.capacity\n",
+            "missing_field: String = building.zone.missing\n",
+        );
+        let report = check_source(
+            "invalid_explicit_class_member.eng",
+            source,
+            &CheckOptions::default(),
+        );
+
+        let wrong_type = report
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "E-CLASS-MEMBER-TYPE-001")
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing class member type diagnostic: {:#?}",
+                    report.diagnostics
+                )
+            });
+        let wrong_type_span = wrong_type
+            .source_span
+            .expect("class member type diagnostic should own its expression span");
+        assert_eq!(
+            &source[wrong_type_span.start..wrong_type_span.end],
+            "building.zone.capacity"
+        );
+        assert_eq!(
+            wrong_type.help.as_deref(),
+            Some(
+                "Change the annotation to `HeatCapacity [J/K]` or select a class member compatible with `String`."
+            )
+        );
+
+        let missing_field = report
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "E-CLASS-FIELD-ACCESS-001")
+            .unwrap_or_else(|| panic!("missing class field diagnostic: {:#?}", report.diagnostics));
+        let missing_field_span = missing_field
+            .source_span
+            .expect("class field diagnostic should own the invalid segment span");
+        assert_eq!(
+            &source[missing_field_span.start..missing_field_span.end],
+            "missing"
+        );
+        assert!(["wrong_type", "missing_field"].iter().all(|name| {
+            report
+                .inferred_declarations
+                .iter()
+                .all(|declaration| declaration.name != *name)
+        }));
     }
 
     #[test]

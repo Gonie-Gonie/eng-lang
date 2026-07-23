@@ -25353,6 +25353,9 @@ building_zone_name = building.zone_name()
 campus_zone_name = campus.building.zone.name
 campus_zone_summary = campus.building.zone.summary()
 campus_method_zone_name = campus.zone_name()
+annotated_zone_name: String = building.zone.name
+annotated_zone_capacity: HeatCapacity [kJ/K] = building.zone.capacity
+annotated_zone_summary: String = building.zone.summary()
 "#;
         let report = check_source("chained-class-object.eng", source, &CheckOptions::default());
         assert!(!report.has_errors(), "{:#?}", report.diagnostics);
@@ -25414,6 +25417,12 @@ campus_method_zone_name = campus.zone_name()
             numeric.binding == "zone_capacity"
                 && numeric.value == Some(120000.0)
                 && numeric.display_unit == "J/K"
+                && numeric.status == "certain_fast_path"
+        }));
+        assert!(runtime.numeric_values.iter().any(|numeric| {
+            numeric.binding == "annotated_zone_capacity"
+                && numeric.value == Some(120.0)
+                && numeric.display_unit == "kJ/K"
                 && numeric.status == "certain_fast_path"
         }));
     }

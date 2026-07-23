@@ -131,11 +131,13 @@ block or inline return expression; missing-return diagnostics use the function
 name because there is no expression. Component assembly balance and
 algebraic-loop diagnostics use the first source component name as their stable
 anchor. Unconnected-port diagnostics use the port name, and invalid port-domain
-diagnostics use the complete domain reference. A corpus gate scans all 156
+diagnostics use the complete domain reference. A corpus gate scans all 157
 example, diagnostic, and grammar-fixture `.eng` files and requires every
 diagnostic in these assembly/port classes to retain a valid compiler range.
 Domain declarations additionally preserve generic kind/name, variable type/unit,
-and conservation ranges. Component declarations preserve parameter annotations
+and conservation ranges. Class member annotation mismatches select the complete
+field-chain or method-call RHS, while invalid chains select only the unknown or
+non-object segment. Component declarations preserve parameter annotations
 and defaults, local expressions and equation sides, constructor values, and both
 connect endpoints; system equations preserve both source sides. Domain contract,
 connect compatibility, component parameter/equation/boundary/behavior, and
@@ -188,7 +190,7 @@ join expression; run-case source and option errors select the source or option
 key; deprecated root/test declarations select their source keyword/header; and
 implicit TimeSeries fill warnings select the fill expression. A missing
 run-case `results` map produces one diagnostic on its owner expression rather
-than duplicate messages. The global 156-file corpus gate requires zero uses of
+than duplicate messages. The global 157-file corpus gate requires zero uses of
 the older range-inference path. That inference code remains only as a defensive
 compatibility path for diagnostics outside the checked compiler corpus.
 Diagnostics owned by an imported file are not published against the checked

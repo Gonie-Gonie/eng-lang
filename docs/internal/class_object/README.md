@@ -144,6 +144,8 @@ building = Building {
 wall_u = wall.u_value
 zone_name = building.zone.name
 zone_summary = building.zone.summary()
+typed_zone_name: String = building.zone.name
+typed_capacity: HeatCapacity [kJ/K] = building.zone.thermal_capacity
 ```
 
 Field access is type-checked and reads the materialized object value. Chained
@@ -151,6 +153,10 @@ access follows each object-valued field to its referenced runtime object. The
 first example becomes a native `ThermalTransmittance [W/m2/K]` scalar that can
 be formatted, printed, serialized, and consumed by later supported scalar
 expressions; the latter examples return the nested `Zone` values.
+An explicit declaration keeps its requested compatible display unit and is
+executable through the same native path. If its annotation does not match the
+resolved field or method result, the compiler reports the complete RHS instead
+of recording a misleading executable alias.
 
 ## Static Module Objects
 
@@ -168,11 +174,12 @@ parallel type/hover metadata. Object names share one compilation-wide binding
 namespace; a duplicate imported or root name is an error. Arbitrary top-level
 `name = expression` executable bindings are still not imported.
 
-The bounded editor recheck may change a final fast-binding suffix between a
-registered-scalar field chain and a zero-argument method:
+The bounded editor recheck may change a final fast binding or compatible
+explicit declaration between a scalar field chain and a zero-argument method:
 
 ```text
 wall_u = standard_wall.conductance()
+typed_wall_u: Conductance [W/K] = standard_wall.conductance()
 scaled_u = wall_u * 0.5
 ```
 
@@ -194,6 +201,7 @@ non-scalar field uses full analysis.
 | `E-CLASS-FIELD-TYPE-002` | Class field uses an unknown type. |
 | `E-CLASS-FIELD-ACCESS-001` | A class-object field path references an unknown field. |
 | `E-CLASS-FIELD-ACCESS-002` | A class-object field path continues through a non-object field. |
+| `E-CLASS-MEMBER-TYPE-001` | An explicit declaration annotation is incompatible with its class field or method result. |
 | `E-CLASS-VALIDATION-001` | Class validation rule is not a supported comparison. |
 | `E-CLASS-VALIDATION-002` | Object literal fails a class validation rule. |
 | `E-CLASS-METHOD-SELF-001` | Method return expression cannot resolve `self.<field>`. |
@@ -215,6 +223,7 @@ Diagnostic fixtures live under `examples/diagnostics/error_messages/`:
 - `class_method_unknown.eng`
 - `class_field_access_unknown.eng`
 - `class_field_access_non_object.eng`
+- `class_member_annotation_mismatch.eng`
 - `class_copy_unknown_source.eng`
 
 ## Artifact Surface
