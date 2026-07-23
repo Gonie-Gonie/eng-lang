@@ -37,7 +37,8 @@ embedding compiler logic in JavaScript.
   column/constraint/missing-policy changes; stable-contract function body edits
   and stable-column schema policy edits can also retain a verified unchanged
   native workflow tail, including CSV/config promotions and native HTTP
-  request/download plus file-operation/process-run boundaries
+  request/download, file-operation/process-run boundaries, and fully
+  revalidated uncertainty records
 - quote/escape-aware call and workflow-option diagnostics, so commas, semicolons,
   parentheses, and arithmetic symbols inside strings do not become arguments,
   process `env` entries, or scalar operators
@@ -315,8 +316,12 @@ HTTP request binding/URL spans and download URL/owner lines are included, with
 attached `with` and dependency metadata; unspanned query/header values and
 download targets remain eligible only while every outside line is byte-exact.
 Native `copy`/`move`/`delete`/`mkdir` operations and `run command` records are
-also retained only after their operation/path or binding/command spans, owner
-lines, optional-span structure, and attached options pass the same checks.
+  also retained only after their operation/path or binding/command spans, owner
+  lines, optional-span structure, and attached options pass the same checks.
+  Unchanged uncertainty records validate and rebase every binding, expression,
+  source, positional-argument, and named-argument span, then regenerate the
+  complete `UncertaintyInfo` from the rebased typed environment. Unspanned
+  method, quantity/unit, sample-count, and propagation fields must match exactly.
 Invalid returns,
 side effects, additional root functions, changed imports or tail text, contract
 changes before a workflow tail, stale ownership, unsupported source-ranged tail

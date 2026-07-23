@@ -102,7 +102,11 @@ and next cleanup action.
   including request binding/URL ownership, download URL ownership, and attached
   `with` metadata. Native file-operation and `run command` tails now do the
   same for their operation/source/destination or binding/command ownership and
-  attached options.
+  attached options. Unchanged uncertainty tails validate and move binding,
+  expression, source, positional-argument, and named-argument spans, then
+  regenerate each complete record from the rebased typed environment. Reuse is
+  rejected when unspanned method, quantity/unit, sample-count, or propagation
+  metadata no longer matches.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system

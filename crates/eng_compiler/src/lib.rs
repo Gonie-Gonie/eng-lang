@@ -2455,7 +2455,6 @@ fn rebase_supported_workflow_tail_spans(
             .args_blocks
             .iter()
             .any(|item| item.line >= rebaser.previous_tail_line)
-        || !semantic.uncertainty_infos.is_empty()
         || !semantic.systems.is_empty()
         || !semantic.state_space_type_blocks.is_empty()
         || !semantic.state_space_vectors.is_empty()
@@ -2514,6 +2513,47 @@ fn rebase_supported_workflow_tail_spans(
     }
     for download in &mut semantic.net_downloads {
         rebaser.rebase_with_line(&mut download.url_span, &mut download.line)?;
+    }
+    let (typed_bindings, uncertainty_infos) =
+        (&semantic.typed_bindings, &mut semantic.uncertainty_infos);
+    for info in uncertainty_infos {
+        rebaser.rebase_matching_with_line(&mut info.binding_span, &info.binding, &mut info.line)?;
+        rebaser.rebase_matching(&mut info.expression_span, &info.expression)?;
+        if info.expression_span.line != info.line {
+            return None;
+        }
+        rebaser.rebase_optional_matching(&mut info.source_span, info.source.as_deref())?;
+        if info.source_span.is_some_and(|span| span.line != info.line) {
+            return None;
+        }
+        for argument in &mut info.positional_arguments {
+            rebaser.rebase_matching(&mut argument.span, &argument.value)?;
+            if argument.span.line != info.line {
+                return None;
+            }
+        }
+        for argument in &mut info.named_arguments {
+            rebaser.rebase_matching(&mut argument.key_span, &argument.name)?;
+            rebaser.rebase_matching(&mut argument.value_span, &argument.value)?;
+            if argument.key_span.line != info.line || argument.value_span.line != info.line {
+                return None;
+            }
+        }
+
+        let binding = FastBinding {
+            name: info.binding.clone(),
+            expression: info.expression.clone(),
+            expression_span: info.expression_span,
+            is_command_style: false,
+            promotion: None,
+            db_read: None,
+            line: info.line,
+            span: info.binding_span,
+            context: ParseContext::TopLevel,
+        };
+        if uncertainty::uncertainty_info(&binding, typed_bindings).as_ref() != Some(info) {
+            return None;
+        }
     }
     for promotion in &mut semantic.csv_promotions {
         rebase_schema_promotion_spans(
@@ -19073,6 +19113,156 @@ factor = 0.5
             "static file imports must retain full analysis for sampling line movement"
         );
         std::fs::remove_dir_all(&import_root).expect("sampling import fixture cleanup");
+    }
+
+    #[test]
+    fn incrementally_rechecks_sampling_blocks_before_unchanged_uncertainty_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "T_supply_meas = measured(12 degC, std=0.2 K)\n",
+            "Q_coil_dist = normal(mean=5 kW, std=0.8 kW, samples=31)\n",
+            "Q_coil_ensemble = ensemble(Q_coil_dist, samples=31)\n",
+            "Q_total_unc = propagate(Q_coil_dist, method=linear, scale=1.08, offset=0.4 kW)\n",
+            "gain = 1.08\n",
+            "Q_offset = 500 W\n",
+            "Q_arithmetic_unc = Q_coil_dist * gain + Q_offset\n",
+            "with {\n",
+            "    uncertainty = linear\n",
+            "    samples = 31\n",
+            "}\n",
+            "print \"uncertainty ready\"\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "T_supply_meas = measured(12 degC, std=0.2 K)\n",
+            "Q_coil_dist = normal(mean=5 kW, std=0.8 kW, samples=31)\n",
+            "Q_coil_ensemble = ensemble(Q_coil_dist, samples=31)\n",
+            "Q_total_unc = propagate(Q_coil_dist, method=linear, scale=1.08, offset=0.4 kW)\n",
+            "gain = 1.08\n",
+            "Q_offset = 500 W\n",
+            "Q_arithmetic_unc = Q_coil_dist * gain + Q_offset\n",
+            "with {\n",
+            "    uncertainty = linear\n",
+            "    samples = 31\n",
+            "}\n",
+            "print \"uncertainty ready\"\n",
+        );
+        let previous = check_source(
+            "incremental-sampling-uncertainty-tail.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        assert_eq!(previous.semantic_program.uncertainty_infos.len(), 5);
+
+        let reused = recheck_sampling_block_incrementally(&previous, previous_source, source)
+            .expect("an unchanged uncertainty tail should support checked rebasing");
+        let fresh = check_source(
+            "incremental-sampling-uncertainty-tail.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            fresh.diagnostics.is_empty(),
+            "unexpected changed diagnostics: {:#?}",
+            fresh.diagnostics
+        );
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(
+            reused.semantic_program.uncertainty_infos[0].line,
+            previous.semantic_program.uncertainty_infos[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.uncertainty_infos[1].named_arguments[0]
+                .key_span
+                .line,
+            previous.semantic_program.uncertainty_infos[1].named_arguments[0]
+                .key_span
+                .line
+                + 1
+        );
+        assert_eq!(
+            reused.semantic_program.uncertainty_infos[3]
+                .source_span
+                .expect("propagation source span")
+                .line,
+            previous.semantic_program.uncertainty_infos[3]
+                .source_span
+                .expect("previous propagation source span")
+                .line
+                + 1
+        );
+
+        let same_width_source = previous_source.replacen("seed = 42", "seed = 84", 1);
+        let same_width_reused =
+            recheck_sampling_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("same-width sampling edits should preserve uncertainty tails");
+        let same_width_fresh = check_source(
+            "incremental-sampling-uncertainty-tail.eng",
+            &same_width_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_tail = source.replacen("std=0.2 K", "std=0.3 K", 1);
+        assert!(
+            recheck_sampling_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "a changed uncertainty tail must use full analysis"
+        );
+        let mut stale_span = previous.clone();
+        stale_span.semantic_program.uncertainty_infos[1].named_arguments[0]
+            .key_span
+            .start += 1;
+        assert!(
+            recheck_sampling_block_incrementally(&stale_span, previous_source, source,).is_none(),
+            "stale uncertainty argument spans must reject reuse"
+        );
+        let mut stale_derived = previous.clone();
+        stale_derived.semantic_program.uncertainty_infos[3].sample_count += 1;
+        assert!(
+            recheck_sampling_block_incrementally(&stale_derived, previous_source, source,)
+                .is_none(),
+            "stale unspanned uncertainty fields must reject reuse"
+        );
     }
 
     #[test]

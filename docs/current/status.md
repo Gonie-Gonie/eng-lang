@@ -178,7 +178,12 @@ review material. It is not a broad solver claim.
   metadata follows the same checked tail. Unchanged `copy`, `move`, `delete`,
   `mkdir`, and `run command` tails use the same contract: operation/source/
   destination/`to` or binding/`run`/`command`/operand spans and owner lines must
-  all remain coherent before attached options are retained. A third strict
+  all remain coherent before attached options are retained. Unchanged
+  uncertainty records are eligible only after their binding, expression,
+  source, positional-argument, and named-argument spans are validated and
+  rebased. The compiler then regenerates each complete `UncertaintyInfo` from
+  the rebased typed environment and requires exact equality for unspanned
+  method, quantity/unit, sample-count, and propagation fields. A third strict
   path, `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and
@@ -202,6 +207,7 @@ review material. It is not a broad solver claim.
   schema column-contract changes before workflow tails, changed workflow-tail
   text after a function, schema, or sampling block, function contract changes
   before a workflow tail, static file imports during function, schema, or sampling line movement,
+  changed uncertainty tails, stale uncertainty spans or derived fields,
   remaining unsupported source-ranged tail families,
   sampling parameter-contract changes, nested sampling options, changed sample
   members embedded in larger suffix expressions, invalid

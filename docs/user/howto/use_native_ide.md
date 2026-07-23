@@ -157,7 +157,12 @@ Editor
   change width, and token-free blank/comment lines may be inserted or removed
   inside the block; supported downstream spans and line metadata are validated
   against the unchanged text and moved automatically. Sampling line movement
-  uses full analysis when static file imports are present.
+  can retain later uncertainty calculations only after every binding,
+  expression, source, positional-argument, and named-argument span is checked.
+  The compiler regenerates each complete uncertainty record from the moved
+  typed environment, so changed text or stale method, unit, sample-count, and
+  propagation metadata selects full analysis. Sampling line movement uses full
+  analysis when static file imports are present.
   Redacted CLI
   values, runtime-dependent or invalid defaults,
   invalid returns, side effects, policies or nested blocks, additional root

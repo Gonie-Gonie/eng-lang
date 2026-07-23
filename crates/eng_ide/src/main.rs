@@ -5406,6 +5406,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "native_ide_reuses_changed_schema_policy_before_workflow_tail",
         "native_ide_reuses_changed_sampling_block_analysis",
         "native_ide_reuses_sampling_blocks_before_file_process_tails",
+        "native_ide_reuses_sampling_blocks_before_uncertainty_tails",
         "native_ide_incremental_analysis_rejects_stale_or_different_context",
         "native_ide_signature_help_uses_compiler_analysis_and_utf16_positions",
     ] {
@@ -6572,6 +6573,94 @@ mod tests {
                 .line,
             8
         );
+    }
+
+    #[test]
+    fn native_ide_reuses_sampling_blocks_before_uncertainty_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let state = IdeState::default();
+        let path = Path::new("native_ide_sampling_uncertainty_tail_cache.eng");
+        let documents = Vec::new();
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "Q_coil_dist = normal(mean=5 kW, std=0.8 kW, samples=31)\n",
+            "Q_coil_ensemble = ensemble(Q_coil_dist, samples=31)\n",
+            "Q_total_unc = propagate(Q_coil_dist, method=linear, scale=1.08, offset=0.4 kW)\n",
+            "print \"uncertainty ready\"\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "Q_coil_dist = normal(mean=5 kW, std=0.8 kW, samples=31)\n",
+            "Q_coil_ensemble = ensemble(Q_coil_dist, samples=31)\n",
+            "Q_total_unc = propagate(Q_coil_dist, method=linear, scale=1.08, offset=0.4 kW)\n",
+            "print \"uncertainty ready\"\n",
+        );
+        assert_eq!(initial_source.len() + 2, source.len());
+
+        let initial = ide_analysis_report(&state, path, initial_source, &documents)
+            .expect("initial sampling uncertainty analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached sampling uncertainty analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, path, source, &documents)
+            .expect("changed sampling uncertainty analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed sampling uncertainty analysis")
+                .validated_at,
+            validated_at,
+            "uncertainty-tail reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.sample_generations[0].count, 12);
+        assert_eq!(reused.semantic_program.uncertainty_infos.len(), 3);
+        let distribution = &reused.semantic_program.uncertainty_infos[0];
+        assert_eq!(distribution.line, 9);
+        assert_eq!(distribution.sample_count, 31);
+        assert_eq!(distribution.named_arguments[0].key_span.line, 9);
+        let propagation = &reused.semantic_program.uncertainty_infos[2];
+        assert_eq!(propagation.line, 11);
+        assert_eq!(
+            propagation
+                .source_span
+                .expect("propagation source span")
+                .line,
+            11
+        );
+        assert_eq!(propagation.propagation[0].source, "Q_coil_dist");
     }
 
     #[test]
