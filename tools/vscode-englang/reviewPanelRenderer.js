@@ -17,6 +17,8 @@ function renderReviewSummaryHtml(review, sourcePath, nonce, artifactLinks = []) 
   const inputs = reviewArray(doc, "inputs");
   const calculations = reviewArray(doc, "calculations");
   const symbols = reviewArray(doc, "symbols");
+  const modelResults = symbols.filter(isModelReviewResult);
+  const ordinarySymbols = symbols.filter((symbol) => !isModelReviewResult(symbol));
   const units = reviewArray(doc, "units_quantities", "unitsQuantities");
   const schemas = reviewArray(doc, "schemas");
   const timeAxes = reviewArray(doc, "time_axes", "timeAxes");
@@ -34,10 +36,14 @@ function renderReviewSummaryHtml(review, sourcePath, nonce, artifactLinks = []) 
   const nativeModuleCount = modules.filter((module) => moduleStatusCategory(module) === "native").length;
   const plannedModuleCount = modules.filter((module) => moduleStatusCategory(module) === "planned").length;
   const internalModuleCount = modules.filter((module) => moduleStatusCategory(module) === "internal").length;
+  const trainedModelCount = modelResults.filter((item) => modelReviewProvenance(item) === "runtime_model").length;
+  const modelEvaluationCount = modelResults.filter((item) => modelReviewProvenance(item) === "runtime_model_metrics").length;
+  const predictionResultCount = modelResults.filter((item) => modelReviewProvenance(item) === "runtime_prediction").length;
 
   const counts = [
     ["Inputs", countOrContract(inputs, contract, "input_count", "inputCount")],
-    ["Symbols", countOrContract(symbols, contract, "symbol_count", "symbolCount")],
+    ["Symbols", symbols.length ? ordinarySymbols.length : countOrContract(symbols, contract, "symbol_count", "symbolCount")],
+    ["Model results", modelResults.length],
     ["Units", countOrContract(units, contract, "unit_quantity_count", "unitQuantityCount")],
     ["Schemas", countOrContract(schemas, contract, "schema_count", "schemaCount")],
     ["Time axes", countOrContract(timeAxes, contract, "time_axis_count", "timeAxisCount")],
@@ -220,6 +226,9 @@ function renderReviewSummaryHtml(review, sourcePath, nonce, artifactLinks = []) 
       ${badge("Status", doc.status || "-")}
       ${badge("Diagnostics", diagnostics.length)}
       ${badge("Runtime values", runtimeEvidence.numeric_value_count ?? runtimeEvidence.numericValueCount ?? 0)}
+      ${badge("Models", trainedModelCount)}
+      ${badge("Evaluations", modelEvaluationCount)}
+      ${badge("Predictions", predictionResultCount)}
       ${badge("Native modules", nativeModuleCount)}
       ${badge("Planned", plannedModuleCount)}
       ${badge("Internal", internalModuleCount)}
@@ -270,7 +279,7 @@ function renderReviewSummaryHtml(review, sourcePath, nonce, artifactLinks = []) 
     <h2>Symbols</h2>
     ${renderReviewTable(
       ["Line", "Name", "Quantity", "Unit", "Source", "Runtime", "Status"],
-      symbols,
+      ordinarySymbols,
       "No symbols.",
       (symbol) => `<tr>
         <td>${sourceLineCell(symbol)}</td>
@@ -346,6 +355,25 @@ function renderReviewSummaryHtml(review, sourcePath, nonce, artifactLinks = []) 
         <td><code>${escapeHtml(reviewRuntimeSummary(derived))}</code></td>
         <td>${statusPill(reviewRuntimeStatus(derived))}</td>
       </tr>`
+    )}
+
+    <h2>Model Results</h2>
+    ${renderReviewTable(
+      ["Line", "Binding", "Result", "Target", "Data", "Metrics", "Evidence"],
+      modelResults,
+      "No model runtime results.",
+      (item) => {
+        const result = reviewRuntimeResult(item);
+        return `<tr>
+          <td>${sourceLineCell(item)}</td>
+          <td><strong>${escapeHtml(reviewValue(item, "name", "binding"))}</strong></td>
+          <td><strong>${escapeHtml(modelReviewKindLabel(result))}</strong><div class="muted">${statusPill(modelReviewStatusLabel(result))}</div></td>
+          <td>${escapeHtml(modelReviewTargetSummary(result))}</td>
+          <td>${escapeHtml(modelReviewDataSummary(result))}</td>
+          <td>${escapeHtml(modelReviewMetricSummary(result))}</td>
+          <td>${modelReviewEvidenceCell(result)}</td>
+        </tr>`;
+      }
     )}
 
     <h2>Caches</h2>
@@ -624,6 +652,119 @@ function reviewRuntimeResult(item) {
   return result && typeof result === "object" && !Array.isArray(result) ? result : {};
 }
 
+function modelReviewProvenance(item) {
+  return String(reviewValue(reviewRuntimeResult(item), "provenance", "provenance", ""));
+}
+
+function isModelReviewResult(item) {
+  return [
+    "runtime_model",
+    "runtime_model_card",
+    "runtime_model_metrics",
+    "runtime_prediction"
+  ].includes(modelReviewProvenance(item));
+}
+
+function modelReviewKindLabel(result) {
+  switch (String(reviewValue(result, "provenance", "provenance", ""))) {
+    case "runtime_model":
+      return "Trained model";
+    case "runtime_model_card":
+      return "Model card";
+    case "runtime_model_metrics":
+      return "Held-out evaluation";
+    case "runtime_prediction":
+      return "Prediction table";
+    default:
+      return "Model result";
+  }
+}
+
+function modelReviewStatusLabel(result) {
+  return String(reviewValue(result, "status", "status", "-")).replaceAll("_", " ");
+}
+
+function modelReviewTargetSummary(result) {
+  const target = reviewValue(result, "target", "target", "-");
+  const quantity = reviewValue(result, "target_quantity", "targetQuantity", "")
+    || reviewValue(result, "output_quantity", "outputQuantity", "");
+  const unit = reviewValue(result, "target_unit", "targetUnit", "")
+    || reviewValue(result, "output_unit", "outputUnit", "");
+  const detail = [quantity, unit].filter(Boolean).join(" ");
+  return detail ? `${target} (${detail})` : String(target);
+}
+
+function modelReviewDataSummary(result) {
+  const provenance = String(reviewValue(result, "provenance", "provenance", ""));
+  if (provenance === "runtime_prediction") {
+    const rows = result.row_count ?? result.rowCount ?? 0;
+    const input = reviewValue(result, "input_table", "inputTable", "");
+    return `${rows} predictions${input ? ` from ${input}` : ""}`;
+  }
+  const train = result.train_count ?? result.trainCount;
+  const test = result.test_count ?? result.testCount;
+  const parts = [];
+  if ((train !== null && train !== undefined) || (test !== null && test !== undefined)) {
+    parts.push(`${train ?? "-"} train / ${test ?? "-"} held out`);
+  }
+  const strategy = reviewValue(result, "split_strategy", "splitStrategy", "");
+  if (strategy) {
+    parts.push(String(strategy).replaceAll("_", " "));
+  }
+  const splitSeed = reviewValue(result, "split_seed", "splitSeed", "");
+  if (splitSeed) {
+    parts.push(`split seed ${splitSeed}`);
+  }
+  const modelSeed = reviewValue(result, "declared_seed", "declaredSeed", "");
+  if (modelSeed) {
+    parts.push(`model seed ${modelSeed}`);
+  }
+  return parts.join("; ") || "-";
+}
+
+function modelReviewMetricSummary(result) {
+  const metrics = result?.metrics && typeof result.metrics === "object" ? result.metrics : {};
+  const unit = reviewValue(result, "target_unit", "targetUnit", "");
+  const values = [];
+  if (metrics.rmse !== null && metrics.rmse !== undefined) {
+    values.push(`RMSE ${reviewRuntimeNumber(metrics.rmse)}${unit ? ` ${unit}` : ""}`);
+  }
+  if (metrics.mae !== null && metrics.mae !== undefined) {
+    values.push(`MAE ${reviewRuntimeNumber(metrics.mae)}${unit ? ` ${unit}` : ""}`);
+  }
+  if (metrics.r2 !== null && metrics.r2 !== undefined) {
+    values.push(`R2 ${reviewRuntimeNumber(metrics.r2)}`);
+  }
+  return values.join("; ") || "-";
+}
+
+function modelReviewEvidenceCell(result) {
+  const entries = [];
+  const trainingHash = reviewValue(result, "training_data_hash", "trainingDataHash", "");
+  if (trainingHash) {
+    entries.push(["Training", trainingHash]);
+  }
+  const evaluationSource = reviewValue(result, "evaluation_source", "evaluationSource", "");
+  const evaluationHash = reviewValue(result, "evaluation_data_hash", "evaluationDataHash", "");
+  if (evaluationSource || evaluationHash) {
+    entries.push(["Evaluation", [evaluationSource, evaluationHash].filter(Boolean).join(" / ")]);
+  }
+  const modelHash = reviewValue(result, "model_artifact_hash", "modelArtifactHash", "");
+  if (modelHash) {
+    entries.push(["Model", modelHash]);
+  }
+  const predictionHash = reviewValue(result, "prediction_hash", "predictionHash", "");
+  if (predictionHash) {
+    entries.push(["Prediction", predictionHash]);
+  }
+  if (!entries.length) {
+    return "-";
+  }
+  return entries.map(([label, value]) => (
+    `<div><span class="muted">${escapeHtml(label)}</span> <code>${escapeHtml(compactText(value, 90))}</code></div>`
+  )).join("");
+}
+
 function reviewRuntimeNumber(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) {
@@ -878,6 +1019,19 @@ function statusPill(value) {
 
 function statusClass(value) {
   const text = String(value ?? "").toLowerCase();
+  const successfulModelStatus = [
+    "documented",
+    "evaluated held out",
+    "evaluated_held_out",
+    "model card ready",
+    "model_card_ready",
+    "predicted",
+    "trained",
+    "trained linear",
+    "trained_linear",
+    "trained mlp",
+    "trained_mlp"
+  ].includes(text);
   if (!text || text === "-") {
     return "";
   }
@@ -912,6 +1066,7 @@ function statusClass(value) {
     text.includes("ready") ||
     text.includes("resolved") ||
     text.includes("validated") ||
+    successfulModelStatus ||
     text === "pass" ||
     text.includes("passed") ||
     text.includes("ok")

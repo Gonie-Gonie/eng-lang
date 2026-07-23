@@ -7727,6 +7727,9 @@ with {
                     "target_quantity": "HeatRate",
                     "target_unit": "kW",
                     "test_fraction": "0.25",
+                    "declared_seed": "7",
+                    "split_strategy": "seeded_shuffle",
+                    "split_seed": "11",
                     "train_count": 12,
                     "test_count": 4,
                     "metrics": { "rmse": 1.2, "mae": 0.8, "r2": 0.94 },
@@ -7751,7 +7754,9 @@ with {
                     ],
                     "target": { "name": "Q_coil", "quantity": "HeatRate", "unit": "kW" },
                     "test_fraction": "0.25",
-                    "seed": "7",
+                    "declared_seed": "7",
+                    "split_strategy": "seeded_shuffle",
+                    "split_seed": "11",
                     "train_count": 12,
                     "test_count": 4,
                     "training_data_hash": "training-hash",
@@ -7800,7 +7805,9 @@ with {
                     "features": ["T_supply", "m_dot"],
                     "algorithm": "linear",
                     "test_fraction": "0.25",
-                    "seed": "7",
+                    "declared_seed": "7",
+                    "split_strategy": "seeded_shuffle",
+                    "split_seed": "11",
                     "hidden_layers": [],
                     "epochs": null,
                     "status": "trained",
@@ -7839,9 +7846,55 @@ with {
                       "model_kind": "linear",
                       "target": "Q_coil",
                       "target_unit": "kW",
+                      "declared_seed": "7",
+                      "split_strategy": "seeded_shuffle",
+                      "split_seed": "11",
+                      "train_count": 12,
+                      "test_count": 4,
                       "metrics": { "rmse": 1.2, "mae": 0.8, "r2": 0.94 },
+                      "training_data_hash": "training-hash",
+                      "evaluation_source": "split",
+                      "evaluation_data_hash": "evaluation-hash",
                       "model_artifact_hash": "model-hash",
                       "status": "trained"
+                    }
+                  },
+                  {
+                    "name": "held_out_metrics",
+                    "line": 17,
+                    "runtime_result": {
+                      "provenance": "runtime_model_metrics",
+                      "model": "reg_model",
+                      "target": "Q_coil",
+                      "target_quantity": "HeatRate",
+                      "target_unit": "kW",
+                      "declared_seed": "7",
+                      "split_strategy": "seeded_shuffle",
+                      "split_seed": "11",
+                      "train_count": 12,
+                      "test_count": 4,
+                      "metrics": { "rmse": 1.1, "mae": 0.7, "r2": 0.95 },
+                      "training_data_hash": "training-hash",
+                      "evaluation_source": "split",
+                      "evaluation_data_hash": "held-out-hash",
+                      "model_artifact_hash": "model-hash",
+                      "status": "evaluated_held_out"
+                    }
+                  },
+                  {
+                    "name": "predictions",
+                    "line": 18,
+                    "runtime_result": {
+                      "provenance": "runtime_prediction",
+                      "model": "reg_model",
+                      "input_table": "prediction_cases",
+                      "target": "Q_coil",
+                      "output_quantity": "HeatRate",
+                      "output_unit": "kW",
+                      "row_count": 3,
+                      "prediction_hash": "prediction-hash",
+                      "model_artifact_hash": "model-hash",
+                      "status": "predicted"
                     }
                   },
                   {
@@ -7891,6 +7944,15 @@ with {
             json_field_string(spec, "model_kind").as_deref(),
             Some("linear")
         );
+        assert_eq!(
+            json_field_string(spec, "declared_seed").as_deref(),
+            Some("7")
+        );
+        assert_eq!(
+            json_field_string(spec, "split_strategy").as_deref(),
+            Some("seeded_shuffle")
+        );
+        assert_eq!(json_field_string(spec, "split_seed").as_deref(), Some("11"));
         let prediction = model_cards
             .get("predictionManifests")
             .and_then(Value::as_array)
@@ -7926,12 +7988,12 @@ with {
             json_field_string(artifact, "evaluation_data_hash").as_deref(),
             Some("evaluation-hash")
         );
-        let review_result = model_cards
+        let review_results = model_cards
             .get("reviewResults")
             .and_then(Value::as_array)
-            .filter(|items| items.len() == 1)
-            .and_then(|items| items.first())
-            .expect("normalized model review result");
+            .filter(|items| items.len() == 3)
+            .expect("model review results");
+        let review_result = &review_results[0];
         assert_eq!(
             review_result
                 .pointer("/runtime_result/provenance")
@@ -7943,6 +8005,38 @@ with {
                 .pointer("/runtime_result/model_artifact_hash")
                 .and_then(Value::as_str),
             Some("model-hash")
+        );
+        let evaluation_result = &review_results[1];
+        assert_eq!(
+            evaluation_result
+                .pointer("/runtime_result/provenance")
+                .and_then(Value::as_str),
+            Some("runtime_model_metrics")
+        );
+        assert_eq!(
+            evaluation_result
+                .pointer("/runtime_result/evaluation_data_hash")
+                .and_then(Value::as_str),
+            Some("held-out-hash")
+        );
+        assert_eq!(
+            evaluation_result
+                .pointer("/runtime_result/split_seed")
+                .and_then(Value::as_str),
+            Some("11")
+        );
+        let prediction_result = &review_results[2];
+        assert_eq!(
+            prediction_result
+                .pointer("/runtime_result/provenance")
+                .and_then(Value::as_str),
+            Some("runtime_prediction")
+        );
+        assert_eq!(
+            prediction_result
+                .pointer("/runtime_result/input_table")
+                .and_then(Value::as_str),
+            Some("prediction_cases")
         );
     }
 

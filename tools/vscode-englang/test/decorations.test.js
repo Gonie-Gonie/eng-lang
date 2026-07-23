@@ -555,6 +555,72 @@ const runtimeReviewHtml = renderReviewSummaryHtml({
       quantity_kind: "Duration",
       display_unit: "min",
       runtime_result: { value: 90, unit: "min", status: "computed" }
+    }, {
+      name: "surrogate_model",
+      source_span: { line: 40, column: 1 },
+      runtime_result: {
+        provenance: "runtime_model",
+        status: "trained_linear",
+        target: "annual_electricity",
+        target_quantity: "Energy",
+        target_unit: "kWh",
+        train_count: 6,
+        test_count: 2,
+        split_strategy: "seeded_shuffle",
+        split_seed: "7",
+        declared_seed: "7",
+        metrics: { rmse: 590.905, mae: 565.518, r2: -28.825 },
+        training_data_hash: "training-hash",
+        evaluation_source: "case_result_collection",
+        evaluation_data_hash: "evaluation-hash",
+        model_artifact_hash: "model-hash"
+      }
+    }, {
+      name: "model_card_summary",
+      source_span: { line: 41, column: 1 },
+      runtime_result: {
+        provenance: "runtime_model_card",
+        status: "documented",
+        target: "annual_electricity",
+        target_quantity: "Energy",
+        target_unit: "kWh",
+        train_count: 6,
+        test_count: 2,
+        metrics: { rmse: 590.905, mae: 565.518, r2: -28.825 },
+        model_artifact_hash: "model-hash"
+      }
+    }, {
+      name: "model_metrics",
+      source_span: { line: 42, column: 1 },
+      runtime_result: {
+        provenance: "runtime_model_metrics",
+        status: "evaluated_held_out",
+        target: "annual_electricity",
+        target_quantity: "Energy",
+        target_unit: "kWh",
+        train_count: 6,
+        test_count: 2,
+        split_strategy: "seeded_shuffle",
+        split_seed: "7",
+        metrics: { rmse: 590.905, mae: 565.518, r2: -28.825 },
+        evaluation_source: "case_result_collection",
+        evaluation_data_hash: "evaluation-hash",
+        model_artifact_hash: "model-hash"
+      }
+    }, {
+      name: "predictions",
+      source_span: { line: 43, column: 1 },
+      runtime_result: {
+        provenance: "runtime_prediction",
+        status: "predicted",
+        target: "annual_electricity",
+        output_quantity: "Energy",
+        output_unit: "kWh",
+        input_table: "designs",
+        row_count: 3,
+        model_artifact_hash: "model-hash",
+        prediction_hash: "prediction-hash"
+      }
     }],
     table_transforms: [{
       binding: "selected",
@@ -579,6 +645,19 @@ const runtimeReviewHtml = renderReviewSummaryHtml({
   }
 }, "C:/workspace/main.eng", "nonce", []);
 assert.match(runtimeReviewHtml, /Runtime values 1/);
+assert.match(runtimeReviewHtml, /Models 1/);
+assert.match(runtimeReviewHtml, /Evaluations 1/);
+assert.match(runtimeReviewHtml, /Predictions 1/);
+assert.match(runtimeReviewHtml, /<h2>Model Results<\/h2>/);
+assert.match(runtimeReviewHtml, /Held-out evaluation/);
+assert.match(runtimeReviewHtml, /6 train \/ 2 held out; seeded shuffle; split seed 7/);
+assert.match(runtimeReviewHtml, /RMSE 590\.905 kWh; MAE 565\.518 kWh; R2 -28\.825/);
+assert.match(runtimeReviewHtml, /case_result_collection \/ evaluation-hash/);
+assert.match(runtimeReviewHtml, /pill good">evaluated held out<\/span>/);
+assert.match(runtimeReviewHtml, /Prediction table/);
+assert.match(runtimeReviewHtml, /annual_electricity \(Energy kWh\)/);
+assert.match(runtimeReviewHtml, /3 predictions from designs/);
+assert.doesNotMatch(runtimeReviewHtml, /runtime_model_metrics/);
 assert.match(runtimeReviewHtml, /90 min/);
 assert.match(runtimeReviewHtml, /90 min between 60 min and 120 min/);
 assert.doesNotMatch(runtimeReviewHtml, /120 min min/);

@@ -5819,7 +5819,7 @@ function Assert-VscodeExtensionContract {
     if (-not $CommandSourceCombined.Contains("openReviewPanel") -or -not $CommandHandlersSource.Contains("createWebviewPanel") -or -not $ReviewPanelSourceCombined.Contains("renderReviewSummaryHtml")) {
         throw "VS Code extension must expose a current-file review summary panel"
     }
-    if (-not $ReviewPanelSourceCombined.Contains("<h2>Inputs</h2>") -or -not $ReviewPanelSourceCombined.Contains("<h2>Schemas</h2>") -or -not $ReviewPanelSourceCombined.Contains("<h2>Units And Quantities</h2>") -or -not $ReviewPanelSourceCombined.Contains("<h2>Derived Values</h2>") -or -not $ReviewPanelSourceCombined.Contains("<h2>Caches</h2>")) {
+    if (-not $ReviewPanelSourceCombined.Contains("<h2>Inputs</h2>") -or -not $ReviewPanelSourceCombined.Contains("<h2>Schemas</h2>") -or -not $ReviewPanelSourceCombined.Contains("<h2>Units And Quantities</h2>") -or -not $ReviewPanelSourceCombined.Contains("<h2>Derived Values</h2>") -or -not $ReviewPanelSourceCombined.Contains("<h2>Model Results</h2>") -or -not $ReviewPanelSourceCombined.Contains("<h2>Caches</h2>")) {
         throw "VS Code extension review panel must expose core ReviewDocument sections"
     }
     if (-not $ReviewPanelSourceCombined.Contains("<h2>Review Fingerprint</h2>")) {
@@ -5827,6 +5827,11 @@ function Assert-VscodeExtensionContract {
     }
     foreach ($RequiredRuntimeReviewPanelToken in @(
         "function reviewRuntimeSummary",
+        "function modelReviewKindLabel",
+        "function modelReviewDataSummary",
+        "function modelReviewEvidenceCell",
+        "Held-out evaluation",
+        "evaluation_data_hash",
         "runtime_evidence",
         "runtime_result",
         "Runtime values",
@@ -5837,6 +5842,9 @@ function Assert-VscodeExtensionContract {
         if (-not $ReviewPanelSourceCombined.Contains($RequiredRuntimeReviewPanelToken) -and -not $CommandHandlersSource.Contains($RequiredRuntimeReviewPanelToken)) {
             throw "VS Code runtime ReviewDocument panel missing token $RequiredRuntimeReviewPanelToken"
         }
+    }
+    if ($ReviewPanelRendererSource.Contains('runtime_model_metrics</') -or $ReviewPanelRendererSource.Contains('>runtime_model_metrics<')) {
+        throw "VS Code review panel must present model provenance as user-facing result labels"
     }
     if ($ReviewPanelSourceCombined.Contains("<h2>Semantic Hash</h2>")) {
         throw "VS Code extension review panel must not expose internal Semantic Hash wording"
@@ -8599,6 +8607,12 @@ function Invoke-IdeCheck {
         "Output Root",
         "Write Records",
         "Training Plans",
+        "Held-out Evaluations",
+        "Model Runs",
+        "Model Results",
+        "modelReviewKindLabel",
+        "modelReviewDataSummary",
+        "modelEvidenceCell",
         "Prediction Runs",
         "Case Runs",
         "processResultsPanelTitle",
@@ -8608,6 +8622,17 @@ function Invoke-IdeCheck {
     )) {
         if (-not $IdeUiSource.Contains($RequiredIdeToken)) {
             throw "Native IDE UI missing contract token $RequiredIdeToken"
+        }
+    }
+    foreach ($ForbiddenNativeModelUiToken in @(
+        "Run a file with regression_table",
+        "Normalized Review Results",
+        "Runtime Model Artifacts",
+        "Runtime Model Evidence",
+        "<th>Provenance</th>"
+    )) {
+        if ($IdeUiSource.Contains($ForbiddenNativeModelUiToken)) {
+            throw "Native IDE model review must not expose stale UI wording $ForbiddenNativeModelUiToken"
         }
     }
     if ($IdeUiSource.Contains("Save other modified EngLang files before workspace reference search") -or $IdeUiSource.Contains("Save other modified EngLang files before workspace rename")) {

@@ -6634,6 +6634,9 @@ function renderModelPanel() {
   const predictionManifests = Array.isArray(model.predictionManifests) ? model.predictionManifests : [];
   const diagnostics = Array.isArray(model.diagnostics) ? model.diagnostics : [];
   const reviewResults = Array.isArray(model.reviewResults) ? model.reviewResults : [];
+  const trainedModelResults = reviewResults.filter((row) => modelReviewProvenance(row) === "runtime_model");
+  const evaluationResults = reviewResults.filter((row) => modelReviewProvenance(row) === "runtime_model_metrics");
+  const predictionResults = reviewResults.filter((row) => modelReviewProvenance(row) === "runtime_prediction");
   const residualPoints = artifacts.reduce((sum, artifact) => {
     const points = Array.isArray(artifact.residual_points) ? artifact.residual_points : (Array.isArray(artifact.residualPoints) ? artifact.residualPoints : []);
     return sum + points.length;
@@ -6643,7 +6646,7 @@ function renderModelPanel() {
       <div class="panel-title compact">Model Review</div>
       ${panelArtifactEmptyState(
         "No model review data yet.",
-        "Run a file with regression_table, model_card, evaluate, or predict <model> using <table>.",
+        "Run a native model workflow with training, held-out evaluation, or prediction.",
         "Saved result data contains model cards, training plans, prediction runs, and diagnostics."
       )}
     `;
@@ -6653,8 +6656,10 @@ function renderModelPanel() {
     <div class="badges">
       <span class="badge">Training Plans ${specs.length}</span>
       <span class="badge">Cards ${cards.length}</span>
+      <span class="badge">Model Results ${trainedModelResults.length}</span>
+      <span class="badge">Held-out Evaluations ${evaluationResults.length}</span>
       <span class="badge">Prediction Runs ${predictionManifests.length}</span>
-      <span class="badge">Review Results ${reviewResults.length}</span>
+      <span class="badge">Prediction Results ${predictionResults.length}</span>
       <span class="badge">Diagnostics ${diagnostics.length}</span>
       <span class="badge">Residuals ${residualPoints}</span>
     </div>
@@ -6664,11 +6669,11 @@ function renderModelPanel() {
       ${renderModelSpecs(specs)}
       <div class="panel-title compact">Model Cards</div>
       ${renderModelCards(cards)}
-      <div class="panel-title compact">Training Results</div>
+      <div class="panel-title compact">Model Runs</div>
       ${renderModelArtifacts(artifacts)}
       <div class="panel-title compact">Prediction Runs</div>
       ${renderPredictionManifests(predictionManifests)}
-      <div class="panel-title compact">Normalized Review Results</div>
+      <div class="panel-title compact">Model Results</div>
       ${renderModelReviewResults(reviewResults)}
       <div class="panel-title compact">Model Diagnostics</div>
       ${renderModelDiagnostics(diagnostics)}
@@ -6812,20 +6817,29 @@ function caseOutputSummary(manifest) {
 }
 
 function renderModelSpecs(specs) {
-  const rows = specs.map((spec) => `
-    <tr>
-      <td><strong>${escapeHtml(spec.binding || "-")}</strong><div class="muted">${sourceLineButton(spec)}</div></td>
-      <td>${escapeHtml(spec.model_kind || spec.modelKind || "-")}<div class="muted">${escapeHtml(spec.status || "-")}</div></td>
-      <td>${escapeHtml(modelFeatureSpecSummary(spec.features))}</td>
-      <td>${escapeHtml(modelTargetSpecSummary(spec.target))}</td>
-      <td>${escapeHtml(spec.train_count ?? spec.trainCount ?? "-")} / ${escapeHtml(spec.test_count ?? spec.testCount ?? "-")}<div class="muted">split ${escapeHtml(spec.test_fraction ?? spec.testFraction ?? "-")} seed ${escapeHtml(spec.seed ?? "-")}</div></td>
-      <td><code>${escapeHtml(compactText(spec.model_artifact_hash || spec.modelArtifactHash || "-", 70))}</code></td>
-    </tr>
-  `).join("");
+  const rows = specs.map((spec) => {
+    const trainCount = spec.train_count ?? spec.trainCount ?? "-";
+    const testCount = spec.test_count ?? spec.testCount ?? "-";
+    const strategy = modelSplitStrategyLabel(spec.split_strategy || spec.splitStrategy || "-");
+    const testFraction = spec.test_fraction ?? spec.testFraction ?? "-";
+    const splitSeed = spec.split_seed ?? spec.splitSeed ?? "-";
+    const modelSeed = spec.declared_seed ?? spec.declaredSeed ?? spec.seed ?? "-";
+    return `
+      <tr>
+        <td><strong>${escapeHtml(spec.binding || "-")}</strong><div class="muted">${sourceLineButton(spec)}</div></td>
+        <td>${escapeHtml(spec.model_kind || spec.modelKind || "-")}<div class="muted">${escapeHtml(modelStatusLabel(spec.status))}</div></td>
+        <td>${escapeHtml(modelFeatureSpecSummary(spec.features))}</td>
+        <td>${escapeHtml(modelTargetSpecSummary(spec.target))}</td>
+        <td>${escapeHtml(trainCount)} train / ${escapeHtml(testCount)} held out<div class="muted">test ${escapeHtml(testFraction)} | ${escapeHtml(strategy)}</div></td>
+        <td>split ${escapeHtml(splitSeed)}<div class="muted">model ${escapeHtml(modelSeed)}</div></td>
+        <td><code>${escapeHtml(compactText(spec.model_artifact_hash || spec.modelArtifactHash || "-", 70))}</code></td>
+      </tr>
+    `;
+  }).join("");
   return `
     <table class="artifact-table">
-      <thead><tr><th>Binding</th><th>Model</th><th>Features</th><th>Target</th><th>Train/Test</th><th>Hash</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="6" class="muted">No model training plans.</td></tr>`}</tbody>
+      <thead><tr><th>Binding</th><th>Model</th><th>Features</th><th>Target</th><th>Partition</th><th>Seeds</th><th>Model Hash</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="7" class="muted">No model training plans.</td></tr>`}</tbody>
     </table>
   `;
 }
@@ -6855,17 +6869,17 @@ function renderModelCards(cards) {
     return `
       <tr>
         <td><strong>${escapeHtml(card.binding || "-")}</strong><div class="muted">${sourceLineButton(card)}</div></td>
-        <td>${escapeHtml(card.model_kind || card.modelKind || "-")}<div class="muted">${escapeHtml(card.status || "-")}</div></td>
+        <td>${escapeHtml(card.model_kind || card.modelKind || "-")}<div class="muted">${escapeHtml(modelStatusLabel(card.status))}</div></td>
         <td>${escapeHtml(card.target || "-")}<div class="muted">${escapeHtml(card.target_quantity || card.targetQuantity || "-")} ${escapeHtml(card.target_unit || card.targetUnit || "")}</div></td>
         <td>${metricCell(metrics.rmse)} / ${metricCell(metrics.mae)} / ${metricCell(metrics.r2)}</td>
         <td>${openPathButton(card.residual_plot || card.residualPlot, 82)}<div class="muted">points ${escapeHtml(card.residual_point_count ?? card.residualPointCount ?? 0)}</div></td>
-        <td><code>${escapeHtml(compactText(card.model_artifact_hash || card.modelArtifactHash || "-", 70))}</code></td>
+        <td>${modelEvidenceCell(card)}</td>
       </tr>
     `;
   }).join("");
   return `
     <table class="artifact-table">
-      <thead><tr><th>Binding</th><th>Model</th><th>Target</th><th>RMSE/MAE/R2</th><th>Residual Plot</th><th>Hash</th></tr></thead>
+      <thead><tr><th>Binding</th><th>Model</th><th>Target</th><th>RMSE/MAE/R2</th><th>Residual Plot</th><th>Evidence</th></tr></thead>
       <tbody>${rows || `<tr><td colspan="6" class="muted">No model cards.</td></tr>`}</tbody>
     </table>
   `;
@@ -6878,7 +6892,7 @@ function renderModelArtifacts(artifacts) {
     return `
       <tr>
         <td><strong>${escapeHtml(artifact.binding || "-")}</strong><div class="muted">${escapeHtml(artifact.kind || "-")}</div></td>
-        <td>${escapeHtml(artifact.algorithm || "-")}<div class="muted">${escapeHtml(artifact.status || "-")}</div></td>
+        <td>${escapeHtml(artifact.algorithm || "-")}<div class="muted">${escapeHtml(modelStatusLabel(artifact.status))}</div></td>
         <td>${escapeHtml(Array.isArray(artifact.features) ? artifact.features.join(", ") : "-")}</td>
         <td>${metricCell(artifact.rmse)} / ${metricCell(artifact.mae)} / ${metricCell(artifact.r2)}</td>
         <td>${escapeHtml(Array.isArray(residuals) ? residuals.length : 0)}<div class="muted">parity ${escapeHtml(Array.isArray(parity) ? parity.length : 0)}</div></td>
@@ -6890,8 +6904,8 @@ function renderModelArtifacts(artifacts) {
   }).join("");
   return `
     <table class="artifact-table">
-      <thead><tr><th>Training Run</th><th>Algorithm</th><th>Features</th><th>RMSE/MAE/R2</th><th>Points</th><th>Training Hash</th><th>Evaluation</th><th>Source</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="8" class="muted">No training results.</td></tr>`}</tbody>
+      <thead><tr><th>Artifact</th><th>Algorithm</th><th>Features</th><th>RMSE/MAE/R2</th><th>Points</th><th>Training Hash</th><th>Evaluation</th><th>Source</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="8" class="muted">No model run details.</td></tr>`}</tbody>
     </table>
   `;
 }
@@ -6917,36 +6931,118 @@ function renderPredictionManifests(manifests) {
 
 function renderModelReviewResults(rows) {
   const body = rows.map((row) => {
-    const result = row.runtime_result || row.runtimeResult || {};
-    const metrics = result.metrics || {};
-    const metricSummary = [
-      metrics.rmse != null ? `RMSE=${metrics.rmse}` : "",
-      metrics.mae != null ? `MAE=${metrics.mae}` : "",
-      metrics.r2 != null ? `R2=${metrics.r2}` : ""
-    ].filter(Boolean).join("; ");
-    const rowCount = result.row_count ?? result.rowCount;
-    const resultSummary = result.provenance === "runtime_prediction"
-      ? `${rowCount ?? 0} predictions`
-      : (metricSummary || `train ${result.train_count ?? result.trainCount ?? "-"} / test ${result.test_count ?? result.testCount ?? "-"}`);
+    const result = modelReviewResult(row);
     const target = result.target || "-";
-    const targetUnit = result.target_unit || result.targetUnit || result.output_unit || result.outputUnit || "";
-    const hash = result.prediction_hash || result.predictionHash || result.model_artifact_hash || result.modelArtifactHash || "-";
+    const targetDetail = [
+      result.target_quantity || result.targetQuantity || result.output_quantity || result.outputQuantity || "",
+      result.target_unit || result.targetUnit || result.output_unit || result.outputUnit || ""
+    ].filter(Boolean).join(" ");
     return `
       <tr>
         <td><strong>${escapeHtml(row.name || row.binding || "-")}</strong><div class="muted">${sourceLineButton(row)}</div></td>
-        <td>${escapeHtml(result.provenance || "-")}<div class="muted">${escapeHtml(result.status || "-")}</div></td>
-        <td>${escapeHtml(target)}<div class="muted">${escapeHtml(targetUnit)}</div></td>
-        <td>${escapeHtml(compactText(resultSummary, 110))}</td>
-        <td><code>${escapeHtml(compactText(hash, 70))}</code></td>
+        <td><strong>${escapeHtml(modelReviewKindLabel(result))}</strong><div class="muted">${escapeHtml(modelStatusLabel(result.status))}</div></td>
+        <td>${escapeHtml(target)}<div class="muted">${escapeHtml(targetDetail)}</div></td>
+        <td>${escapeHtml(compactText(modelReviewDataSummary(result), 120))}</td>
+        <td>${escapeHtml(compactText(modelReviewMetricSummary(result), 120))}</td>
+        <td>${modelEvidenceCell(result)}</td>
       </tr>
     `;
   }).join("");
   return `
     <table class="artifact-table">
-      <thead><tr><th>Binding</th><th>Provenance</th><th>Target</th><th>Runtime Result</th><th>Evidence Hash</th></tr></thead>
-      <tbody>${body || `<tr><td colspan="5" class="muted">No normalized model review results.</td></tr>`}</tbody>
+      <thead><tr><th>Binding</th><th>Result</th><th>Target</th><th>Data</th><th>Metrics</th><th>Evidence</th></tr></thead>
+      <tbody>${body || `<tr><td colspan="6" class="muted">No model results.</td></tr>`}</tbody>
     </table>
   `;
+}
+
+function modelReviewResult(row) {
+  const result = row?.runtime_result ?? row?.runtimeResult;
+  return result && typeof result === "object" && !Array.isArray(result) ? result : {};
+}
+
+function modelReviewProvenance(row) {
+  return String(modelReviewResult(row).provenance || "");
+}
+
+function modelReviewKindLabel(result) {
+  switch (String(result?.provenance || "")) {
+    case "runtime_model":
+      return "Trained model";
+    case "runtime_model_card":
+      return "Model card";
+    case "runtime_model_metrics":
+      return "Held-out evaluation";
+    case "runtime_prediction":
+      return "Prediction table";
+    default:
+      return "Model result";
+  }
+}
+
+function modelStatusLabel(status) {
+  const raw = String(status ?? "-");
+  if (raw === "-") return raw;
+  const specialized = statusLabel(raw);
+  return specialized === raw ? hoverStatusLabel(raw) : specialized;
+}
+
+function modelSplitStrategyLabel(strategy) {
+  return String(strategy ?? "-").replaceAll("_", " ");
+}
+
+function modelReviewDataSummary(result) {
+  if (result?.provenance === "runtime_prediction") {
+    const rowCount = result.row_count ?? result.rowCount ?? 0;
+    const inputTable = result.input_table || result.inputTable || "";
+    return `${rowCount} predictions${inputTable ? ` from ${inputTable}` : ""}`;
+  }
+  const parts = [];
+  const trainCount = result?.train_count ?? result?.trainCount;
+  const testCount = result?.test_count ?? result?.testCount;
+  if ((trainCount !== null && trainCount !== undefined) || (testCount !== null && testCount !== undefined)) {
+    parts.push(`${trainCount ?? "-"} train / ${testCount ?? "-"} held out`);
+  }
+  const strategy = result?.split_strategy || result?.splitStrategy;
+  if (strategy) parts.push(modelSplitStrategyLabel(strategy));
+  const splitSeed = result?.split_seed ?? result?.splitSeed;
+  if (splitSeed !== null && splitSeed !== undefined && splitSeed !== "") {
+    parts.push(`split seed ${splitSeed}`);
+  }
+  const modelSeed = result?.declared_seed ?? result?.declaredSeed;
+  if (modelSeed !== null && modelSeed !== undefined && modelSeed !== "") {
+    parts.push(`model seed ${modelSeed}`);
+  }
+  return parts.join("; ") || "-";
+}
+
+function modelReviewMetricSummary(result) {
+  const metrics = result?.metrics && typeof result.metrics === "object" ? result.metrics : {};
+  const unit = result?.target_unit || result?.targetUnit || "";
+  return [
+    metrics.rmse != null ? `RMSE ${fmt(metrics.rmse)}${unit ? ` ${unit}` : ""}` : "",
+    metrics.mae != null ? `MAE ${fmt(metrics.mae)}${unit ? ` ${unit}` : ""}` : "",
+    metrics.r2 != null ? `R2 ${fmt(metrics.r2)}` : ""
+  ].filter(Boolean).join("; ") || "-";
+}
+
+function modelEvidenceCell(value) {
+  const rows = [];
+  const trainingHash = value?.training_data_hash || value?.trainingDataHash;
+  if (trainingHash) rows.push(["Training", trainingHash]);
+  const evaluationSource = value?.evaluation_source || value?.evaluationSource;
+  const evaluationHash = value?.evaluation_data_hash || value?.evaluationDataHash;
+  if (evaluationSource || evaluationHash) {
+    rows.push(["Evaluation", [evaluationSource, evaluationHash].filter(Boolean).join(" / ")]);
+  }
+  const modelHash = value?.model_artifact_hash || value?.modelArtifactHash;
+  if (modelHash) rows.push(["Model", modelHash]);
+  const predictionHash = value?.prediction_hash || value?.predictionHash;
+  if (predictionHash) rows.push(["Prediction", predictionHash]);
+  if (!rows.length) return "-";
+  return rows.map(([label, evidence]) => (
+    `<div><span class="muted">${escapeHtml(label)}</span> <code>${escapeHtml(compactText(evidence, 80))}</code></div>`
+  )).join("");
 }
 
 function manifestFilePath(file) {

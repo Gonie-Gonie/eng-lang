@@ -284,14 +284,19 @@ root counts, semantic hashes, runtime inputs and values, variables/symbols,
 unit derivations, schemas, time axes, table transforms, calculation traces,
 report outputs, validations, side effects, external boundaries, fallbacks, and
 risks. The Model Review inspector also consumes the normalized model and
-prediction runtime rows alongside the detailed model-card arrays. Its Semantic
+prediction runtime rows alongside the detailed model-card arrays. It presents
+trained models, held-out evaluations, model cards, and prediction tables as
+separate result kinds; distinguishes split seeds from model-initialization
+seeds; and keeps training/evaluation/model/prediction hashes visible together.
+Its Semantic
 Diff section accepts a full `review.json` artifact or bare
 `review_document`, shows section-hash and item-level changes, and automatically
 recomputes against the selected baseline after a later run updates the current
 ReviewDocument. The VS Code current-file Review panel uses the source-path and
-source-hash-matched last-run document when available, including runtime result
-and status columns; otherwise it falls back to the fresh static `eng review`
-document.
+source-hash-matched last-run document when available. It removes normalized
+model rows from the generic Symbols table and projects them into the same
+user-facing model result kinds, split/metric summaries, and evidence hashes;
+otherwise it falls back to the fresh static `eng review` document.
 
 ## Completion Checklist
 

@@ -432,8 +432,12 @@ through the same profile/artifact path.
 `EngLang: Open Current File Review Panel` runs
 `eng.exe review <file.eng> --json` and opens a VS Code-native summary of
 inputs, symbols, schemas, units/quantities, time axes, derived values,
-diagnostics, external boundaries, side effects, table transforms, calculations,
-validations, caches, risks, and workflow modules. Line cells in the panel jump
+model results, diagnostics, external boundaries, side effects, table transforms,
+calculations, validations, caches, risks, and workflow modules. Model runtime
+rows are separated from the generic Symbols table and labeled as trained models,
+model cards, held-out evaluations, or prediction tables. The model table shows
+train/held-out counts, split and model seeds, metrics, evaluation source, and
+training/evaluation/model/prediction hashes. Line cells in the panel jump
 back to the matching source line. Validation result and rule locations are
 separate; a rule imported from another `.eng` file opens that file instead of
 reusing its line number in the root editor. The Last Run Artifacts section opens

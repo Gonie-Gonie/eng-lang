@@ -259,7 +259,11 @@ Advanced panels
   shows run graph counts, process-results status, zero external process evidence,
   and graph hashes after a run. The Model panel shows detailed model cards and
   prediction manifests together with normalized ReviewDocument model, metric,
-  card, and prediction results, including status and evidence hashes. These
+  card, and prediction results. It labels those rows as trained models,
+  held-out evaluations, model cards, or prediction tables; distinguishes the
+  data-partition seed from an MLP model-initialization seed; and displays
+  model runs and results with training, evaluation, model, and prediction
+  evidence hashes. These
   panels should be read as review artifacts and regression coverage, not as
   proof of a broad solver platform.
 

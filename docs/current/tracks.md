@@ -131,7 +131,8 @@ and next cleanup action.
   target quantity/unit, prediction manifests with confidence-column metadata,
   selected-training-row/model/prediction hashes, parity plots, residual plots, diagnostics,
   and normalized model/model-card/metric/prediction ReviewDocument runtime
-  results consumed by Runtime Review HTML and the native IDE Model Review panel.
+  results consumed by Runtime Review HTML, the native IDE Model Review panel,
+  and the VS Code current-file Review panel.
 - Next cleanup: describe as model/review artifacts, not physical system
   simulation.
 

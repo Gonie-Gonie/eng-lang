@@ -167,8 +167,14 @@ syntax:
   case IDs, row counts, hashes, and confidence-column metadata. Its saved
   ReviewDocument gate also requires four discriminated model/prediction symbol
   results, three model evidence records, one prediction evidence record,
-  computed metrics and coefficients, model/training/prediction hashes, and the
+  computed metrics and coefficients, separate model/training/evaluation/prediction
+  hashes, evaluation source, and the
   matching Runtime Review HTML rows.
+- VS Code review-renderer smoke data verifies that normalized model rows leave
+  the generic Symbols table and appear as trained-model, model-card, held-out
+  evaluation, and prediction-table rows with split/model seeds, metrics, and
+  evidence hashes. Native IDE structural and smoke gates require the matching
+  Model Review labels and evidence helpers.
 - Native DB tests cover `open sqlite`, `write <table> to db.table("...")`,
   append, upsert with key, replace, typed SQLite table readback, transaction
   rollback, schema mismatch diagnostics, safe-profile rejection, DB write
