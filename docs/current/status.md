@@ -64,8 +64,9 @@ workflow, and covered by the breaking-change policy.
   behavior, compiler/runtime-shared temporal validation with exact RHS
   diagnostics, selected columns, derived columns, sort keys, predicate evidence,
   typed canonical join-key comparison, content-hashed filter/select/derive/sort/join
-  object-store tables consumable by later transforms, standard-text and DB
-  writes, model inputs, and other table consumers, join pair counts, and
+  object-store tables materialized after their promoted/generated, case, or
+  prediction source stage and consumable by later transforms, standard-text and
+  DB writes, model inputs, and other table consumers, join pair counts, and
   row-level diagnostics,
   `typed_payload.timeseries_coverage[]` records for DateTime-indexed
   promoted-table coverage, native `method = interpolate` fill outputs plus

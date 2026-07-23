@@ -1090,9 +1090,12 @@ as content-hashed tables in `result.engres.object_store.objects[]`. Their rows,
 columns, parse failures, conversion failures, and source hashes describe the
 actual transform output, so later transforms, `write standard_text`, SQLite
 writes, and native model operations consume the transformed data rather than
-only the transform record. Select outputs preserve declared column order;
-filter and sort outputs preserve their executed row order. `require_one`
-remains a checked row binding.
+only the transform record. Pending transforms are materialized after
+promoted/generated, native case, and prediction table producers, so a completed
+case-result filter can feed training and a sorted/projected prediction table can
+feed a database write. Select outputs preserve declared column order; filter
+and sort outputs preserve their executed row order. `require_one` remains a
+checked row binding.
 
 Join key equality uses the same typed table values: numeric columns compare in
 canonical units, Bool cells compare normalized values, Date/DateTime cells

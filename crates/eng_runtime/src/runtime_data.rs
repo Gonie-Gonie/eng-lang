@@ -3209,19 +3209,22 @@ pub(crate) fn materialize_runtime_data_with_result_dir(
         .extend(materialize_db_read_tables(report, result_dir));
 
     data.policy_results = materialize_policy_results(report, &mut data.tables);
-    let transformed_tables = materialize_table_transform_tables(report, &data.tables);
-    data.tables.extend(transformed_tables);
+    materialize_available_table_transforms(report, &mut data.tables);
     let explicit_case_tables = materialize_explicit_case_tables(report, &data.tables);
     data.tables.extend(explicit_case_tables);
+    materialize_available_table_transforms(report, &mut data.tables);
     let case_apply_output_tables =
         materialize_case_apply_output_tables(report, &data.tables, result_dir);
     data.tables.extend(case_apply_output_tables);
+    materialize_available_table_transforms(report, &mut data.tables);
     let case_run_result_tables =
         materialize_case_run_result_tables(report, &data.tables, result_dir);
     data.tables.extend(case_run_result_tables);
+    materialize_available_table_transforms(report, &mut data.tables);
     let case_result_collection_tables =
         materialize_case_result_collection_tables(report, &data.tables);
     data.tables.extend(case_result_collection_tables);
+    materialize_available_table_transforms(report, &mut data.tables);
     data.time_axes = materialize_time_axes(&data.tables);
     data.timeseries_coverage =
         materialize_timeseries_coverage(report, &data.tables, &data.time_axes);
@@ -3232,9 +3235,6 @@ pub(crate) fn materialize_runtime_data_with_result_dir(
         &data.timeseries_coverage,
         &data.timeseries_fill,
     );
-    data.table_diagnostics = materialize_table_diagnostics(&data.tables, &data.time_axes);
-    data.table_selections = materialize_table_selections(report, &data.tables);
-    data.table_transforms = materialize_table_transforms(report, &data.tables);
     data.sample_tables =
         materialize_sample_tables(&report.semantic_program.sample_generations, &data.tables);
     data.case_manifests = materialize_case_manifests(&data.tables);
@@ -3267,10 +3267,11 @@ pub(crate) fn materialize_runtime_data_with_result_dir(
     data.uncertainties = materialize_uncertainties(report, &deterministic_scalars);
     data.ml_artifacts = materialize_ml_artifacts(report, &data.time_series, &data.tables);
     let prediction_tables = materialize_prediction_tables(&data.ml_artifacts, &data.tables);
-    if !prediction_tables.is_empty() {
-        data.tables.extend(prediction_tables);
-        data.table_diagnostics = materialize_table_diagnostics(&data.tables, &data.time_axes);
-    }
+    data.tables.extend(prediction_tables);
+    materialize_available_table_transforms(report, &mut data.tables);
+    data.table_diagnostics = materialize_table_diagnostics(&data.tables, &data.time_axes);
+    data.table_selections = materialize_table_selections(report, &data.tables);
+    data.table_transforms = materialize_table_transforms(report, &data.tables);
     data.metrics = materialize_metrics(report, &data.time_series, &data.time_alignments);
     data.numeric_values = materialize_numeric_values(
         report,
@@ -6627,6 +6628,12 @@ fn materialize_table_transform_tables(
     let mut transform_rows: HashMap<String, TableTransformRows> = HashMap::new();
 
     for transform in &report.semantic_program.table_transforms {
+        if available_tables
+            .iter()
+            .any(|table| table.binding == transform.binding)
+        {
+            continue;
+        }
         match transform.operation.as_str() {
             "filter" => {
                 let Some((table, source_rows, schema_name)) = resolve_table_transform_source(
@@ -6811,6 +6818,11 @@ fn materialize_table_transform_tables(
     }
 
     materialized_tables
+}
+
+fn materialize_available_table_transforms(report: &CheckReport, tables: &mut Vec<RuntimeTable>) {
+    let transformed_tables = materialize_table_transform_tables(report, tables);
+    tables.extend(transformed_tables);
 }
 
 fn materialize_table_transform_output(

@@ -3577,13 +3577,37 @@
   {
     "fixture": "examples/workflows/02_native_surrogate_case_workflow/main.eng",
     "scope": "meta.workflow.train-regression.englang",
-    "text": "train regression case_result_collection",
+    "text": "train regression successful_case_results",
+    "fullMatch": true
+  },
+  {
+    "fixture": "examples/workflows/02_native_surrogate_case_workflow/main.eng",
+    "scope": "meta.workflow.filter-table.englang",
+    "text": "filter case_result_collection",
+    "fullMatch": true
+  },
+  {
+    "fixture": "examples/workflows/02_native_surrogate_case_workflow/main.eng",
+    "scope": "meta.workflow.filter-table.englang",
+    "text": "filter successful_case_results",
     "fullMatch": true
   },
   {
     "fixture": "examples/workflows/02_native_surrogate_case_workflow/main.eng",
     "scope": "meta.workflow.predict-model.englang",
     "text": "predict surrogate_model using designs",
+    "fullMatch": true
+  },
+  {
+    "fixture": "examples/workflows/02_native_surrogate_case_workflow/main.eng",
+    "scope": "meta.workflow.sort-table.englang",
+    "text": "sort predictions by predicted_annual_electricity desc",
+    "fullMatch": true
+  },
+  {
+    "fixture": "examples/workflows/02_native_surrogate_case_workflow/main.eng",
+    "scope": "meta.workflow.select-columns.englang",
+    "text": "select ordered_predictions columns case_id, predicted_annual_electricity, estimated_error",
     "fullMatch": true
   },
   {
@@ -3595,7 +3619,13 @@
   {
     "fixture": "examples/workflows/02_native_surrogate_case_workflow/main.eng",
     "scope": "meta.workflow.db-write.englang",
-    "text": "write case_result_collection to db.table(\"simulation_results\")",
+    "text": "write successful_case_results to db.table(\"simulation_results\")",
+    "fullMatch": true
+  },
+  {
+    "fixture": "examples/workflows/02_native_surrogate_case_workflow/main.eng",
+    "scope": "meta.workflow.db-write.englang",
+    "text": "write prediction_rows to db.table(\"predictions\")",
     "fullMatch": true
   },
   {

@@ -20416,6 +20416,109 @@ mod tests {
         assert_eq!(prediction_case_table["runner"], "not_configured");
         assert_eq!(prediction_case_table["scheduler"], "not_configured");
 
+        let successful_case_results = json_array_item_by_field(
+            &surrogate_result_json,
+            "/object_store/objects",
+            "name",
+            "successful_case_results",
+        )
+        .expect("materialized successful case-result filter");
+        assert_eq!(
+            successful_case_results["type"],
+            "Table[CaseResultCollection]"
+        );
+        assert_eq!(successful_case_results["row_count"], 8);
+        assert!(successful_case_results["source_hash"]
+            .as_str()
+            .is_some_and(|hash| !hash.is_empty()));
+
+        let case_001_rows = json_array_item_by_field(
+            &surrogate_result_json,
+            "/object_store/objects",
+            "name",
+            "case_001_rows",
+        )
+        .expect("materialized chained case-result filter");
+        assert_eq!(case_001_rows["type"], "Table[CaseResultCollection]");
+        assert_eq!(case_001_rows["row_count"], 1);
+
+        let ordered_predictions = json_array_item_by_field(
+            &surrogate_result_json,
+            "/object_store/objects",
+            "name",
+            "ordered_predictions",
+        )
+        .expect("materialized prediction sort");
+        assert_eq!(ordered_predictions["type"], "Table[PredictionResult]");
+        assert_eq!(ordered_predictions["row_count"], 3);
+        let predicted_values = json_array_item_by_field(
+            ordered_predictions,
+            "/columns",
+            "name",
+            "predicted_annual_electricity",
+        )
+        .and_then(|column| column.get("values"))
+        .and_then(Value::as_array)
+        .expect("ordered prediction values");
+        assert!(predicted_values.windows(2).all(|pair| {
+            pair[0].as_f64().expect("prediction") >= pair[1].as_f64().expect("prediction")
+        }));
+
+        let prediction_rows = json_array_item_by_field(
+            &surrogate_result_json,
+            "/object_store/objects",
+            "name",
+            "prediction_rows",
+        )
+        .expect("materialized prediction projection");
+        assert_eq!(prediction_rows["type"], "Table[PredictionResult]");
+        assert_eq!(prediction_rows["row_count"], 3);
+        assert_eq!(
+            prediction_rows["columns"]
+                .as_array()
+                .expect("prediction columns")
+                .iter()
+                .map(|column| column["name"].as_str().expect("column name"))
+                .collect::<Vec<_>>(),
+            ["case_id", "predicted_annual_electricity", "estimated_error"]
+        );
+        let object_store = surrogate_result_json
+            .pointer("/object_store/objects")
+            .and_then(Value::as_array)
+            .expect("object store");
+        for binding in [
+            "successful_case_results",
+            "case_001_rows",
+            "ordered_predictions",
+            "prediction_rows",
+        ] {
+            assert_eq!(
+                object_store
+                    .iter()
+                    .filter(|object| object["name"] == binding)
+                    .count(),
+                1,
+                "{binding} must be materialized exactly once"
+            );
+        }
+        for (binding, status) in [
+            ("successful_case_results", "filtered"),
+            ("case_001_rows", "filtered"),
+            ("ordered_predictions", "sorted"),
+            ("prediction_rows", "selected_columns"),
+        ] {
+            let transform = json_array_item_by_binding(
+                &surrogate_result_json,
+                "/typed_payload/table_transforms",
+                binding,
+            )
+            .unwrap_or_else(|| panic!("missing runtime transform record for {binding}"));
+            assert_eq!(transform["status"], status);
+            assert!(transform["output_row_count"]
+                .as_u64()
+                .is_some_and(|count| count > 0));
+        }
+
         assert!(surrogate_output
             .output_manifest_json
             .contains("outputs/case_001/input.txt"));
@@ -20534,7 +20637,7 @@ mod tests {
             model_result
                 .get("evaluation_source")
                 .and_then(Value::as_str),
-            Some("case_result_collection")
+            Some("successful_case_results")
         );
         for hash_key in [
             "training_data_hash",
@@ -20592,7 +20695,7 @@ mod tests {
             model_metrics_result
                 .get("evaluation_source")
                 .and_then(Value::as_str),
-            Some("case_result_collection")
+            Some("successful_case_results")
         );
         assert!(model_metrics_result
             .get("evaluation_data_hash")
@@ -20736,8 +20839,8 @@ mod tests {
                     && hash.chars().all(|ch| ch.is_ascii_hexdigit())));
         }
         for (binding, table_name, row_count) in [
-            ("case_result_collection", "simulation_results", 8),
-            ("predictions", "predictions", 3),
+            ("successful_case_results", "simulation_results", 8),
+            ("prediction_rows", "predictions", 3),
         ] {
             let result = surrogate_side_effects
                 .iter()

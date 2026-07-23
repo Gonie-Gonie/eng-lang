@@ -526,8 +526,9 @@ separate.
   `typed_payload.table_diagnostics[]`, `typed_payload.table_selections[]`,
   `typed_payload.table_transforms[]` with schema-typed, canonical-unit,
   null-safe predicate and join-key comparison evidence, materialized
-  content-hashed filter/select/derive/sort/join object-store tables consumable
-  by later transforms and general table outputs, and row diagnostics,
+  content-hashed filter/select/derive/sort/join object-store tables over
+  promoted/generated, case-stage, and prediction sources, consumable by later
+  transforms and general table outputs, and row diagnostics,
   `review_document.table_transforms[]`,
   `typed_payload.config_promotions[]`,
   `typed_payload.timeseries_coverage[]`, `typed_payload.timeseries_quality[]`, `typed_payload.expectation_suites[]`, `typed_payload.quality_results[]`, `report_spec.quality_report`, HTML Quality Report tables, IDE Quality inspector payloads, `typed_payload.time_alignments[]`, `typed_payload.sample_tables[]`,

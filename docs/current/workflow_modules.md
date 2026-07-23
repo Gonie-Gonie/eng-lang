@@ -24,7 +24,8 @@ table filter/select/derive/sort/require_one/join operations now emit static
 keys, matched pair counts, row counts, schema-typed and canonical-unit predicate
 comparison, typed canonical join equality, explicit missing-value behavior,
 resolved predicate values, content-hashed filter/select/derive/sort/join
-object-store tables, and
+object-store tables materialized after promoted/generated, case, or prediction
+source stages, and
 `row_diagnostics[]`. Promoted
 `sample grid`, `sample random`, `sample lhs`, and DesignSample-style CSV tables
 now emit `typed_payload.sample_tables[]` with case ID, parameter range,
@@ -182,7 +183,8 @@ reason, `typed_payload.table_transforms[]` records filter/select/derive/sort/req
 counts, compiler-planned nested Boolean/Date/DateTime predicate evidence,
 compiler/runtime-shared temporal value validation with exact RHS diagnostics,
 selected columns, derived columns, sort keys, predicates, typed/canonical join
-keys, matched pair counts, content-hashed transform output tables consumable by
+keys, matched pair counts, content-hashed transform output tables materialized
+after promoted/generated, case, or prediction source stages and consumable by
 later transforms and general table outputs, row diagnostics, status, and reason,
 `review_document.table_transforms[]` records the static transform contract and
 adds runtime input/output row counts, matched-row counts, status, and reason
@@ -236,11 +238,11 @@ case manifest records for generated sample/case rows
 rendered CaseOutput rows from `apply case_input_template over cases`
 native CaseRunResult rows from bounded parallel `apply run_case over case_inputs`, with typed output expressions, deterministic worker slots, lifecycle hooks, and per-case result/run-manifest artifacts
 content-addressed local case-result cache records with calculation-hash/result-SHA output resume, verified replay, and invalid-entry repair
-sampled typed columns preserved through CaseTable and CaseOutput, then calculated result columns preserved through CaseRunResult and CaseResultCollection, with model training, case selection, and the
-simulation-results DB write consuming the final collection
+sampled typed columns preserved through CaseTable and CaseOutput, then calculated result columns preserved through CaseRunResult and CaseResultCollection
+content-hashed `successful_case_results` and `case_001_rows` filters materialized after collection, with model training, case selection, and the simulation-results DB write consuming the successful-row table
 native case_input artifacts plus template_render_manifest records
 preferred native `train regression` execution with seeded train/test row partitioning, executable requested-split evaluation, bounded native multilayer MLP inference, model card/spec/diagnostic records, effective split strategy/seed, feature, target, metrics, separate actual-training/evaluation-row hashes, and model hash; compatibility-only `regression_table(...)` and `train_regression(...)` calls remain executable but produce `W-ML-TRAIN-ALIAS` and an IDE migration action
-native prediction table and typed_payload.prediction_manifests[] records with output quantity/unit, case IDs, row count, and held-out-RMSE error estimate column/method/value/unit; confidence metadata is compatibility-only for external manifests that actually provide it
+native prediction table and typed_payload.prediction_manifests[] records with output quantity/unit, case IDs, row count, and held-out-RMSE error estimate column/method/value/unit; the prediction table is sorted and projected into a content-hashed `prediction_rows` table before SQLite persistence; confidence metadata is compatibility-only for external manifests that actually provide it
 normalized ReviewDocument model, model-card, metric, and prediction runtime results with computed metrics, coefficients or MLP local sensitivities, train/test counts, split strategy/seed, evaluation source, schema/output/case IDs, and model/training/evaluation/prediction hashes
 native SQLite db_manifests[] records with table names, modes, schemas, row counts, hashes, and committed transaction status
 output_manifest.json entries for case inputs, sample table standard-text files, workflow_summary.csv, model artifacts, DB writes, and report artifacts

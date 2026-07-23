@@ -7,15 +7,15 @@ execution:
 
 ```text
 native input samples -> case input templates -> native per-case calculations ->
-native result collection -> native regression model -> native prediction table ->
-SQLite write/readback -> report/review artifacts
+native result collection -> successful-row filter -> native regression model ->
+native prediction table -> sort/project -> SQLite write/readback -> report/review artifacts
 ```
 
 The current executable workflow uses:
 
 ```text
 eng.sampling  deterministic LHS training-design and prediction sample tables
-eng.table     native filter and require_one transforms over completed case results
+eng.table     native filter/require_one transforms over completed case results plus prediction sort/projection
 eng.case      materialize, bounded parallel run_case calculation, verified local cache replay, and collect stages with typed CaseRunResult rows
 eng.template  native `apply ... over cases` template rendering for per-case input files
 eng.model     seeded native train/test partition, train regression ... with { ... }, and predict model using samples
@@ -31,9 +31,9 @@ typed_payload.time_alignments is empty because table/model columns are not impli
 typed_payload.sample_tables includes training_designs and designs with row previews
 standard_text artifacts expose both generated LHS sample tables as reviewable files
 report entries include native sample method, seed, count, parameter-count, and row-preview bindings
-object_store.objects exposes `cases`, `case_inputs`, `case_runs`, and `case_result_collection` as table entries with their actual schemas and row counts
+object_store.objects exposes case-stage tables plus content-hashed `successful_case_results`, `case_001_rows`, `ordered_predictions`, and `prediction_rows` transform outputs with actual schemas and row counts
 all four case-stage tables preserve sampled numeric columns; CaseRunResult and collection rows add calculated result columns with units and canonical values
-the regression model, case_001 selection, and simulation_results SQLite write consume case_result_collection rather than bypassing the case pipeline
+the regression model, case_001 selection, and simulation_results SQLite write consume the filtered successful-case table rather than bypassing the case pipeline; the predictions SQLite write consumes the sorted/projected prediction table
 report entries separate initial CaseTable state, rendered CaseOutput state, succeeded CaseRunResult state, and final CaseResultCollection state
 each training case has a native `result.json` and `case_run_manifest.json` with calculation hash, output fields, runner, scheduler, worker slot/counts, lifecycle hooks, and success status
 cache_manifest.json records per-case result misses, verified hits, replays, and repairs using calculation hashes and expected result SHA-256 values
@@ -56,9 +56,12 @@ The training-design table is produced by EngLang's native sampler.
 `apply run_case` scheduling evaluates the four typed result expressions across
 four deterministic worker partitions, emits results in case order, writes each
 result and run manifest, and exposes a
-`CaseRunResult` table for `collect results`. Model training, the selected summary row, and the
-`simulation_results` SQLite write all consume the final
-`case_result_collection`. The workflow reads sampler metadata through
+`CaseRunResult` table for `collect results`. A native filter retains rows whose
+collection status is `collected`; model training, the selected summary row, and
+the `simulation_results` SQLite write all consume that content-hashed
+`successful_case_results` table. The prediction result is sorted by predicted
+annual electricity and projected to the persisted schema before its SQLite
+write. The workflow reads sampler metadata through
 `training_designs.method`, `training_designs.seed`,
 `training_designs.sample_count`, and `training_designs.row_preview`, so the
 native sampling contract is visible in normal bindings, standard-text sample table files, reports,

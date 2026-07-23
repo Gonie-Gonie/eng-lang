@@ -505,8 +505,10 @@ Q_coil = sensor.m_dot * cp * (sensor.T_return - sensor.T_supply)
 This produces `TimeSeries[Time] of HeatRate` metadata and runtime values when
 the source table has a DateTime index and the required numeric columns.
 
-Schema-aware table transforms are supported for filtering promoted tables
-and requiring exactly one row:
+Table transforms are supported over promoted/generated tables and native case
+or prediction tables. Promoted schemas receive compile-time column/type checks;
+runtime materializes transforms after the source-producing stage and
+`require_one` checks that exactly one row remains:
 
 ```eng partial
 candidates = filter stations
@@ -600,8 +602,11 @@ Executed `filter`, `select`, `derive`, `sort`, and `join` bindings are actual
 content-hashed object-store tables. A filter retains matching rows, a select
 projects columns in the declared order, and a sort stores rows in the requested
 order; parse and conversion evidence is remapped to the output rows and
-columns. These bindings can be chained and passed to ordinary table consumers,
-including `write standard_text`, SQLite writes, and native model operations.
+columns. The runtime retries pending transforms after promoted/generated,
+CaseTable, CaseOutput, CaseRunResult, CaseResultCollection, and PredictionResult
+tables become available. These bindings can be chained and passed to ordinary
+table consumers, including `write standard_text`, SQLite writes, and native
+model operations.
 `require_one` remains a checked single-row binding rather than a table.
 
 Join keys must use the same schema type. Numeric keys may use different

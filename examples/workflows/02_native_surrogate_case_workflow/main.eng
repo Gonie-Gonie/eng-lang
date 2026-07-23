@@ -77,6 +77,10 @@ case_result_collected_count = case_result_collection.collected_count
 case_result_missing_count = case_result_collection.missing_count
 case_result_blocked_count = case_result_collection.blocked_count
 case_result_collection_status = case_result_collection.status
+successful_case_results = filter case_result_collection
+where {
+    status == "collected"
+}
 
 designs = sample lhs
 with {
@@ -101,7 +105,7 @@ with {
     overwrite = true
 }
 
-surrogate_model = train regression case_result_collection
+surrogate_model = train regression successful_case_results
 with {
     target = annual_electricity
     features = [people_density, lighting_power_density, equipment_power_density, cooling_cop, envelope_load_index, occupancy_schedule_index]
@@ -121,8 +125,10 @@ predictions = predict surrogate_model using designs
 prediction_error_estimate_column = predictions.error_estimate_column
 prediction_error_estimate_method = predictions.error_estimate_method
 prediction_error_estimate_count = predictions.error_estimate_count
+ordered_predictions = sort predictions by predicted_annual_electricity desc
+prediction_rows = select ordered_predictions columns case_id, predicted_annual_electricity, estimated_error
 
-case_001_rows = filter case_result_collection
+case_001_rows = filter successful_case_results
 where {
     case_id == "case_001"
 }
@@ -135,13 +141,13 @@ unmet_hours: Duration [h] = case_001.unmet_hours
 native_case_status = "case inputs rendered, native expressions executed by a bounded parallel scheduler, and result manifests collected in case order"
 native_model_status = "native case results, regression model, predictions, and DB writes materialized with zero external processes"
 db = open sqlite args.database_target
-write case_result_collection to db.table("simulation_results")
+write successful_case_results to db.table("simulation_results")
 with {
     mode = replace
     transaction = commit
 }
 
-write predictions to db.table("predictions")
+write prediction_rows to db.table("predictions")
 with {
     mode = replace
     transaction = commit

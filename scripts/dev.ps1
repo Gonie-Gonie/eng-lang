@@ -927,7 +927,7 @@ function Invoke-WorkflowsTest {
             $ModelCards = @($TypedPayload.model_cards)
             $MatchingModelCards = @($ModelCards | Where-Object {
                 [string]$_.binding -eq "surrogate_model" -and
-                [string]$_.source -eq "case_result_collection" -and
+                [string]$_.source -eq "successful_case_results" -and
                 [string]$_.model_kind -eq "linear" -and
                 [string]$_.target -eq "annual_electricity" -and
                 [string]$_.target_quantity -eq "Energy" -and
@@ -943,6 +943,20 @@ function Invoke-WorkflowsTest {
             $ObjectStoreTables = @($ResultData.object_store.objects | Where-Object {
                 [string]$_.kind -eq "table"
             })
+            foreach ($RequiredTransformTable in @(
+                @{ Binding = "successful_case_results"; Type = "Table[CaseResultCollection]"; RowCount = 8 },
+                @{ Binding = "case_001_rows"; Type = "Table[CaseResultCollection]"; RowCount = 1 },
+                @{ Binding = "ordered_predictions"; Type = "Table[PredictionResult]"; RowCount = 3 },
+                @{ Binding = "prediction_rows"; Type = "Table[PredictionResult]"; RowCount = 3 }
+            )) {
+                $MatchingTransformTables = @($ObjectStoreTables | Where-Object {
+                    [string]$_.name -eq $RequiredTransformTable.Binding -and
+                    [string]$_.type -eq $RequiredTransformTable.Type -and
+                    [int]$_.row_count -eq $RequiredTransformTable.RowCount
+                })
+                Assert-ArtifactNumber $MatchingTransformTables.Count 1 "Workflow 02 materialized table count for $($RequiredTransformTable.Binding)"
+                Assert-Artifact ([string]$MatchingTransformTables[0].source_hash -match "^[0-9a-f]{16,64}$") "Workflow 02 materialized table $($RequiredTransformTable.Binding) must expose a deterministic content hash"
+            }
             $TrainingDesignsObject = @($ObjectStoreTables | Where-Object {
                 [string]$_.name -eq "training_designs"
             }) | Select-Object -First 1
@@ -1074,14 +1088,20 @@ function Invoke-WorkflowsTest {
             if ($null -eq $RunStatusColumn -or @($RunStatusColumn.values | Where-Object { [string]$_ -ne "succeeded" }).Count -ne 0) {
                 throw "Workflow 02 CaseResultCollection must retain native CaseRunResult status as run_status"
             }
-            $CaseSelectionTransform = @($TypedPayload.table_transforms | Where-Object {
-                [string]$_.binding -eq "case_001_rows" -and
-                [string]$_.operation -eq "filter" -and
-                [string]$_.source_table -eq "case_result_collection" -and
-                [int]$_.output_row_count -eq 1
-            })
-            if ($CaseSelectionTransform.Count -ne 1) {
-                throw "Workflow 02 case_001 selection must consume case_result_collection"
+            foreach ($RequiredTableTransform in @(
+                @{ Binding = "successful_case_results"; Operation = "filter"; Source = "case_result_collection"; Status = "filtered"; RowCount = 8 },
+                @{ Binding = "case_001_rows"; Operation = "filter"; Source = "successful_case_results"; Status = "filtered"; RowCount = 1 },
+                @{ Binding = "ordered_predictions"; Operation = "sort"; Source = "predictions"; Status = "sorted"; RowCount = 3 },
+                @{ Binding = "prediction_rows"; Operation = "select"; Source = "ordered_predictions"; Status = "selected_columns"; RowCount = 3 }
+            )) {
+                $MatchingTableTransforms = @($TypedPayload.table_transforms | Where-Object {
+                    [string]$_.binding -eq $RequiredTableTransform.Binding -and
+                    [string]$_.operation -eq $RequiredTableTransform.Operation -and
+                    [string]$_.source_table -eq $RequiredTableTransform.Source -and
+                    [string]$_.status -eq $RequiredTableTransform.Status -and
+                    [int]$_.output_row_count -eq $RequiredTableTransform.RowCount
+                })
+                Assert-ArtifactNumber $MatchingTableTransforms.Count 1 "Workflow 02 executed table transform count for $($RequiredTableTransform.Binding)"
             }
             $PredictionManifests = @($TypedPayload.prediction_manifests)
             $MatchingPredictionManifests = @($PredictionManifests | Where-Object {
@@ -1131,10 +1151,25 @@ function Invoke-WorkflowsTest {
                 $ExpectedCanonicalError = [double]$MatchingPredictionManifests[0].error_estimate_value * 3600000
                 Assert-Artifact ([Math]::Abs([double]$PredictionCanonicalErrorValue - $ExpectedCanonicalError) -lt 0.000001) "Workflow 02 prediction canonical error-estimate value must match the held-out RMSE converted to joules"
             }
+            $OrderedPredictionObject = @($ObjectStoreTables | Where-Object {
+                [string]$_.name -eq "ordered_predictions"
+            }) | Select-Object -First 1
+            $OrderedPredictionValueColumn = @($OrderedPredictionObject.columns | Where-Object {
+                [string]$_.name -eq "predicted_annual_electricity"
+            }) | Select-Object -First 1
+            $OrderedPredictionValues = @($OrderedPredictionValueColumn.values)
+            for ($PredictionIndex = 1; $PredictionIndex -lt $OrderedPredictionValues.Count; $PredictionIndex += 1) {
+                Assert-Artifact ([double]$OrderedPredictionValues[$PredictionIndex - 1] -ge [double]$OrderedPredictionValues[$PredictionIndex]) "Workflow 02 ordered_predictions must retain descending predicted values"
+            }
+            $PredictionRowsObject = @($ObjectStoreTables | Where-Object {
+                [string]$_.name -eq "prediction_rows"
+            }) | Select-Object -First 1
+            $ExpectedPredictionColumns = @("case_id", "predicted_annual_electricity", "estimated_error")
+            Assert-Artifact ((@($PredictionRowsObject.columns.name) -join "|") -eq ($ExpectedPredictionColumns -join "|")) "Workflow 02 prediction_rows must retain the declared column order"
             $DbManifests = @($TypedPayload.db_manifests)
             foreach ($RequiredDbManifest in @(
-                @{ Binding = "case_result_collection"; Table = "simulation_results"; RowCount = 8; Schema = @("case_id", "annual_electricity", "peak_cooling", "unmet_hours", "case_status", "input_status", "status") },
-                @{ Binding = "predictions"; Table = "predictions"; RowCount = 3; Schema = @("case_id", "predicted_annual_electricity", "estimated_error") }
+                @{ Binding = "successful_case_results"; Table = "simulation_results"; RowCount = 8; Schema = @("case_id", "annual_electricity", "peak_cooling", "unmet_hours", "case_status", "input_status", "status") },
+                @{ Binding = "prediction_rows"; Table = "predictions"; RowCount = 3; Schema = @("case_id", "predicted_annual_electricity", "estimated_error") }
             )) {
                 $MatchingDbManifests = @($DbManifests | Where-Object {
                     [string]$_.binding -eq $RequiredDbManifest.Binding -and
@@ -1186,7 +1221,7 @@ function Invoke-WorkflowsTest {
             Assert-ArtifactNumber @($RuntimeModel.runtime_result.coefficients).Count 6 "Workflow 02 runtime model coefficient count"
             Assert-Artifact ([double]$RuntimeModel.runtime_result.metrics.rmse -gt 0) "Workflow 02 runtime model must expose computed RMSE"
             Assert-Artifact ([string]$RuntimeModel.runtime_result.training_data_hash -match "^[0-9a-f]{16,64}$") "Workflow 02 runtime model must expose a deterministic training hash"
-            Assert-ArtifactValue $RuntimeModel.runtime_result.evaluation_source "case_result_collection" "Workflow 02 runtime model evaluation source"
+            Assert-ArtifactValue $RuntimeModel.runtime_result.evaluation_source "successful_case_results" "Workflow 02 runtime model evaluation source"
             Assert-Artifact ([string]$RuntimeModel.runtime_result.evaluation_data_hash -match "^[0-9a-f]{16,64}$") "Workflow 02 runtime model must expose a deterministic evaluation hash"
             Assert-Artifact ([string]$RuntimeModel.runtime_result.model_artifact_hash -match "^[0-9a-f]{16,64}$") "Workflow 02 runtime model must expose a deterministic model hash"
 
@@ -1198,7 +1233,7 @@ function Invoke-WorkflowsTest {
             Assert-ArtifactValue $RuntimeModelCard.runtime_result.status "documented" "Workflow 02 runtime model-card status"
             Assert-Artifact ([string]$RuntimeModelCard.runtime_result.model_card -like "*target=annual_electricity*") "Workflow 02 runtime model card must expose the native model summary"
             Assert-Artifact ([string]$RuntimeModelCard.runtime_result.model_card -like "*split_strategy=seeded_shuffle, split_seed=7, declared_seed=7*") "Workflow 02 runtime model card must expose declared and effective split seeds"
-            Assert-Artifact ([string]$RuntimeModelCard.runtime_result.model_card -like "*evaluation_source=case_result_collection, evaluation_data_hash=*") "Workflow 02 runtime model card must expose held-out evaluation evidence"
+            Assert-Artifact ([string]$RuntimeModelCard.runtime_result.model_card -like "*evaluation_source=successful_case_results, evaluation_data_hash=*") "Workflow 02 runtime model card must expose held-out evaluation evidence"
 
             $RuntimeModelMetrics = @($RuntimeModelRows | Where-Object {
                 [string]$_.name -eq "model_metrics" -and
@@ -1207,7 +1242,7 @@ function Invoke-WorkflowsTest {
             Assert-Artifact ($null -ne $RuntimeModelMetrics) "Workflow 02 ReviewDocument missing native model-metrics runtime result"
             Assert-ArtifactValue $RuntimeModelMetrics.runtime_result.status "evaluated_held_out" "Workflow 02 runtime model-metrics status"
             Assert-ArtifactValue $RuntimeModelMetrics.runtime_result.test_count 2 "Workflow 02 runtime model-metrics test count"
-            Assert-ArtifactValue $RuntimeModelMetrics.runtime_result.evaluation_source "case_result_collection" "Workflow 02 runtime model-metrics evaluation source"
+            Assert-ArtifactValue $RuntimeModelMetrics.runtime_result.evaluation_source "successful_case_results" "Workflow 02 runtime model-metrics evaluation source"
             Assert-ArtifactValue $RuntimeModelMetrics.runtime_result.evaluation_data_hash ([string]$RuntimeModel.runtime_result.evaluation_data_hash) "Workflow 02 runtime model-metrics evaluation hash"
 
             $RuntimePrediction = @($RuntimeModelRows | Where-Object {
@@ -1264,8 +1299,8 @@ function Invoke-WorkflowsTest {
                 Assert-Artifact ([string]$RuntimeArtifactSideEffect.runtime_result.hash -match "^[0-9a-f]{16,64}$") "Workflow 02 runtime artifact side effect must expose a deterministic content hash"
             }
             foreach ($RequiredRuntimeDbSideEffect in @(
-                @{ Binding = "case_result_collection"; Table = "simulation_results"; RowCount = 8 },
-                @{ Binding = "predictions"; Table = "predictions"; RowCount = 3 }
+                @{ Binding = "successful_case_results"; Table = "simulation_results"; RowCount = 8 },
+                @{ Binding = "prediction_rows"; Table = "predictions"; RowCount = 3 }
             )) {
                 $RuntimeDbSideEffect = @($RuntimeSideEffects | Where-Object {
                     [string]$_.runtime_result.provenance -eq "runtime_db_write" -and
@@ -1441,9 +1476,13 @@ function Invoke-WorkflowsTest {
                 'case_runs = apply run_case over case_inputs',
                 'results = {',
                 'case_result_collection = collect results case_runs',
-                'train regression case_result_collection',
-                'filter case_result_collection',
-                'write case_result_collection to db.table("simulation_results")'
+                'successful_case_results = filter case_result_collection',
+                'train regression successful_case_results',
+                'ordered_predictions = sort predictions by predicted_annual_electricity desc',
+                'prediction_rows = select ordered_predictions columns case_id, predicted_annual_electricity, estimated_error',
+                'case_001_rows = filter successful_case_results',
+                'write successful_case_results to db.table("simulation_results")',
+                'write prediction_rows to db.table("predictions")'
             )) {
                 if (-not $WorkflowSource.Contains($RequiredWorkflowSourceToken)) {
                     throw "Workflow 02 source missing native end-to-end dataflow token $RequiredWorkflowSourceToken"
