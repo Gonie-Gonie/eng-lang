@@ -172,16 +172,13 @@ Editor
   positions. Unchanged root domain blocks can move only after complete generic,
   package/version, across/through variable, normalized unit/dimension, and
   conservation records reproduce from the old source and pass domain contract
-  validation at their new positions. Standalone root `states`, `inputs`, and
-  `outputs` type blocks can move after exact block/member type and unit
-  reconstruction; vector/operator metadata still rejects this path, and a
-  coexisting system must meet the pure-system contract. Pure root systems with
-  scalar boundary variables and
-  physical equations can move after exact variable, residual/IR, solver-plan,
-  and parallel type metadata reconstruction. Imported systems or systems with
-  vector/operator/component metadata use full analysis. Import-owned
-  class/object/domain/state-space type tails and sampling line movement with
-  static file imports also use full analysis.
+  validation at their new positions. Root `states`, `inputs`, and `outputs` type
+  blocks plus systems with scalar/generated boundaries, typed or direct vectors,
+  linear operators, and physical equations can move after exact reconstruction.
+  The check covers vector members/statuses, operator canonical/compatibility
+  data, residual/IR and solver plans, and parallel type metadata. Import-owned
+  class/object/domain/state-space definitions, systems with component metadata,
+  and sampling line movement with static file imports use full analysis.
   Redacted CLI
   values, runtime-dependent or invalid defaults,
   invalid returns, side effects, policies or nested blocks, additional root

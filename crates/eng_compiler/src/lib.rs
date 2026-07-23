@@ -1369,7 +1369,9 @@ fn recheck_schema_block_with_unchanged_workflow_tail_incrementally(
 /// line, option keys, distribution names, order, kinds, and units. Canonical method, count, seed,
 /// and bound values may change width. Token-free blank or comment lines may also be inserted or
 /// removed inside the block when the report has no static file imports. Exact root-source spans and
-/// line metadata in the supported unchanged workflow tail are rebased by the resulting deltas.
+/// line metadata in the supported unchanged workflow tail are rebased by the resulting deltas. Root
+/// state-space type blocks, scalar systems, state-space vectors, and linear operators are rebuilt
+/// from parser-owned source and derived metadata instead of being shifted blindly.
 /// Unsupported source-ranged workflow families, any ownership, parameter-contract, source-span,
 /// diagnostic, or stale-report ambiguity return None for a normal full check.
 pub fn recheck_sampling_block_incrementally(
@@ -2548,7 +2550,9 @@ fn rebase_supported_workflow_tail_spans(
     let rebuild_class_tail = !semantic.classes.is_empty() || !semantic.class_objects.is_empty();
     let rebuild_domain_tail = !semantic.domains.is_empty();
     let rebuild_state_space_type_tail = !semantic.state_space_type_blocks.is_empty();
-    let rebuild_system_tail = !semantic.systems.is_empty();
+    let rebuild_system_tail = !semantic.systems.is_empty()
+        || !semantic.state_space_vectors.is_empty()
+        || !semantic.linear_operators.is_empty();
     if (rebaser.previous_tail_line != rebaser.source_tail_line && report.source_files.len() != 1)
         || semantic
             .imports
@@ -2570,8 +2574,6 @@ fn rebase_supported_workflow_tail_spans(
             .args_blocks
             .iter()
             .any(|item| item.line >= rebaser.previous_tail_line)
-        || !semantic.state_space_vectors.is_empty()
-        || !semantic.linear_operators.is_empty()
         || !semantic.component_templates.is_empty()
         || !semantic.component_instances.is_empty()
         || !semantic.connections.is_empty()
@@ -2596,6 +2598,14 @@ fn rebase_supported_workflow_tail_spans(
             .systems
             .iter()
             .any(|system| !system.span.is_root_source())
+        || semantic
+            .state_space_vectors
+            .iter()
+            .any(|vector| !vector.span.is_root_source())
+        || semantic
+            .linear_operators
+            .iter()
+            .any(|operator| !operator.span.is_root_source())
     {
         return None;
     }
@@ -2627,27 +2637,47 @@ fn rebase_supported_workflow_tail_spans(
         }
     }
     if rebuild_system_tail {
-        let systems =
+        let (systems, state_space_vectors, linear_operators) =
             semantic::rebuild_system_tail_metadata(previous_tail_program.as_ref()?, semantic)?;
-        if systems != semantic.systems {
+        if systems != semantic.systems
+            || state_space_vectors != semantic.state_space_vectors
+            || linear_operators != semantic.linear_operators
+            || !semantic::state_space_metadata_matches_derived(semantic)
+        {
             return None;
         }
     }
+    let linear_operator_expected_spans = semantic
+        .linear_operators
+        .iter()
+        .map(|operator| (operator.name.clone(), operator.span, operator.line))
+        .collect::<Vec<_>>();
 
     for declaration in &mut report.inferred_declarations {
         rebaser.rebase_with_line(&mut declaration.expression_span, &mut declaration.line)?;
     }
-
     let semantic = &mut report.semantic_program;
     for binding in &mut semantic.typed_bindings {
         rebaser.rebase_matching_with_line(&mut binding.span, &binding.name, &mut binding.line)?;
     }
     for expected in &mut semantic.expected_types {
-        rebaser.rebase_matching_with_line(
-            &mut expected.span,
-            &expected.name,
-            &mut expected.line,
-        )?;
+        let is_linear_operator = linear_operator_expected_spans
+            .iter()
+            .any(|(name, span, line)| {
+                expected.name == *name
+                    && expected.line == *line
+                    && expected.span.source_id == span.source_id
+                    && (expected.span == *span || expected.span.end <= span.start)
+            });
+        if is_linear_operator {
+            rebaser.rebase_with_line(&mut expected.span, &mut expected.line)?;
+        } else {
+            rebaser.rebase_matching_with_line(
+                &mut expected.span,
+                &expected.name,
+                &mut expected.line,
+            )?;
+        }
     }
     for hover in &mut semantic.hover_hints {
         if hover.column != hover.span.column {
@@ -2684,7 +2714,14 @@ fn rebase_supported_workflow_tail_spans(
             semantic.state_space_type_blocks = semantic::collect_state_space_type_blocks(&parsed);
         }
         if rebuild_system_tail {
-            semantic.systems = semantic::rebuild_system_tail_metadata(&parsed, semantic)?;
+            let (systems, state_space_vectors, linear_operators) =
+                semantic::rebuild_system_tail_metadata(&parsed, semantic)?;
+            semantic.systems = systems;
+            semantic.state_space_vectors = state_space_vectors;
+            semantic.linear_operators = linear_operators;
+            if !semantic::state_space_metadata_matches_derived(semantic) {
+                return None;
+            }
         }
     }
     for request in &mut semantic.net_requests {
@@ -20455,16 +20492,257 @@ factor = 0.5
                 .semantic_program
                 .state_space_vectors
                 .is_empty(),
-            "the fallback fixture must include state-space vector metadata"
+            "the fixture must include state-space vector metadata"
+        );
+        let vector_reused = recheck_sampling_block_incrementally(
+            &vector_previous,
+            &vector_previous_source,
+            &vector_source,
+        )
+        .expect("unchanged state-space vector tails should support checked rebuilding");
+        let vector_fresh = check_source(
+            "incremental-sampling-state-space-system-tail.eng",
+            &vector_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&vector_reused, &vector_fresh, &vector_source);
+    }
+
+    #[test]
+    fn incrementally_rechecks_sampling_blocks_before_unchanged_state_space_system_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "states ZoneState {\n",
+            "    T_air: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "\n",
+            "inputs ZoneInput {\n",
+            "    T_out: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "\n",
+            "system ZoneStateSpace {\n",
+            "    state x: StateVector[ZoneState] = [20 degC]\n",
+            "    input u: InputVector[ZoneInput] = [8 degC]\n",
+            "    outputs y = [T_air]\n",
+            "    operator A: LinearOperator[ZoneState -> Derivative[ZoneState]] = [[-0.01 1/min]]\n",
+            "    operator B: LinearOperator[ZoneInput -> Derivative[ZoneState]] = [[0.01 1/min]]\n",
+            "    equation {\n",
+            "        der(x) eq A * x + B * u\n",
+            "    }\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "states ZoneState {\n",
+            "    T_air: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "\n",
+            "inputs ZoneInput {\n",
+            "    T_out: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "\n",
+            "system ZoneStateSpace {\n",
+            "    state x: StateVector[ZoneState] = [20 degC]\n",
+            "    input u: InputVector[ZoneInput] = [8 degC]\n",
+            "    outputs y = [T_air]\n",
+            "    operator A: LinearOperator[ZoneState -> Derivative[ZoneState]] = [[-0.01 1/min]]\n",
+            "    operator B: LinearOperator[ZoneInput -> Derivative[ZoneState]] = [[0.01 1/min]]\n",
+            "    equation {\n",
+            "        der(x) eq A * x + B * u\n",
+            "    }\n",
+            "}\n",
+        );
+        let previous = check_source(
+            "incremental-sampling-state-space-tail.eng",
+            previous_source,
+            &CheckOptions::default(),
         );
         assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        assert_eq!(previous.semantic_program.state_space_type_blocks.len(), 2);
+        assert_eq!(previous.semantic_program.systems.len(), 1);
+        assert_eq!(previous.semantic_program.systems[0].variables.len(), 2);
+        assert_eq!(previous.semantic_program.state_space_vectors.len(), 3);
+        assert_eq!(previous.semantic_program.linear_operators.len(), 2);
+        assert_eq!(
+            previous.semantic_program.linear_operators[0]
+                .canonical_entries
+                .len(),
+            1
+        );
+        assert!(semantic::state_space_metadata_matches_derived(
+            &previous.semantic_program
+        ));
+        let (rebuilt_systems, rebuilt_vectors, rebuilt_operators) =
+            semantic::rebuild_system_tail_metadata(
+                &parser::parse_source(previous_source),
+                &previous.semantic_program,
+            )
+            .expect("old-source state-space metadata should rebuild exactly");
+        assert_eq!(rebuilt_systems, previous.semantic_program.systems);
+        assert_eq!(
+            rebuilt_vectors,
+            previous.semantic_program.state_space_vectors
+        );
+        assert_eq!(
+            rebuilt_operators,
+            previous.semantic_program.linear_operators
+        );
+
+        let reused = recheck_sampling_block_incrementally(&previous, previous_source, source)
+            .expect("unchanged root state-space tails should support checked rebuilding");
+        let fresh = check_source(
+            "incremental-sampling-state-space-tail.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(
+            reused.semantic_program.state_space_type_blocks[0].line,
+            previous.semantic_program.state_space_type_blocks[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.systems[0].line,
+            previous.semantic_program.systems[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.systems[0].variables[0].line,
+            previous.semantic_program.systems[0].variables[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.state_space_vectors[0].line,
+            previous.semantic_program.state_space_vectors[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.linear_operators[0].line,
+            previous.semantic_program.linear_operators[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.systems[0].equation_ir[0].line,
+            previous.semantic_program.systems[0].equation_ir[0].line + 1
+        );
+        assert_eq!(
+            reused.semantic_program.linear_operators[1].canonical_matrix,
+            previous.semantic_program.linear_operators[1].canonical_matrix
+        );
+
+        let same_width_source = previous_source.replacen("seed = 42", "seed = 84", 1);
+        let same_width_reused =
+            recheck_sampling_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("same-width sampling edits should preserve state-space tails");
+        let same_width_fresh = check_source(
+            "incremental-sampling-state-space-tail.eng",
+            &same_width_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_tail = source.replacen("-0.01 1/min", "-0.02 1/min", 1);
+        assert!(
+            recheck_sampling_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "changed state-space operator tails must use full analysis"
+        );
+        let mut stale_vector = previous.clone();
+        stale_vector.semantic_program.state_space_vectors[0].status = "stale".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_vector, previous_source, source).is_none(),
+            "stale vector derivations must reject reuse"
+        );
+        let mut stale_vector_parallel = previous.clone();
+        stale_vector_parallel
+            .semantic_program
+            .hover_hints
+            .iter_mut()
+            .find(|hover| hover.name == "x")
+            .expect("state vector hover")
+            .display_unit = "stale".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_vector_parallel, previous_source, source,)
+                .is_none(),
+            "stale vector parallel metadata must reject reuse"
+        );
+        let mut stale_operator = previous.clone();
+        stale_operator.semantic_program.linear_operators[0]
+            .canonical_matrix
+            .as_mut()
+            .expect("canonical operator matrix")[0][0] = -99.0;
+        assert!(
+            recheck_sampling_block_incrementally(&stale_operator, previous_source, source)
+                .is_none(),
+            "stale canonical operator metadata must reject reuse"
+        );
+        let mut stale_operator_span = previous.clone();
+        stale_operator_span.semantic_program.linear_operators[1]
+            .expression_span
+            .as_mut()
+            .expect("operator expression span")
+            .start += 1;
+        assert!(
+            recheck_sampling_block_incrementally(&stale_operator_span, previous_source, source,)
+                .is_none(),
+            "stale operator spans must reject reuse"
+        );
+        let mut stale_operator_parallel = previous.clone();
+        stale_operator_parallel
+            .semantic_program
+            .expected_types
+            .iter_mut()
+            .find(|expected| expected.name == "A")
+            .expect("operator expected type")
+            .quantity_kind = "stale".to_owned();
+        assert!(
             recheck_sampling_block_incrementally(
-                &vector_previous,
-                &vector_previous_source,
-                &vector_source,
+                &stale_operator_parallel,
+                previous_source,
+                source,
             )
             .is_none(),
-            "state-space system tails must retain full analysis"
+            "stale operator parallel metadata must reject reuse"
+        );
+        let mut import_owned_vector = previous.clone();
+        import_owned_vector.semantic_program.state_space_vectors[0]
+            .span
+            .source_id = SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(&import_owned_vector, previous_source, source,)
+                .is_none(),
+            "import-owned state-space vectors must retain full analysis"
         );
     }
 

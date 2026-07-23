@@ -1194,14 +1194,24 @@ fn unique_semantic_record_index<T: PartialEq>(records: &[T], expected: &T) -> Op
 pub(crate) fn rebuild_system_tail_metadata(
     parsed: &ParsedProgram,
     program: &SemanticProgram,
-) -> Option<Vec<SystemInfo>> {
+) -> Option<(
+    Vec<SystemInfo>,
+    Vec<StateSpaceVectorInfo>,
+    Vec<LinearOperatorInfo>,
+)> {
+    let state_space_type_blocks = collect_state_space_type_blocks(parsed);
     let mut systems = Vec::new();
     let mut current_system_index = None;
+    let mut state_space_vectors = Vec::new();
+    let mut state_space_type_aliases = HashMap::new();
+    let mut linear_operators = Vec::new();
     let mut expected_types = Vec::new();
     let mut hover_hints = Vec::new();
     let mut typed_bindings = Vec::new();
     let mut type_infos = Vec::new();
     let mut unit_derivations = Vec::new();
+    let mut inferred_declarations = Vec::new();
+    let mut integrations = Vec::new();
     let mut diagnostics = Vec::new();
 
     for item in &parsed.items {
@@ -1211,20 +1221,48 @@ pub(crate) fn rebuild_system_tail_metadata(
                 current_system_index = Some(systems.len() - 1);
             }
             AstItem::SystemVariable(variable) if variable.context == ParseContext::System => {
-                if state_space_vector_type_parameter(&variable.type_name).is_some() {
-                    return None;
+                let system = systems.get_mut(current_system_index?)?;
+                if let Some((vector_role, type_name)) =
+                    state_space_vector_type_parameter(&variable.type_name)
+                {
+                    analyze_typed_state_space_vector_variable(
+                        variable,
+                        vector_role,
+                        type_name,
+                        &state_space_type_blocks,
+                        system,
+                        &mut state_space_vectors,
+                        &mut state_space_type_aliases,
+                        &mut diagnostics,
+                        &mut expected_types,
+                        &mut hover_hints,
+                        &mut typed_bindings,
+                        &mut type_infos,
+                        &mut unit_derivations,
+                    );
+                } else {
+                    analyze_system_variable(
+                        variable,
+                        system,
+                        &mut expected_types,
+                        &mut hover_hints,
+                        &mut typed_bindings,
+                        &mut type_infos,
+                        &mut unit_derivations,
+                    );
                 }
-                analyze_system_variable(
-                    variable,
-                    systems.get_mut(current_system_index?)?,
-                    &mut expected_types,
-                    &mut hover_hints,
+            }
+            AstItem::StateSpaceVector(vector) => {
+                let system = systems.get(current_system_index?)?;
+                analyze_state_space_vector_decl(
+                    vector,
+                    &system.name,
+                    &mut state_space_vectors,
                     &mut typed_bindings,
+                    &mut hover_hints,
                     &mut type_infos,
-                    &mut unit_derivations,
                 );
             }
-            AstItem::StateSpaceVector(_) => return None,
             AstItem::Equation(equation) if equation.context != ParseContext::Component => {
                 analyze_equation(
                     equation,
@@ -1232,80 +1270,137 @@ pub(crate) fn rebuild_system_tail_metadata(
                     &mut diagnostics,
                 );
             }
+            AstItem::ExplicitDecl(declaration)
+                if declaration.context == ParseContext::System
+                    && declaration.type_name.trim().starts_with("LinearOperator[") =>
+            {
+                let system = systems.get(current_system_index?)?;
+                linear_operators.push(analyze_linear_operator_decl(
+                    declaration,
+                    &system.name,
+                    &state_space_type_aliases,
+                )?);
+                analyze_explicit_decl(
+                    declaration,
+                    ExplicitAnalysisOutputs {
+                        diagnostics: &mut diagnostics,
+                        expected_types: &mut expected_types,
+                        hover_hints: &mut hover_hints,
+                        typed_bindings: &mut typed_bindings,
+                        type_infos: &mut type_infos,
+                        unit_derivations: &mut unit_derivations,
+                        inferred_declarations: &mut inferred_declarations,
+                        integrations: &mut integrations,
+                        functions: &[],
+                        args_blocks: &[],
+                        classes: &[],
+                        class_objects: &[],
+                    },
+                );
+            }
             _ => {}
         }
     }
 
+    validate_state_space_vector_members(&systems, &mut state_space_vectors, &mut diagnostics);
     validate_system_state_declarations(&systems, &mut diagnostics);
     validate_system_derivative_equations(&systems, &mut diagnostics);
+    validate_linear_operator_shapes(
+        &systems,
+        &state_space_vectors,
+        &mut linear_operators,
+        &mut diagnostics,
+    );
     if !diagnostics.is_empty()
-        || expected_types.len() != typed_bindings.len()
-        || expected_types.len() != hover_hints.len()
-        || expected_types.len() != type_infos.len()
-        || expected_types.len() != unit_derivations.len()
+        || !inferred_declarations.is_empty()
+        || !integrations.is_empty()
+        || !system_tail_parallel_metadata_matches(
+            program,
+            &expected_types,
+            &typed_bindings,
+            &hover_hints,
+            &type_infos,
+            &unit_derivations,
+        )
     {
         return None;
     }
 
-    for index in 0..expected_types.len() {
-        let expected = &expected_types[index];
-        let binding = &typed_bindings[index];
-        let hover = &hover_hints[index];
-        let type_info = &type_infos[index];
-        let derivation = &unit_derivations[index];
-        let owns_source_record = |name: &str, span: SourceSpan, line: usize| {
-            name == expected.name && span == expected.span && line == expected.line
-        };
-        if program
+    Some((systems, state_space_vectors, linear_operators))
+}
+
+fn system_tail_parallel_metadata_matches(
+    program: &SemanticProgram,
+    expected_types: &[ExpectedType],
+    typed_bindings: &[TypedBinding],
+    hover_hints: &[HoverHint],
+    type_infos: &[TypeInfo],
+    unit_derivations: &[UnitDerivation],
+) -> bool {
+    expected_types.iter().all(|expected| {
+        program
             .expected_types
             .iter()
-            .filter(|record| owns_source_record(&record.name, record.span, record.line))
+            .filter(|record| {
+                record.name == expected.name
+                    && record.span == expected.span
+                    && record.line == expected.line
+            })
             .count()
-            != 1
-            || !program
+            == 1
+            && program
                 .expected_types
                 .iter()
                 .any(|record| record == expected)
-            || program
-                .typed_bindings
-                .iter()
-                .filter(|record| owns_source_record(&record.name, record.span, record.line))
-                .count()
-                != 1
-            || !program
+    }) && typed_bindings.iter().all(|binding| {
+        program
+            .typed_bindings
+            .iter()
+            .filter(|record| {
+                record.name == binding.name
+                    && record.span == binding.span
+                    && record.line == binding.line
+            })
+            .count()
+            == 1
+            && program
                 .typed_bindings
                 .iter()
                 .any(|record| record == binding)
-            || program
-                .hover_hints
-                .iter()
-                .filter(|record| owns_source_record(&record.name, record.span, record.line))
-                .count()
-                != 1
-            || !program.hover_hints.iter().any(|record| record == hover)
-            || program
-                .type_infos
-                .iter()
-                .filter(|record| owns_source_record(&record.name, record.span, record.line))
-                .count()
-                != 1
-            || !program.type_infos.iter().any(|record| record == type_info)
-            || program
-                .unit_derivations
-                .iter()
-                .filter(|record| record.name == derivation.name && record.line == derivation.line)
-                .count()
-                != 1
-            || !program
+    }) && hover_hints.iter().all(|hover| {
+        program
+            .hover_hints
+            .iter()
+            .filter(|record| {
+                record.name == hover.name && record.span == hover.span && record.line == hover.line
+            })
+            .count()
+            == 1
+            && program.hover_hints.iter().any(|record| record == hover)
+    }) && type_infos.iter().all(|type_info| {
+        program
+            .type_infos
+            .iter()
+            .filter(|record| {
+                record.name == type_info.name
+                    && record.span == type_info.span
+                    && record.line == type_info.line
+            })
+            .count()
+            == 1
+            && program.type_infos.iter().any(|record| record == type_info)
+    }) && unit_derivations.iter().all(|derivation| {
+        program
+            .unit_derivations
+            .iter()
+            .filter(|record| record.name == derivation.name && record.line == derivation.line)
+            .count()
+            == 1
+            && program
                 .unit_derivations
                 .iter()
                 .any(|record| record == derivation)
-        {
-            return None;
-        }
-    }
-
-    Some(systems)
+    })
 }
 
 pub(crate) fn rebuild_domain_tail_metadata(parsed: &ParsedProgram) -> Option<Vec<DomainInfo>> {

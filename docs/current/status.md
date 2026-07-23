@@ -197,14 +197,15 @@ review material. It is not a broad solver claim.
   parameters, package/version values, across/through variables, normalized
   units/dimensions, conservation records, spans, lines, and statuses must match
   before new-position records are accepted and domain contracts are
-  revalidated. Standalone root `states`/`inputs`/`outputs` type declaration tails
-  are likewise rebuilt when no state-space vector or linear operator metadata
-  is present; any coexisting system must satisfy the pure-system contract. Their
-  complete block/member names, roles, types, units, spans, and lines must
-  reproduce before moved records are accepted. Pure root
-  systems containing only scalar boundary variables and physical equations can
-  also move after complete variable, equation, residual, equation-IR,
-  solver-plan, and parallel expected/typed/hover/type/unit reconstruction. A third
+  revalidated. Root `states`/`inputs`/`outputs` type declaration and system tails
+  are likewise rebuilt from source. Complete type-block roles/names and member
+  names/types/units/spans/lines must reproduce before moved records are accepted.
+  Systems may contain scalar boundaries, typed or direct state/input/output
+  vectors, linear operators, and physical equations. Complete variables,
+  vector aliases/members/statuses, operator endpoints/shapes/canonical matrices/
+  compatibility, equations, residuals, equation IR, solver plans, and unique
+  expected/typed/hover/type/unit records must match the old report before the
+  compiler accepts complete new-position records. A third
   strict path, `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and
@@ -233,11 +234,10 @@ review material. It is not a broad solver claim.
   changed test/expectation tails or stale rebuilt records,
   changed class/object tails or stale class/object records,
   changed domain tails or stale domain records,
-  changed or stale state-space type declaration tails,
-  changed pure-system tails or stale system/parallel records,
-  import-owned class/object, domain, or state-space type tails,
-  imported systems and systems with state-space vectors, linear operators, or
-  component instances,
+  changed or stale state-space type/system/vector/operator tails,
+  changed system tails or stale system/vector/operator/parallel records,
+  import-owned class/object, domain, state-space type, system, vector, or
+  operator tails, and systems with component instances,
   remaining unsupported source-ranged tail families,
   sampling parameter-contract changes, nested sampling options, changed sample
   members embedded in larger suffix expressions, invalid

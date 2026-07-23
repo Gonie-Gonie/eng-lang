@@ -13468,6 +13468,145 @@ mod tests {
     }
 
     #[test]
+    fn changed_sampling_blocks_before_state_space_system_tails_use_incremental_recheck() {
+        let root = std::env::temp_dir().join(format!(
+            "eng_lsp_sampling_state_space_system_tail_cache_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)
+            .expect("sampling state-space system fixture should be created");
+        let path = root.join("current.eng");
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "states ZoneState {\n",
+            "    T_air: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "\n",
+            "inputs ZoneInput {\n",
+            "    T_out: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "\n",
+            "system ZoneStateSpace {\n",
+            "    state x: StateVector[ZoneState] = [20 degC]\n",
+            "    input u: InputVector[ZoneInput] = [8 degC]\n",
+            "    outputs y = [T_air]\n",
+            "    operator A: LinearOperator[ZoneState -> Derivative[ZoneState]] = [[-0.01 1/min]]\n",
+            "    operator B: LinearOperator[ZoneInput -> Derivative[ZoneState]] = [[0.01 1/min]]\n",
+            "    equation {\n",
+            "        der(x) eq A * x + B * u\n",
+            "    }\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "states ZoneState {\n",
+            "    T_air: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "\n",
+            "inputs ZoneInput {\n",
+            "    T_out: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "\n",
+            "system ZoneStateSpace {\n",
+            "    state x: StateVector[ZoneState] = [20 degC]\n",
+            "    input u: InputVector[ZoneInput] = [8 degC]\n",
+            "    outputs y = [T_air]\n",
+            "    operator A: LinearOperator[ZoneState -> Derivative[ZoneState]] = [[-0.01 1/min]]\n",
+            "    operator B: LinearOperator[ZoneInput -> Derivative[ZoneState]] = [[0.01 1/min]]\n",
+            "    equation {\n",
+            "        der(x) eq A * x + B * u\n",
+            "    }\n",
+            "}\n",
+        );
+        assert_eq!(initial_source.len() + 2, source.len());
+        std::fs::write(&path, initial_source)
+            .expect("sampling state-space system source should be written");
+        let path = path
+            .canonicalize()
+            .expect("sampling state-space system source should exist");
+        let uri = file_uri_from_path(&path);
+        let mut documents = Documents::new();
+        documents.insert(
+            uri.clone(),
+            DocumentState::new(initial_source.to_owned(), Some(1)),
+        );
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, initial_source, &documents),
+            snapshot_for_source(&path, initial_source)
+        );
+        let change = json!({
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 2 },
+                "contentChanges": [{ "text": source }]
+            }
+        });
+        let (changed_uri, changed_state) = document_state_from_notification(&change, &documents)
+            .expect("sampling state-space system edit should be accepted");
+        documents.insert(changed_uri.clone(), changed_state);
+        let affected = diagnostic_documents_after_change(&changed_uri, &documents);
+        invalidate_dependent_document_analyses(&changed_uri, &affected);
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, source, &documents),
+            snapshot_for_source(&path, source)
+        );
+        assert_eq!(
+            documents[&uri].sampling_block_reuse_count(),
+            1,
+            "unchanged root state-space system tails should use sampling-block reuse"
+        );
+        let cache = documents[&uri]
+            .analysis_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let report = &cache
+            .analysis
+            .as_ref()
+            .expect("sampling state-space system analysis should be cached")
+            .report;
+        assert_eq!(report.semantic_program.sample_generations[0].count, 12);
+        assert_eq!(report.semantic_program.state_space_type_blocks.len(), 2);
+        let system = &report.semantic_program.systems[0];
+        assert_eq!(system.line, 16);
+        assert_eq!(system.variables[0].line, 9);
+        assert_eq!(system.variables[1].line, 13);
+        assert_eq!(system.equation_ir[0].line, 23);
+        assert_eq!(
+            system.solver_plan.solve_order,
+            ["ZoneStateSpace.residual_1"]
+        );
+        assert_eq!(report.semantic_program.state_space_vectors.len(), 3);
+        assert_eq!(report.semantic_program.state_space_vectors[0].line, 17);
+        assert_eq!(report.semantic_program.state_space_vectors[2].line, 19);
+        assert_eq!(report.semantic_program.linear_operators.len(), 2);
+        assert_eq!(report.semantic_program.linear_operators[0].line, 20);
+        assert_eq!(
+            report.semantic_program.linear_operators[1]
+                .canonical_entries
+                .len(),
+            1
+        );
+        drop(cache);
+
+        std::fs::remove_dir_all(&root)
+            .expect("sampling state-space system fixture should be removed");
+    }
+
+    #[test]
     fn scalar_suffix_edits_after_rich_prefix_use_incremental_compiler_recheck() {
         let root = std::env::temp_dir().join(format!(
             "eng_lsp_rich_prefix_scalar_analysis_cache_{}",

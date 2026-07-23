@@ -5412,6 +5412,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "native_ide_reuses_sampling_blocks_before_domain_tails",
         "native_ide_reuses_sampling_blocks_before_state_space_type_tails",
         "native_ide_reuses_sampling_blocks_before_pure_system_tails",
+        "native_ide_reuses_sampling_blocks_before_state_space_system_tails",
         "native_ide_incremental_analysis_rejects_stale_or_different_context",
         "native_ide_signature_help_uses_compiler_analysis_and_utf16_positions",
     ] {
@@ -7130,6 +7131,126 @@ mod tests {
         assert_eq!(system.equations[0].right_span.line, 15);
         assert_eq!(system.equation_ir[0].line, 15);
         assert_eq!(system.solver_plan.solve_order, ["RoomThermal.residual_1"]);
+    }
+
+    #[test]
+    fn native_ide_reuses_sampling_blocks_before_state_space_system_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let state = IdeState::default();
+        let path = Path::new("native_ide_sampling_state_space_system_tail_cache.eng");
+        let documents = Vec::new();
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "states ZoneState {\n",
+            "    T_air: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "\n",
+            "inputs ZoneInput {\n",
+            "    T_out: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "\n",
+            "system ZoneStateSpace {\n",
+            "    state x: StateVector[ZoneState] = [20 degC]\n",
+            "    input u: InputVector[ZoneInput] = [8 degC]\n",
+            "    outputs y = [T_air]\n",
+            "    operator A: LinearOperator[ZoneState -> Derivative[ZoneState]] = [[-0.01 1/min]]\n",
+            "    operator B: LinearOperator[ZoneInput -> Derivative[ZoneState]] = [[0.01 1/min]]\n",
+            "    equation {\n",
+            "        der(x) eq A * x + B * u\n",
+            "    }\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "states ZoneState {\n",
+            "    T_air: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "\n",
+            "inputs ZoneInput {\n",
+            "    T_out: AbsoluteTemperature [degC]\n",
+            "}\n",
+            "\n",
+            "system ZoneStateSpace {\n",
+            "    state x: StateVector[ZoneState] = [20 degC]\n",
+            "    input u: InputVector[ZoneInput] = [8 degC]\n",
+            "    outputs y = [T_air]\n",
+            "    operator A: LinearOperator[ZoneState -> Derivative[ZoneState]] = [[-0.01 1/min]]\n",
+            "    operator B: LinearOperator[ZoneInput -> Derivative[ZoneState]] = [[0.01 1/min]]\n",
+            "    equation {\n",
+            "        der(x) eq A * x + B * u\n",
+            "    }\n",
+            "}\n",
+        );
+        assert_eq!(initial_source.len() + 2, source.len());
+
+        let initial = ide_analysis_report(&state, path, initial_source, &documents)
+            .expect("initial sampling state-space system analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached sampling state-space system analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, path, source, &documents)
+            .expect("changed sampling state-space system analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed sampling state-space system analysis")
+                .validated_at,
+            validated_at,
+            "state-space system-tail reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.sample_generations[0].count, 12);
+        assert_eq!(reused.semantic_program.state_space_type_blocks.len(), 2);
+        let system = &reused.semantic_program.systems[0];
+        assert_eq!(system.line, 16);
+        assert_eq!(system.variables[0].line, 9);
+        assert_eq!(system.variables[1].line, 13);
+        assert_eq!(system.equation_ir[0].line, 23);
+        assert_eq!(
+            system.solver_plan.solve_order,
+            ["ZoneStateSpace.residual_1"]
+        );
+        assert_eq!(reused.semantic_program.state_space_vectors.len(), 3);
+        assert_eq!(reused.semantic_program.state_space_vectors[0].line, 17);
+        assert_eq!(reused.semantic_program.state_space_vectors[2].line, 19);
+        assert_eq!(reused.semantic_program.linear_operators.len(), 2);
+        assert_eq!(reused.semantic_program.linear_operators[0].line, 20);
+        assert_eq!(
+            reused.semantic_program.linear_operators[1]
+                .canonical_entries
+                .len(),
+            1
+        );
     }
 
     #[test]

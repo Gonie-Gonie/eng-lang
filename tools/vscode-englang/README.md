@@ -336,16 +336,14 @@ Native `copy`/`move`/`delete`/`mkdir` operations and `run command` records are
   generic parameters, package/version values, across/through variables,
   normalized units/dimensions, conservation records, spans, lines, and
   statuses. Domain contracts are revalidated after rebuilding. Import-owned
-  class/object/domain tails retain full analysis. Standalone root
-  `states`/`inputs`/`outputs` type declaration tails can also be reconstructed
-  after exact block/member role, name, type, unit, span, and line comparison.
-  Import-owned type blocks and files with vector or operator metadata retain
-  full analysis; any coexisting system must meet the pure-system contract. Pure
-  root systems with scalar boundary variables and
-  physical equations can also be reconstructed after complete variable,
-  equation, residual, equation-IR, solver-plan, and parallel
-  expected/typed/hover/type/unit comparison. Imported systems and systems with
-  vector/operator/component metadata retain full analysis.
+  class/object/domain tails retain full analysis. Root
+  `states`/`inputs`/`outputs` type declarations and systems can also be
+  reconstructed after exact source comparison. The contract covers scalar and
+  generated boundaries, typed/direct vectors and their members/statuses, linear
+  operator endpoints/shapes/canonical matrices/compatibility, physical
+  equations, residuals, equation IR, solver plans, and unique parallel
+  expected/typed/hover/type/unit records. Import-owned state-space definitions
+  and systems with component metadata retain full analysis.
 Invalid returns,
 side effects, additional root functions, changed imports or tail text, contract
 changes before a workflow tail, stale ownership, unsupported source-ranged tail

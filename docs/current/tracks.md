@@ -119,16 +119,13 @@ and next cleanup action.
   dimensions, conservation records, spans, lines, and statuses; domain
   contracts are revalidated after reconstruction. Import-owned domain records
   retain full analysis.
-  Standalone root `states`/`inputs`/`outputs` type declarations can also be
+  Root `states`/`inputs`/`outputs` type declarations and system tails can also be
   reconstructed after exact block/member role, name, type, unit, span, and line
-  comparison. State-space vector or linear operator metadata and import-owned
-  type blocks retain full analysis; a coexisting system must satisfy the pure
-  system contract below.
-  Pure root systems with scalar boundary variables and physical equations are
-  reconstructed across complete variable, equation, residual, equation-IR,
-  solver-plan, and parallel expected/typed/hover/type/unit metadata. Imported
-  systems and systems with state-space vectors/operators or component instances
-  retain full analysis.
+  comparison. Scalar boundaries, typed/direct vectors, linear operators, and
+  physical equations are rebuilt across complete variable, vector, operator,
+  equation, residual, equation-IR, solver-plan, and parallel expected/typed/
+  hover/type/unit metadata. Import-owned state-space definitions and systems with
+  component instances retain full analysis.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system

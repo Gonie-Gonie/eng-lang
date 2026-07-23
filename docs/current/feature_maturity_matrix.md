@@ -351,25 +351,24 @@ separate.
   spans, lines, and statuses must reproduce from the old source. Complete
   domain records are rebuilt at new positions and domain contracts are
   revalidated before reuse.
-  Standalone root `states`/`inputs`/`outputs` type declaration tails can also be
-  reconstructed when no state-space vector or linear operator metadata is
-  present; any coexisting systems must meet the pure-system contract below.
-  Complete block roles/names and member names/types/units/spans/lines must
-  reproduce before records at new positions replace them.
-  Pure root system tails with scalar `parameter`/`state`/`input`/`output`
-  boundaries and physical equations are reconstructed under a stricter derived
-  contract. Complete variables, equations, residuals, equation IR, solver plans,
-  and each boundary's expected/typed/hover/type/unit records must reproduce from
-  the old source before complete new-position records replace them.
+  Root `states`/`inputs`/`outputs` type declarations and system tails can also be
+  reconstructed. Complete block roles/names and member names/types/units/spans/
+  lines must reproduce before records at new positions replace them. Systems may
+  contain scalar `parameter`/`state`/`input`/`output` boundaries, typed or direct
+  state-space vectors, linear operators, and physical equations. Complete
+  variables, vector aliases/members/statuses, operator endpoints/shapes/
+  canonical matrices/compatibility, equations, residuals, equation IR, solver
+  plans, and each declaration's unique expected/typed/hover/type/unit records
+  must reproduce from the old source before complete new-position records replace
+  them.
   Invalid returns, side effects, additional root functions, changed imports,
   changed workflow-tail
   text, contract changes before a workflow tail, stale ownership, unsupported
   source-ranged tail families, stale uncertainty spans or derived fields, stale
-  test/expectation records, stale class/object, domain, or state-space type
-  records, and unsupported block shapes reject the relevant path. Import-owned
-  class/object, domain, and state-space type tails retain full analysis. Systems,
-  with state-space vectors, linear operators, or component instances retain full
-  analysis, as do imported systems.
+  test/expectation records, stale class/object, domain, state-space type, vector,
+  operator, or system records, and unsupported block shapes reject the relevant
+  path. Import-owned class/object, domain, state-space type/system/vector/operator
+  tails and systems with component instances retain full analysis.
   A third `recheck_schema_block_incrementally` entry point first uses the
   compatibility `recheck_schema_block_and_scalar_suffix_incrementally` path for
   unchanged supported imports, exactly one root schema block, and only scalar
