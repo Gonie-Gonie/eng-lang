@@ -1952,6 +1952,12 @@
                                  "lsp_kind":  9
                              },
                              {
+                                 "detail":  "Native: Bundled immutable Construction, Zone, WeatherData, and Building classes with typed fields, defaults, validation, copy-with, direct field methods, runtime values, and IDE inspection; simulation adapters remain planned.",
+                                 "kind":  "stdlib",
+                                 "label":  "eng.building",
+                                 "lsp_kind":  9
+                             },
+                             {
                                  "detail":  "Native: Explicit cache keys, pinned network response materialization/replay, verified native case-result cache materialization/replay/repair, hit/miss records, stale diagnostics, review/run-log summaries, and manifest-path invalidation.",
                                  "kind":  "stdlib",
                                  "label":  "eng.cache",
@@ -2711,7 +2717,7 @@
                                  "lsp_kind":  11
                              }
                          ],
-    "completion_items_count":  436,
+    "completion_items_count":  437,
     "format":  "eng-lsp-editor-metadata-v2",
     "semantic_token_legend":  {
                                   "token_modifiers":  [
