@@ -3038,6 +3038,37 @@ function behaviorStatusLabelsDistinguishDeclarationAndExecution() {
   }
 }
 
+function predictionPanelDistinguishesErrorEstimatesFromExternalConfidence() {
+  const nativeSummary = run(`predictionEstimateSummary({
+    error_estimate_column: "estimated_error",
+    error_estimate_method: "held_out_rmse",
+    error_estimate_value: 0.25,
+    error_estimate_unit: "kW"
+  })`);
+  assert.strictEqual(
+    nativeSummary,
+    "estimated_error / held_out_rmse / 0.25 kW"
+  );
+
+  assert.strictEqual(
+    run('predictionEstimateSummary({ confidence_column: "external_confidence" })'),
+    "external confidence column: external_confidence"
+  );
+  assert.strictEqual(run("predictionEstimateSummary({})"), "-");
+
+  const html = run(`renderPredictionManifests([{
+    binding: "predictions",
+    row_count: 3,
+    outputs: [],
+    error_estimate_column: "estimated_error",
+    error_estimate_method: "held_out_rmse",
+    error_estimate_value: 0.25,
+    error_estimate_unit: "kW"
+  }])`);
+  assert.ok(html.includes("<th>Error Estimate</th>"), html);
+  assert.ok(!html.includes("<th>Confidence</th>"), html);
+}
+
 async function main() {
   await dirtyTabRequiresDecision();
   await reopeningDirtyTabPreservesTheOpenBuffer();
@@ -3094,6 +3125,7 @@ async function main() {
   systemPanelSeparatesSolverReviewFromChecks();
   uncertaintyAliasLexicalFallbackUsesGeneratedCallContexts();
   behaviorStatusLabelsDistinguishDeclarationAndExecution();
+  predictionPanelDistinguishesErrorEstimatesFromExternalConfidence();
   process.stdout.write("Native IDE editor safety smoke passed.\n");
 }
 

@@ -956,6 +956,11 @@
         "case_ids",
         "row_count",
         "confidence_column",
+        "error_estimate_column",
+        "error_estimate_method",
+        "error_estimate_value",
+        "error_estimate_unit",
+        "evaluation_data_hash",
         "prediction_hash",
         "model_artifact_hash",
         "status"
@@ -983,6 +988,11 @@
         },
         "row_count": { "type": "integer", "minimum": 0 },
         "confidence_column": { "type": ["string", "null"] },
+        "error_estimate_column": { "type": ["string", "null"] },
+        "error_estimate_method": { "type": ["string", "null"] },
+        "error_estimate_value": { "type": ["number", "null"] },
+        "error_estimate_unit": { "type": ["string", "null"] },
+        "evaluation_data_hash": { "type": ["string", "null"] },
         "prediction_hash": { "type": ["string", "null"] },
         "model_artifact_hash": { "type": ["string", "null"] },
         "status": { "type": "string" }
@@ -2291,6 +2301,11 @@
         "case_ids",
         "row_count",
         "confidence_column",
+        "error_estimate_column",
+        "error_estimate_method",
+        "error_estimate_value",
+        "error_estimate_unit",
+        "evaluation_data_hash",
         "status",
         "line"
       ],
@@ -2315,6 +2330,11 @@
         },
         "row_count": { "type": "integer", "minimum": 0 },
         "confidence_column": { "type": ["string", "null"] },
+        "error_estimate_column": { "type": ["string", "null"] },
+        "error_estimate_method": { "type": ["string", "null"] },
+        "error_estimate_value": { "type": ["number", "null"] },
+        "error_estimate_unit": { "type": ["string", "null"] },
+        "evaluation_data_hash": { "type": ["string", "null"] },
         "status": { "type": "string" },
         "line": { "type": "integer", "minimum": 1 }
       }

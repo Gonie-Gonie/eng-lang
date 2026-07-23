@@ -39,7 +39,9 @@ predictions = predict model using designs
 model_error = model.rmse
 model_train_count = model.train_count
 prediction_output = predictions.output_column
-prediction_confidence = predictions.confidence_column
+prediction_error_column = predictions.error_estimate_column
+prediction_error_method = predictions.error_estimate_method
+prediction_error_count = predictions.error_estimate_count
 surrogate_predictions = predict surrogate_model using designs
 filtered_designs = filter designs
 where {

@@ -1092,17 +1092,49 @@ function Invoke-WorkflowsTest {
                 $null -eq $_.sample_file -and
                 $null -eq $_.output_file -and
                 [int]$_.row_count -eq 3 -and
-                [string]$_.confidence_column -eq "confidence" -and
+                $null -eq $_.confidence_column -and
+                [string]$_.error_estimate_column -eq "estimated_error" -and
+                [string]$_.error_estimate_method -eq "held_out_rmse" -and
+                [double]$_.error_estimate_value -gt 0 -and
+                [string]$_.error_estimate_unit -eq "kWh" -and
+                [string]$_.evaluation_data_hash -match "^[0-9a-f]{16,64}$" -and
                 [string]$_.status -eq "predicted" -and
                 @($_.case_ids).Count -eq 3
             })
             if ($MatchingPredictionManifests.Count -ne 1) {
                 throw "Workflow 02 native result missing native prediction manifest contract"
             }
+            $PredictionObject = @($ObjectStoreTables | Where-Object {
+                [string]$_.name -eq "predictions"
+            }) | Select-Object -First 1
+            Assert-Artifact ($null -ne $PredictionObject) "Workflow 02 native result missing prediction object-store table"
+            $PredictionValueColumn = @($PredictionObject.columns | Where-Object {
+                [string]$_.name -eq "predicted_annual_electricity"
+            }) | Select-Object -First 1
+            Assert-Artifact ($null -ne $PredictionValueColumn) "Workflow 02 native prediction table missing predicted target"
+            Assert-ArtifactValue $PredictionValueColumn.type "Energy" "Workflow 02 predicted target quantity"
+            Assert-ArtifactValue $PredictionValueColumn.unit "kWh" "Workflow 02 predicted target display unit"
+            Assert-ArtifactValue $PredictionValueColumn.canonical_unit "J" "Workflow 02 predicted target canonical unit"
+            $PredictionErrorColumn = @($PredictionObject.columns | Where-Object {
+                [string]$_.name -eq "estimated_error"
+            }) | Select-Object -First 1
+            Assert-Artifact ($null -ne $PredictionErrorColumn) "Workflow 02 native prediction table missing estimated_error"
+            Assert-ArtifactValue $PredictionErrorColumn.type "Energy" "Workflow 02 prediction error-estimate quantity"
+            Assert-ArtifactValue $PredictionErrorColumn.unit "kWh" "Workflow 02 prediction error-estimate display unit"
+            Assert-ArtifactValue $PredictionErrorColumn.canonical_unit "J" "Workflow 02 prediction error-estimate canonical unit"
+            Assert-ArtifactNumber @($PredictionErrorColumn.values).Count 3 "Workflow 02 prediction error-estimate row count"
+            Assert-ArtifactNumber @($PredictionErrorColumn.canonical_values).Count 3 "Workflow 02 prediction canonical error-estimate row count"
+            foreach ($PredictionErrorValue in @($PredictionErrorColumn.values)) {
+                Assert-ArtifactValue $PredictionErrorValue $MatchingPredictionManifests[0].error_estimate_value "Workflow 02 prediction row error-estimate value"
+            }
+            foreach ($PredictionCanonicalErrorValue in @($PredictionErrorColumn.canonical_values)) {
+                $ExpectedCanonicalError = [double]$MatchingPredictionManifests[0].error_estimate_value * 3600000
+                Assert-Artifact ([Math]::Abs([double]$PredictionCanonicalErrorValue - $ExpectedCanonicalError) -lt 0.000001) "Workflow 02 prediction canonical error-estimate value must match the held-out RMSE converted to joules"
+            }
             $DbManifests = @($TypedPayload.db_manifests)
             foreach ($RequiredDbManifest in @(
                 @{ Binding = "case_result_collection"; Table = "simulation_results"; RowCount = 8; Schema = @("case_id", "annual_electricity", "peak_cooling", "unmet_hours", "case_status", "input_status", "status") },
-                @{ Binding = "predictions"; Table = "predictions"; RowCount = 3; Schema = @("case_id", "predicted_annual_electricity", "confidence") }
+                @{ Binding = "predictions"; Table = "predictions"; RowCount = 3; Schema = @("case_id", "predicted_annual_electricity", "estimated_error") }
             )) {
                 $MatchingDbManifests = @($DbManifests | Where-Object {
                     [string]$_.binding -eq $RequiredDbManifest.Binding -and
@@ -1190,6 +1222,12 @@ function Invoke-WorkflowsTest {
             Assert-ArtifactNumber $RuntimePrediction.runtime_result.row_count 3 "Workflow 02 runtime prediction row count"
             Assert-ArtifactNumber @($RuntimePrediction.runtime_result.outputs).Count 2 "Workflow 02 runtime prediction output count"
             Assert-ArtifactNumber @($RuntimePrediction.runtime_result.case_ids).Count 3 "Workflow 02 runtime prediction case count"
+            Assert-Artifact ($null -eq $RuntimePrediction.runtime_result.confidence_column) "Workflow 02 native prediction must not invent a confidence column"
+            Assert-ArtifactValue $RuntimePrediction.runtime_result.error_estimate_column "estimated_error" "Workflow 02 runtime prediction error-estimate column"
+            Assert-ArtifactValue $RuntimePrediction.runtime_result.error_estimate_method "held_out_rmse" "Workflow 02 runtime prediction error-estimate method"
+            Assert-ArtifactValue $RuntimePrediction.runtime_result.error_estimate_unit "kWh" "Workflow 02 runtime prediction error-estimate unit"
+            Assert-ArtifactValue $RuntimePrediction.runtime_result.error_estimate_value $RuntimeModel.runtime_result.metrics.rmse "Workflow 02 runtime prediction error-estimate value"
+            Assert-ArtifactValue $RuntimePrediction.runtime_result.evaluation_data_hash ([string]$RuntimeModel.runtime_result.evaluation_data_hash) "Workflow 02 runtime prediction evaluation hash"
             Assert-Artifact ([string]$RuntimePrediction.runtime_result.prediction_hash -match "^[0-9a-f]{16,64}$") "Workflow 02 runtime prediction must expose a deterministic result hash"
             Assert-ArtifactNumber $RuntimeReviewData.review_document.runtime_evidence.model_result_count 3 "Workflow 02 ReviewDocument model evidence count"
             Assert-ArtifactNumber $RuntimeReviewData.review_document.runtime_evidence.prediction_result_count 1 "Workflow 02 ReviewDocument prediction evidence count"
@@ -1200,7 +1238,9 @@ function Invoke-WorkflowsTest {
                 "3 predictions; 2 outputs",
                 "runtime_prediction",
                 "model_hash=",
-                "prediction_hash="
+                "prediction_hash=",
+                "error_method=held_out_rmse",
+                "error_estimate="
             )) {
                 Assert-Artifact ($RuntimeReportHtml.Contains($RequiredRuntimeModelHtmlToken)) "Workflow 02 runtime report missing model evidence $RequiredRuntimeModelHtmlToken"
             }
@@ -7718,7 +7758,7 @@ function Assert-VscodeExtensionContract {
             throw "generated VS Code editor metadata model field $RequiredModelField missing detail"
         }
     }
-    foreach ($RequiredPredictionTableField in @("case_count", "status", "output_column", "confidence_column")) {
+    foreach ($RequiredPredictionTableField in @("case_count", "status", "output_column", "error_estimate_column", "error_estimate_method", "error_estimate_count")) {
         $PredictionTableField = @($EditorMetadata.syntax_catalog.prediction_table_fields | Where-Object { $_.label -eq $RequiredPredictionTableField }) | Select-Object -First 1
         if ($null -eq $PredictionTableField) {
             throw "generated VS Code editor metadata missing prediction table field $RequiredPredictionTableField"
@@ -7726,6 +7766,9 @@ function Assert-VscodeExtensionContract {
         if ([string]::IsNullOrWhiteSpace($PredictionTableField.detail)) {
             throw "generated VS Code editor metadata prediction table field $RequiredPredictionTableField missing detail"
         }
+    }
+    if (@($EditorMetadata.syntax_catalog.prediction_table_fields | Where-Object { $_.label -in @("confidence_column", "confidence_count") }).Count -ne 0) {
+        throw "generated VS Code editor metadata must not advertise synthetic native prediction confidence fields"
     }
     $GeneratedSemanticTypes = @($EditorMetadata.semantic_token_legend.token_types)
     $GeneratedSemanticModifiers = @($EditorMetadata.semantic_token_legend.token_modifiers)

@@ -11,10 +11,12 @@
 #   ModelSpec, FeatureSpec, TargetSpec, model-card, metric, split, seed,
 #   training/model hash, and residual metadata. Prediction manifests expose
 #   prediction schema, output quantity/unit, model/sample/output file hashes,
-#   case IDs, row count, and confidence column metadata.
+#   case IDs, row count, held-out error estimate metadata, and compatibility
+#   metadata for confidence columns supplied by external tools.
 #   Native `predictions = predict model using samples` expressions materialize
-#   Table[Prediction] rows with case IDs, predicted target values, confidence,
-#   and typed_payload.prediction_manifests[] metadata.
+#   Table[Prediction] rows with case IDs, predicted target values, and an
+#   `estimated_error` column derived from the model's held-out RMSE. This is an
+#   error estimate in the target unit, not a confidence score or probability.
 #
 # Native helper vocabulary:
 #   train regression <table> with { target = ..., features = [...] }

@@ -1,7 +1,7 @@
 schema PersistedPredictionResult {
     case_id: String
     predicted_annual_electricity: Energy [kWh]
-    confidence: Ratio [1]
+    estimated_error: Energy [kWh]
 }
 
 args {
@@ -118,6 +118,9 @@ model_evaluation_rows = model_metrics.test_count
 model_evaluation_source = model_metrics.evaluation_source
 model_evaluation_data_hash = model_metrics.evaluation_data_hash
 predictions = predict surrogate_model using designs
+prediction_error_estimate_column = predictions.error_estimate_column
+prediction_error_estimate_method = predictions.error_estimate_method
+prediction_error_estimate_count = predictions.error_estimate_count
 
 case_001_rows = filter case_result_collection
 where {
@@ -169,6 +172,7 @@ print "Case result collection = {case_result_collection.rows} collected={case_re
 print "Model split = {model_split_strategy} split_seed={model_split_seed} declared_seed={model_declared_seed}"
 print "Model evaluation = {model_evaluation_status} rows={model_evaluation_rows} source={model_evaluation_source} hash={model_evaluation_data_hash}"
 print "Predictions = {predictions.rows}"
+print "Prediction error estimate = {prediction_error_estimate_column} method={prediction_error_estimate_method} count={prediction_error_estimate_count}"
 print "Persisted predictions readback = {persisted_predictions.rows}"
 print "DB summary = {db_summary}"
 log info "surrogate workflow uses native sampling/template/case-run/model/predict/db records"
@@ -220,6 +224,9 @@ report {
     show case_runs.rows
     show case_result_collection.rows
     show predictions.rows
+    show prediction_error_estimate_column
+    show prediction_error_estimate_method
+    show prediction_error_estimate_count
     show native_case_status
     show native_model_status
     show model_card_summary

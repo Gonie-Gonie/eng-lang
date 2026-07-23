@@ -896,6 +896,18 @@ values in `evaluation_data_hash`; `training_data_hash` remains the separate
 training-row record. The model artifact hash includes both partitions and
 the executable predictor state. The runtime writes the model card and
 prediction metadata without a Python process.
+
+Native prediction tables contain `case_id`, the predicted target, and
+`estimated_error`. The error column repeats the model's actual held-out RMSE
+for every non-missing prediction and uses the target quantity and display
+unit. Prediction manifests and normalized Runtime Review results expose
+`error_estimate_column`, `error_estimate_method = held_out_rmse`,
+`error_estimate_value`, `error_estimate_unit`, and `evaluation_data_hash` so
+the estimate can be traced to the held-out partition. This value is a
+model-level error estimate, not a per-row confidence or probability. The
+nullable `confidence_column` field is retained only for external prediction
+manifests that genuinely provide one.
+
 Broader algorithms and external framework adapters remain roadmap items.
 
 ## TimeSeries Coverage Metadata

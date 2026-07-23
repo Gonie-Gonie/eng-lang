@@ -30462,6 +30462,9 @@ schema SensorData {
                 "prediction_model = predictions.model\n",
                 "prediction_cases = predictions.case_count\n",
                 "prediction_output = predictions.output_column\n",
+                "prediction_error_column = predictions.error_estimate_column\n",
+                "prediction_error_method = predictions.error_estimate_method\n",
+                "prediction_error_count = predictions.error_estimate_count\n",
             ),
             &CheckOptions::default(),
         );
@@ -30490,6 +30493,9 @@ schema SensorData {
         assert_eq!(binding_type("prediction_model"), Some("String"));
         assert_eq!(binding_type("prediction_cases"), Some("Count"));
         assert_eq!(binding_type("prediction_output"), Some("String"));
+        assert_eq!(binding_type("prediction_error_column"), Some("String"));
+        assert_eq!(binding_type("prediction_error_method"), Some("String"));
+        assert_eq!(binding_type("prediction_error_count"), Some("Count"));
     }
 
     #[test]

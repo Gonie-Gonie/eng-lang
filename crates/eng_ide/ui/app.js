@@ -6930,12 +6930,12 @@ function renderPredictionManifests(manifests) {
       <td>${openPathStack([manifest.manifest_path || manifest.manifestPath, manifestFilePath(manifest.output_file || manifest.outputFile)], 80)}</td>
       <td>${escapeHtml(manifest.row_count ?? manifest.rowCount ?? "-")}<div class="muted">cases ${escapeHtml(Array.isArray(manifest.case_ids || manifest.caseIds) ? (manifest.case_ids || manifest.caseIds).length : 0)}</div></td>
       <td>${escapeHtml(predictionOutputSummary(manifest.outputs))}</td>
-      <td>${escapeHtml(manifest.confidence_column || manifest.confidenceColumn || "-")}</td>
+      <td>${escapeHtml(predictionEstimateSummary(manifest))}</td>
     </tr>
   `).join("");
   return `
     <table class="artifact-table">
-      <thead><tr><th>Binding</th><th>Model</th><th>Files</th><th>Rows</th><th>Outputs</th><th>Confidence</th></tr></thead>
+      <thead><tr><th>Binding</th><th>Model</th><th>Files</th><th>Rows</th><th>Outputs</th><th>Error Estimate</th></tr></thead>
       <tbody>${rows || `<tr><td colspan="6" class="muted">No prediction runs.</td></tr>`}</tbody>
     </table>
   `;
@@ -7069,6 +7069,21 @@ function predictionOutputSummary(outputs) {
     const suffix = [output.quantity, output.unit].filter(Boolean).join(" ");
     return suffix ? `${column} (${suffix})` : column;
   }).join(", "), 120);
+}
+
+function predictionEstimateSummary(manifest) {
+  const column = manifest.error_estimate_column || manifest.errorEstimateColumn;
+  const method = manifest.error_estimate_method || manifest.errorEstimateMethod;
+  const value = manifest.error_estimate_value ?? manifest.errorEstimateValue;
+  const unit = manifest.error_estimate_unit || manifest.errorEstimateUnit || "";
+  if (column || method || (value !== undefined && value !== null)) {
+    const estimate = value === undefined || value === null
+      ? ""
+      : `${reviewRuntimeNumber(value)}${unit ? ` ${unit}` : ""}`;
+    return [column || "estimated_error", method || "", estimate].filter(Boolean).join(" / ");
+  }
+  const confidence = manifest.confidence_column || manifest.confidenceColumn;
+  return confidence ? `external confidence column: ${confidence}` : "-";
 }
 
 function renderModelDiagnostics(diagnostics) {

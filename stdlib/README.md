@@ -62,7 +62,7 @@ APIs unless a status document says so.
 | `eng.table` | Planned broader APIs | Broader derived expressions, fill operations, and richer schema-aware transforms. |
 | `eng.sampling` | Planned broader APIs | Additional design-of-experiments strategies and richer sample manifests. |
 | `eng.case` | Supported bounded native scope | Native template rendering and typed per-case calculations with explicit sequential or bounded parallel scheduling, deterministic worker slots, result/run manifests, calculation-hash/result-SHA resume, content-addressed local cache replay and repair, and fail/continue policy; automatic external-adapter dispatch remains planned. |
-| `eng.model` | Supported model-spec and predict-table scope | ModelSpec, FeatureSpec, TargetSpec, model-card, native prediction table, prediction-manifest, confidence, metric, residual, and hash review vocabulary. |
+| `eng.model` | Supported model-spec and predict-table scope | ModelSpec, FeatureSpec, TargetSpec, model-card, native prediction table, held-out error-estimate, prediction-manifest, metric, residual, and hash review vocabulary. |
 | `eng.uncertainty` | Native workflow support | Narrow uncertainty constructors, linear propagation metadata, sensor_std TimeSeries review metadata, probability/statistic validation, and report confidence-band artifacts; broad probabilistic propagation remains planned. |
 | `eng.building` | Planned | Building/Zone/Construction object vocabulary before simulation adapters. |
 | `eng.system` | Internal target | Solver-facing adapters, not the public identity of stdlib. |

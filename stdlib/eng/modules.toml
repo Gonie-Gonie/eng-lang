@@ -118,7 +118,7 @@ tests = ["cargo test -p eng_compiler review_json_exposes_normalized_review_docum
 [module."eng.model"]
 status = "native_preview"
 backing = "compiler_runtime_builtin"
-purpose = "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, prediction-manifest, confidence, and hash review artifacts."
+purpose = "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, held-out error-estimate, prediction-manifest, and hash review artifacts."
 artifacts = ["typed_payload.model_specs", "typed_payload.model_cards", "typed_payload.prediction_manifests", "typed_payload.model_diagnostics", "model_card", "model_metrics", "output_manifest"]
 diagnostics = ["E-MODEL-FEATURE-MISSING", "E-MODEL-TARGET-MISSING", "E-MODEL-CARD-MISSING", "W-MODEL-EXTRAPOLATION"]
 examples = ["examples/workflows/02_native_surrogate_case_workflow", "examples/internal/05_data_driven_modeling"]

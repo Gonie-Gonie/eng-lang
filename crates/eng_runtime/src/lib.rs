@@ -10472,8 +10472,8 @@ fn evaluate_table_metadata_field_expression(
         "case_count" if table.schema_name == "PredictionResult" => {
             Some(count_value(table.row_count))
         }
-        "confidence_count" if table.schema_name == "PredictionResult" => {
-            prediction_table_confidence_column(table)
+        "error_estimate_count" if table.schema_name == "PredictionResult" => {
+            prediction_table_error_estimate_column(table)
                 .map(|column| count_value(table.row_count.saturating_sub(column.missing_count)))
         }
         "missing_count" if table.schema_name == "PredictionResult" => {
@@ -10567,9 +10567,14 @@ fn evaluate_table_metadata_field_expression(
             prediction_table_output_column(table)
                 .map(|column| RuntimeFormatValue::Text(column.name.clone()))
         }
-        "confidence_column" if table.schema_name == "PredictionResult" => {
-            prediction_table_confidence_column(table)
+        "error_estimate_column" if table.schema_name == "PredictionResult" => {
+            prediction_table_error_estimate_column(table)
                 .map(|column| RuntimeFormatValue::Text(column.name.clone()))
+        }
+        "error_estimate_method" if table.schema_name == "PredictionResult" => {
+            prediction_artifact_for_table(runtime_data, binding.trim())
+                .and_then(native_prediction_error_estimate_method)
+                .map(|method| RuntimeFormatValue::Text(method.to_owned()))
         }
         _ => None,
     }
@@ -10591,16 +10596,17 @@ fn prediction_table_output_column(
     table.columns.iter().find(|column| {
         !column.name.eq_ignore_ascii_case("case_id")
             && !column.name.eq_ignore_ascii_case("confidence")
+            && !column.name.eq_ignore_ascii_case("estimated_error")
     })
 }
 
-fn prediction_table_confidence_column(
+fn prediction_table_error_estimate_column(
     table: &runtime_data::RuntimeTable,
 ) -> Option<&runtime_data::RuntimeColumn> {
     table
         .columns
         .iter()
-        .find(|column| column.name.eq_ignore_ascii_case("confidence"))
+        .find(|column| column.name.eq_ignore_ascii_case("estimated_error"))
 }
 
 fn count_value(value: usize) -> RuntimeFormatValue {
@@ -13883,7 +13889,11 @@ fn runtime_prediction_review_value(
         })
         .unwrap_or_default();
     let case_ids = table.map(native_prediction_case_ids).unwrap_or_default();
-    let confidence_column = table.and_then(native_prediction_confidence_column);
+    let confidence_column = None::<String>;
+    let error_estimate_column = table.and_then(native_prediction_error_estimate_column);
+    let error_estimate_method = native_prediction_error_estimate_method(artifact);
+    let error_estimate_value = native_prediction_error_estimate_value(artifact);
+    let error_estimate_unit = error_estimate_value.map(|_| artifact.display_unit.as_str());
     let row_count = table
         .map(|table| table.row_count)
         .or(artifact.test_count)
@@ -13904,6 +13914,11 @@ fn runtime_prediction_review_value(
         "case_ids": case_ids,
         "row_count": row_count,
         "confidence_column": confidence_column,
+        "error_estimate_column": error_estimate_column,
+        "error_estimate_method": error_estimate_method,
+        "error_estimate_value": error_estimate_value,
+        "error_estimate_unit": error_estimate_unit,
+        "evaluation_data_hash": artifact.evaluation_data_hash,
         "prediction_hash": prediction_hash,
         "model_artifact_hash": artifact.model_artifact_hash,
         "status": artifact.status
@@ -17307,23 +17322,50 @@ fn push_prediction_outputs_json(json: &mut String, value: &Value) {
 }
 
 fn prediction_confidence_column(value: &Value) -> Option<String> {
-    value
-        .get("outputs")
-        .and_then(Value::as_array)
-        .and_then(|outputs| {
-            outputs.iter().find_map(|output| {
-                let column = json_field_string(output, "column")?;
-                column
-                    .to_ascii_lowercase()
-                    .contains("confidence")
-                    .then_some(column)
-            })
+    json_field_string(value, "confidence_column")
+        .or_else(|| {
+            value
+                .get("outputs")
+                .and_then(Value::as_array)
+                .and_then(|outputs| {
+                    outputs.iter().find_map(|output| {
+                        let column = json_field_string(output, "column")?;
+                        matches!(
+                            column.to_ascii_lowercase().as_str(),
+                            "confidence" | "prediction_confidence" | "confidence_score"
+                        )
+                        .then_some(column)
+                    })
+                })
         })
         .or_else(|| {
             json_field_string_array(value, "schema")
                 .into_iter()
-                .find(|column| column.to_ascii_lowercase().contains("confidence"))
+                .find(|column| {
+                    matches!(
+                        column.to_ascii_lowercase().as_str(),
+                        "confidence" | "prediction_confidence" | "confidence_score"
+                    )
+                })
         })
+}
+
+fn prediction_error_estimate_column(value: &Value) -> Option<String> {
+    json_field_string(value, "error_estimate_column").or_else(|| {
+        value
+            .get("outputs")
+            .and_then(Value::as_array)
+            .and_then(|outputs| {
+                outputs.iter().find_map(|output| {
+                    let column = json_field_string(output, "column")?;
+                    matches!(
+                        column.to_ascii_lowercase().as_str(),
+                        "estimated_error" | "error_estimate"
+                    )
+                    .then_some(column)
+                })
+            })
+    })
 }
 
 fn model_specs_json(
@@ -17556,6 +17598,39 @@ fn prediction_manifests_json(
             prediction_confidence_column(&record.value).as_deref(),
             8,
         );
+        push_optional_json_string(
+            &mut json,
+            "error_estimate_column",
+            prediction_error_estimate_column(&record.value).as_deref(),
+            8,
+        );
+        push_optional_json_string(
+            &mut json,
+            "error_estimate_method",
+            json_field_string(&record.value, "error_estimate_method").as_deref(),
+            8,
+        );
+        push_optional_json_number(
+            &mut json,
+            "error_estimate_value",
+            record
+                .value
+                .get("error_estimate_value")
+                .and_then(Value::as_f64),
+            8,
+        );
+        push_optional_json_string(
+            &mut json,
+            "error_estimate_unit",
+            json_field_string(&record.value, "error_estimate_unit").as_deref(),
+            8,
+        );
+        push_optional_json_string(
+            &mut json,
+            "evaluation_data_hash",
+            json_field_string(&record.value, "evaluation_data_hash").as_deref(),
+            8,
+        );
         json.push_str(&format!(
             "        \"status\": \"{}\",\n",
             json_escape(
@@ -17606,10 +17681,35 @@ fn push_native_prediction_manifest_json(
     push_json_string_array(json, &native_prediction_case_ids(table));
     json.push_str("],\n");
     json.push_str(&format!("        \"row_count\": {},\n", table.row_count));
+    push_optional_json_string(json, "confidence_column", None, 8);
     push_optional_json_string(
         json,
-        "confidence_column",
-        native_prediction_confidence_column(table).as_deref(),
+        "error_estimate_column",
+        native_prediction_error_estimate_column(table).as_deref(),
+        8,
+    );
+    push_optional_json_string(
+        json,
+        "error_estimate_method",
+        native_prediction_error_estimate_method(artifact),
+        8,
+    );
+    push_optional_json_number(
+        json,
+        "error_estimate_value",
+        native_prediction_error_estimate_value(artifact),
+        8,
+    );
+    push_optional_json_string(
+        json,
+        "error_estimate_unit",
+        native_prediction_error_estimate_value(artifact).map(|_| artifact.display_unit.as_str()),
+        8,
+    );
+    push_optional_json_string(
+        json,
+        "evaluation_data_hash",
+        artifact.evaluation_data_hash.as_deref(),
         8,
     );
     json.push_str(&format!(
@@ -17664,14 +17764,22 @@ fn native_prediction_case_ids(table: &runtime_data::RuntimeTable) -> Vec<String>
     }
 }
 
-fn native_prediction_confidence_column(table: &runtime_data::RuntimeTable) -> Option<String> {
-    table.columns.iter().find_map(|column| {
-        column
-            .name
-            .to_ascii_lowercase()
-            .contains("confidence")
-            .then(|| column.name.clone())
-    })
+fn native_prediction_error_estimate_column(table: &runtime_data::RuntimeTable) -> Option<String> {
+    prediction_table_error_estimate_column(table).map(|column| column.name.clone())
+}
+
+fn native_prediction_error_estimate_method(
+    artifact: &runtime_data::RuntimeMlArtifact,
+) -> Option<&'static str> {
+    native_prediction_error_estimate_value(artifact).map(|_| "held_out_rmse")
+}
+
+fn native_prediction_error_estimate_value(
+    artifact: &runtime_data::RuntimeMlArtifact,
+) -> Option<f64> {
+    artifact
+        .rmse
+        .filter(|value| value.is_finite() && *value >= 0.0)
 }
 
 fn model_diagnostics_json(
@@ -20473,11 +20581,42 @@ mod tests {
             prediction_result.get("row_count").and_then(Value::as_u64),
             Some(3)
         );
+        assert!(prediction_result
+            .get("confidence_column")
+            .is_some_and(Value::is_null));
         assert_eq!(
             prediction_result
-                .get("confidence_column")
+                .get("error_estimate_column")
                 .and_then(Value::as_str),
-            Some("confidence")
+            Some("estimated_error")
+        );
+        assert_eq!(
+            prediction_result
+                .get("error_estimate_method")
+                .and_then(Value::as_str),
+            Some("held_out_rmse")
+        );
+        assert_eq!(
+            prediction_result
+                .get("error_estimate_value")
+                .and_then(Value::as_f64),
+            model_result
+                .pointer("/metrics/rmse")
+                .and_then(Value::as_f64)
+        );
+        assert_eq!(
+            prediction_result
+                .get("error_estimate_unit")
+                .and_then(Value::as_str),
+            Some("kWh")
+        );
+        assert_eq!(
+            prediction_result
+                .get("evaluation_data_hash")
+                .and_then(Value::as_str),
+            model_result
+                .get("evaluation_data_hash")
+                .and_then(Value::as_str)
         );
         assert!(prediction_result
             .get("schema")
@@ -26627,6 +26766,12 @@ print "mode={args.mode}"
             .contains("\"confidence_column\": \"prediction_confidence\""));
         assert!(output
             .result_json
+            .contains("\"error_estimate_column\": null"));
+        assert!(output
+            .result_json
+            .contains("\"error_estimate_method\": null"));
+        assert!(output
+            .result_json
             .contains("\"model_artifact_hash\": \"model-hash\""));
         assert!(output.review_json.contains("\"model_specs\""));
         assert!(output.review_json.contains("\"prediction_manifests\""));
@@ -26725,10 +26870,34 @@ print "mode={args.mode}"
             Some("reg_model")
         );
         assert_eq!(manifest.get("row_count").and_then(Value::as_u64), Some(3));
+        assert!(manifest
+            .get("confidence_column")
+            .is_some_and(Value::is_null));
         assert_eq!(
-            manifest.get("confidence_column").and_then(Value::as_str),
-            Some("confidence")
+            manifest
+                .get("error_estimate_column")
+                .and_then(Value::as_str),
+            Some("estimated_error")
         );
+        assert_eq!(
+            manifest
+                .get("error_estimate_method")
+                .and_then(Value::as_str),
+            Some("held_out_rmse")
+        );
+        let manifest_error_estimate = manifest
+            .get("error_estimate_value")
+            .and_then(Value::as_f64)
+            .expect("native held-out RMSE");
+        assert!(manifest_error_estimate.is_finite() && manifest_error_estimate >= 0.0);
+        assert_eq!(
+            manifest.get("error_estimate_unit").and_then(Value::as_str),
+            Some("W")
+        );
+        assert!(manifest
+            .get("evaluation_data_hash")
+            .and_then(Value::as_str)
+            .is_some_and(|hash| hash.len() == 16 && hash.chars().all(|ch| ch.is_ascii_hexdigit())));
         assert_eq!(
             manifest
                 .pointer("/outputs/0/column")
@@ -26745,7 +26914,13 @@ print "mode={args.mode}"
             manifest
                 .pointer("/outputs/1/column")
                 .and_then(Value::as_str),
-            Some("confidence")
+            Some("estimated_error")
+        );
+        assert_eq!(
+            manifest
+                .pointer("/outputs/1/quantity")
+                .and_then(Value::as_str),
+            Some("HeatRate")
         );
 
         let table_diagnostic = result
@@ -26784,6 +26959,10 @@ print "mode={args.mode}"
             prediction_ml.get("status").and_then(Value::as_str),
             Some("predicted")
         );
+        assert_eq!(
+            prediction_ml.get("rmse").and_then(Value::as_f64),
+            Some(manifest_error_estimate)
+        );
         assert!(output.stdout.contains("model=trained"));
         assert!(output.stdout.contains("prediction=predicted"));
         assert!(output.stdout.contains("output=predicted_q_coil"));
@@ -26797,6 +26976,18 @@ print "mode={args.mode}"
             .as_i64()
             .expect("prediction row count");
         assert_eq!(row_count, 3);
+        let stored_error =
+            sqlite_query_scalar(&db_path, "SELECT MIN(estimated_error) FROM predictions")
+                .as_f64()
+                .expect("persisted estimated error");
+        let distinct_errors = sqlite_query_scalar(
+            &db_path,
+            "SELECT COUNT(DISTINCT estimated_error) FROM predictions",
+        )
+        .as_i64()
+        .expect("distinct estimated errors");
+        assert!((stored_error - manifest_error_estimate).abs() < 1e-9);
+        assert_eq!(distinct_errors, 1);
     }
 
     #[test]

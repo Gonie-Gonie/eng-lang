@@ -8446,7 +8446,7 @@ fn table_metadata_field_semantic_type(
         "collected_count" | "missing_count" if quantity_kind == "Table[CaseResultCollection]" => {
             semantic_type("Count", "count")
         }
-        "case_count" | "confidence_count" | "missing_count"
+        "case_count" | "error_estimate_count" | "missing_count"
             if quantity_kind == "Table[Prediction]" =>
         {
             semantic_type("Count", "count")
@@ -8467,8 +8467,15 @@ fn table_metadata_field_semantic_type(
         {
             semantic_type("String", "")
         }
-        "status" | "model" | "prediction_input" | "target" | "target_quantity" | "target_unit"
-        | "output_column" | "confidence_column"
+        "status"
+        | "model"
+        | "prediction_input"
+        | "target"
+        | "target_quantity"
+        | "target_unit"
+        | "output_column"
+        | "error_estimate_column"
+        | "error_estimate_method"
             if quantity_kind == "Table[Prediction]" =>
         {
             semantic_type("String", "")

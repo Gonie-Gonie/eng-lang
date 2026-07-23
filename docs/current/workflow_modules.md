@@ -237,7 +237,7 @@ sampled typed columns preserved through CaseTable and CaseOutput, then calculate
 simulation-results DB write consuming the final collection
 native case_input artifacts plus template_render_manifest records
 preferred native `train regression` execution with seeded train/test row partitioning, executable requested-split evaluation, bounded native multilayer MLP inference, model card/spec/diagnostic records, effective split strategy/seed, feature, target, metrics, separate actual-training/evaluation-row hashes, and model hash; compatibility-only `regression_table(...)` and `train_regression(...)` calls remain executable but produce `W-ML-TRAIN-ALIAS` and an IDE migration action
-native prediction table and typed_payload.prediction_manifests[] records with output quantity/unit, case IDs, row count, and confidence column
+native prediction table and typed_payload.prediction_manifests[] records with output quantity/unit, case IDs, row count, and held-out-RMSE error estimate column/method/value/unit; confidence metadata is compatibility-only for external manifests that actually provide it
 normalized ReviewDocument model, model-card, metric, and prediction runtime results with computed metrics, coefficients or MLP local sensitivities, train/test counts, split strategy/seed, evaluation source, schema/output/case IDs, and model/training/evaluation/prediction hashes
 native SQLite db_manifests[] records with table names, modes, schemas, row counts, hashes, and committed transaction status
 output_manifest.json entries for case inputs, sample table standard-text files, workflow_summary.csv, model artifacts, DB writes, and report artifacts

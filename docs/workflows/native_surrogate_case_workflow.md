@@ -67,7 +67,8 @@ Expected review surfaces:
   The model result includes six fitted coefficients, RMSE/MAE/R2, train/test
   counts, separate training/evaluation hashes, and evaluation source. The prediction result includes its model
   and input table, native manifest path, output schema, case IDs, row count,
-  confidence column, model hash, and prediction hash.
+  held-out RMSE error estimate and unit, evaluation hash, model hash, and
+  prediction hash. Native predictions do not claim a confidence score.
 - `typed_payload.db_manifests[]` plus report bindings for `db.summary`, table count, row count, and status
 - `review_document.side_effects[]` runtime results for both standard-text
   tables, the sampling text and summary CSV, and both SQLite writes; file rows

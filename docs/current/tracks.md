@@ -135,7 +135,8 @@ and next cleanup action.
   deterministic metrics recomputed over requested held-out partitions,
   bounded native multilayer MLP training/inference, model specs/cards,
   effective split strategy/seed, separate training/evaluation row hashes,
-  target quantity/unit, prediction manifests with confidence-column metadata,
+  target quantity/unit, prediction manifests with held-out-RMSE error estimate
+  metadata,
   selected-training-row/model/prediction hashes, parity plots, residual plots, diagnostics,
   and normalized model/model-card/metric/prediction ReviewDocument runtime
   results consumed by Runtime Review HTML, the native IDE Model Review panel,
@@ -209,7 +210,7 @@ and next cleanup action.
   time-axis coverage summaries, explicit generic TimeSeries coverage artifacts,
   generic output-manifest artifact registry records, typed model specs/cards
   with target contracts and hashes, prediction manifests with output
-  quantity/unit and confidence-column metadata, and native SQLite DB
+  quantity/unit and error-estimate metadata, and native SQLite DB
   side-effect manifests with schema diagnostics, transaction status, DB file
   hashes before/after, and table write records.
 - Next cleanup: expand the tested slices behind `eng.net`,

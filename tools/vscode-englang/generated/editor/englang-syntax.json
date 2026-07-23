@@ -303,7 +303,7 @@
                                                                    "status_label":  "Supported"
                                                                },
                                                                {
-                                                                   "documentation":  "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, prediction-manifest, confidence, and hash review artifacts.",
+                                                                   "documentation":  "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, held-out error-estimate, prediction-manifest, and hash review artifacts.",
                                                                    "label":  "evaluate(model: Model, split?: TrainTestSplit) -\u003e ModelEvaluation",
                                                                    "name":  "evaluate",
                                                                    "owner":  "eng.model",
@@ -489,7 +489,7 @@
                                                                    "status_label":  "Supported"
                                                                },
                                                                {
-                                                                   "documentation":  "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, prediction-manifest, confidence, and hash review artifacts.",
+                                                                   "documentation":  "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, held-out error-estimate, prediction-manifest, and hash review artifacts.",
                                                                    "label":  "leakage_lint(split: TrainTestSplit) -\u003e LeakageReport",
                                                                    "name":  "leakage_lint",
                                                                    "owner":  "eng.model",
@@ -669,7 +669,7 @@
                                                                    "status_label":  "Native workflow support"
                                                                },
                                                                {
-                                                                   "documentation":  "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, prediction-manifest, confidence, and hash review artifacts.",
+                                                                   "documentation":  "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, held-out error-estimate, prediction-manifest, and hash review artifacts.",
                                                                    "label":  "mlp(split: TrainTestSplit, hidden: Array[Int], epochs: Int, seed?: Int) -\u003e Model[MLP]",
                                                                    "name":  "mlp",
                                                                    "owner":  "eng.model",
@@ -705,7 +705,7 @@
                                                                    "status_label":  "Native workflow support"
                                                                },
                                                                {
-                                                                   "documentation":  "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, prediction-manifest, confidence, and hash review artifacts.",
+                                                                   "documentation":  "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, held-out error-estimate, prediction-manifest, and hash review artifacts.",
                                                                    "label":  "model_card(model: Model) -\u003e ModelCard",
                                                                    "name":  "model_card",
                                                                    "owner":  "eng.model",
@@ -891,7 +891,7 @@
                                                                    "status_label":  "Native workflow support"
                                                                },
                                                                {
-                                                                   "documentation":  "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, prediction-manifest, confidence, and hash review artifacts.",
+                                                                   "documentation":  "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, held-out error-estimate, prediction-manifest, and hash review artifacts.",
                                                                    "label":  "regression(split: TrainTestSplit, algorithm?: String) -\u003e Model[Regression]",
                                                                    "name":  "regression",
                                                                    "owner":  "eng.model",
@@ -1083,7 +1083,7 @@
                                                                    "status_label":  "Native workflow support"
                                                                },
                                                                {
-                                                                   "documentation":  "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, prediction-manifest, confidence, and hash review artifacts.",
+                                                                   "documentation":  "ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, held-out error-estimate, prediction-manifest, and hash review artifacts.",
                                                                    "label":  "train_test_split(series: TimeSeries, target: TimeSeries, features: Array[TimeSeries], test: Ratio, seed?: Int) -\u003e TrainTestSplit",
                                                                    "name":  "train_test_split",
                                                                    "owner":  "eng.model",
@@ -2116,12 +2116,16 @@
                                                                "label":  "output_column"
                                                            },
                                                            {
-                                                               "detail":  "prediction confidence column name",
-                                                               "label":  "confidence_column"
+                                                               "detail":  "prediction error estimate column name",
+                                                               "label":  "error_estimate_column"
                                                            },
                                                            {
-                                                               "detail":  "non-missing prediction confidence count",
-                                                               "label":  "confidence_count"
+                                                               "detail":  "prediction error estimate method",
+                                                               "label":  "error_estimate_method"
+                                                           },
+                                                           {
+                                                               "detail":  "non-missing prediction error estimate count",
+                                                               "label":  "error_estimate_count"
                                                            },
                                                            {
                                                                "detail":  "missing prediction output count",

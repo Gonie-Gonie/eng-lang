@@ -12440,15 +12440,42 @@ fn materialize_prediction_table(
     let row_count = input_table.row_count;
     let predictions = prediction_values(artifact, input_table);
     let missing_predictions = predictions.iter().filter(|value| value.is_none()).count();
-    let confidence_values = predictions
+    let target_quantity = artifact
+        .target_quantity
+        .clone()
+        .unwrap_or_else(|| "Prediction".to_owned());
+    let target_unit = prediction_target_unit(artifact);
+    let canonical_target_unit =
+        canonical_unit_for_quantity(&target_quantity).unwrap_or_else(|| target_unit.clone());
+    let canonical_predictions = predictions
         .iter()
-        .map(|value| value.map(|_| 1.0))
+        .map(|value| {
+            value.map(|value| {
+                try_convert_display_value(value, &target_unit, &canonical_target_unit)
+                    .unwrap_or(value)
+            })
+        })
         .collect::<Vec<_>>();
-    let confidence_missing = confidence_values
+    let held_out_rmse = artifact
+        .rmse
+        .filter(|value| value.is_finite() && *value >= 0.0);
+    let error_estimate_values = predictions
+        .iter()
+        .map(|value| value.and(held_out_rmse))
+        .collect::<Vec<_>>();
+    let error_estimate_missing = error_estimate_values
         .iter()
         .filter(|value| value.is_none())
         .count();
-    let target_unit = prediction_target_unit(artifact);
+    let canonical_error_estimate_values = error_estimate_values
+        .iter()
+        .map(|value| {
+            value.map(|value| {
+                try_convert_delta_display_value(value, &target_unit, &canonical_target_unit)
+                    .unwrap_or(value)
+            })
+        })
+        .collect::<Vec<_>>();
     let output_column = prediction_output_column_name(artifact.target.as_deref());
     let case_ids = prediction_case_ids(input_table);
     let mut columns = Vec::new();
@@ -12465,27 +12492,24 @@ fn materialize_prediction_table(
     });
     columns.push(RuntimeColumn {
         name: output_column,
-        type_name: artifact
-            .target_quantity
-            .clone()
-            .unwrap_or_else(|| "Prediction".to_owned()),
+        type_name: target_quantity.clone(),
         unit: Some(target_unit.clone()),
-        canonical_unit: Some(target_unit),
+        canonical_unit: Some(canonical_target_unit.clone()),
         is_index: false,
         values: RuntimeValues::Number(predictions.clone()),
-        canonical_values: predictions,
+        canonical_values: canonical_predictions,
         missing_count: missing_predictions,
         conversion_failures: Vec::new(),
     });
     columns.push(RuntimeColumn {
-        name: "confidence".to_owned(),
-        type_name: "Ratio".to_owned(),
-        unit: Some("1".to_owned()),
-        canonical_unit: Some("1".to_owned()),
+        name: "estimated_error".to_owned(),
+        type_name: target_quantity,
+        unit: Some(target_unit.clone()),
+        canonical_unit: Some(canonical_target_unit),
         is_index: false,
-        values: RuntimeValues::Number(confidence_values.clone()),
-        canonical_values: confidence_values,
-        missing_count: confidence_missing,
+        values: RuntimeValues::Number(error_estimate_values.clone()),
+        canonical_values: canonical_error_estimate_values,
+        missing_count: error_estimate_missing,
         conversion_failures: Vec::new(),
     });
 
@@ -28584,6 +28608,20 @@ with {
             .iter()
             .find(|column| column.name == "predicted_q_coil")
             .unwrap();
+        let error_estimate_column = prediction_table
+            .columns
+            .iter()
+            .find(|column| column.name == "estimated_error")
+            .unwrap();
+        assert_eq!(
+            error_estimate_column.type_name,
+            mlp.target_quantity.as_deref().unwrap()
+        );
+        assert_eq!(
+            error_estimate_column.unit.as_deref(),
+            Some(mlp.display_unit.as_str())
+        );
+        assert_eq!(error_estimate_column.canonical_unit.as_deref(), Some("W"));
         let mut differs_from_linear_summary = false;
         for row_index in 0..input_table.row_count {
             let features = mlp
@@ -28594,8 +28632,15 @@ with {
                 })
                 .collect::<Vec<_>>();
             let expected = mlp_predict(predictor, &features).unwrap();
-            let observed = numeric_column_value(prediction_column, row_index).unwrap();
+            let observed = optional_number_at(prediction_column, row_index).unwrap();
             assert!((observed - expected).abs() < 1e-9);
+            let canonical_observed = numeric_column_value(prediction_column, row_index).unwrap();
+            assert!((canonical_observed - expected).abs() < 1e-9);
+            let estimated_error = optional_number_at(error_estimate_column, row_index).unwrap();
+            assert!((estimated_error - mlp.rmse.unwrap()).abs() < 1e-9);
+            let canonical_estimated_error =
+                numeric_column_value(error_estimate_column, row_index).unwrap();
+            assert!((canonical_estimated_error - mlp.rmse.unwrap()).abs() < 1e-9);
             let linear_summary = mlp.intercept.unwrap()
                 + mlp
                     .coefficients

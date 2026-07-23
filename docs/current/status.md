@@ -441,8 +441,9 @@ is not mistaken for public module support.
     effective `seeded_shuffle`/`ordered` train/test strategy and split seed,
     executable requested-split evaluation, bounded native multilayer MLP
     training/inference, separate training/evaluation row hashes,
-    prediction schema/output metadata, confidence-column metadata, and hashes
-    over the actual selected training rows and model.
+    prediction schema/output metadata, held-out-RMSE error estimate
+    column/method/value/unit, and hashes over the actual selected training,
+    evaluation, and model state.
   - Keep domain adapters layered above generic module contracts and avoid
     treating domain-specific adapters as core language identity.
 

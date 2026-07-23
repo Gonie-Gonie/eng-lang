@@ -547,8 +547,8 @@ separate.
   every case stage, case_input artifacts, surrogate model specs/cards trained
   from the final collection, executable held-out evaluation with separate
   training/evaluation row hashes, bounded native multilayer MLP inference,
-  prediction manifests with output quantity/unit and
-  confidence-column metadata, DB write manifests with schema diagnostics,
+  prediction manifests with output quantity/unit and held-out-RMSE
+  error-estimate metadata, DB write manifests with schema diagnostics,
   table records, transaction status, and typed DB readback as reviewable native
   artifacts.
 - Not included: request bodies/auth beyond `secret env` and broader cache

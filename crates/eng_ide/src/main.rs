@@ -7773,14 +7773,19 @@ with {
                     "model_file": { "path": "outputs/model.json", "sha256": "model-hash", "bytes": 12 },
                     "sample_file": { "path": "samples.csv", "sha256": "sample-hash", "bytes": 10 },
                     "output_file": { "path": "outputs/predictions.csv", "sha256": "prediction-hash", "bytes": 20 },
-                    "schema": ["case_id", "prediction", "prediction_confidence"],
+                    "schema": ["case_id", "prediction", "estimated_error"],
                     "outputs": [
                       { "column": "prediction", "quantity": "HeatRate", "unit": "kW" },
-                      { "column": "prediction_confidence", "quantity": "Ratio", "unit": "1" }
+                      { "column": "estimated_error", "quantity": "HeatRate", "unit": "kW" }
                     ],
                     "case_ids": ["case_001"],
                     "row_count": 1,
-                    "confidence_column": "prediction_confidence",
+                    "confidence_column": null,
+                    "error_estimate_column": "estimated_error",
+                    "error_estimate_method": "held_out_rmse",
+                    "error_estimate_value": 0.25,
+                    "error_estimate_unit": "kW",
+                    "evaluation_data_hash": "evaluation-hash",
                     "status": "complete",
                     "line": 18
                   }
@@ -7959,8 +7964,18 @@ with {
             .and_then(|items| items.first())
             .expect("prediction manifest");
         assert_eq!(
-            json_field_string(prediction, "confidence_column").as_deref(),
-            Some("prediction_confidence")
+            json_field_string(prediction, "error_estimate_column").as_deref(),
+            Some("estimated_error")
+        );
+        assert_eq!(
+            json_field_string(prediction, "error_estimate_method").as_deref(),
+            Some("held_out_rmse")
+        );
+        assert_eq!(
+            prediction
+                .get("error_estimate_value")
+                .and_then(Value::as_f64),
+            Some(0.25)
         );
         let diagnostic = model_cards
             .get("diagnostics")

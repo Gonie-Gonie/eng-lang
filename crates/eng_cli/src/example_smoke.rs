@@ -6692,7 +6692,13 @@ pub(crate) fn command_test(_args: Vec<String>) -> ExitCode {
                 || !output.result_json.contains("\"model_artifact_hash\"")
                 || !output
                     .result_json
-                    .contains("\"confidence_column\": \"confidence\"")
+                    .contains("\"error_estimate_column\": \"estimated_error\"")
+                || !output
+                    .result_json
+                    .contains("\"error_estimate_method\": \"held_out_rmse\"")
+                || !output
+                    .result_json
+                    .contains("\"error_estimate_unit\": \"kWh\"")
                 || !output
                     .result_json
                     .contains("\"predicted_annual_electricity\"")

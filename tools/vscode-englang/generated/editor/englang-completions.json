@@ -1984,7 +1984,7 @@
                                  "lsp_kind":  9
                              },
                              {
-                                 "detail":  "Native: ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, prediction-manifest, confidence, and hash review artifacts.",
+                                 "detail":  "Native: ModelSpec, FeatureSpec, TargetSpec, model-card, metric, residual, native predict-table, held-out error-estimate, prediction-manifest, and hash review artifacts.",
                                  "kind":  "stdlib",
                                  "label":  "eng.model",
                                  "lsp_kind":  9

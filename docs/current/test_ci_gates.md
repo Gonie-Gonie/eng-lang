@@ -186,7 +186,7 @@ syntax:
 - `examples/workflows/02_native_surrogate_case_workflow/main.eng`
   also covers prediction-manifest adaptation into
   `typed_payload.prediction_manifests[]`, including output quantity/unit,
-  case IDs, row counts, hashes, and confidence-column metadata. Its saved
+  case IDs, row counts, hashes, and held-out-RMSE error-estimate metadata. Its saved
   ReviewDocument gate also requires four discriminated model/prediction symbol
   results, three model evidence records, one prediction evidence record,
   computed metrics and coefficients, separate model/training/evaluation/prediction
@@ -203,9 +203,10 @@ syntax:
   manifests, SQLite database artifacts, DB file hashes before/after, and table
   records.
 - Native model predict tests cover `predict <model> using <table>`,
-  Table[Prediction] materialization, prediction-manifest metadata, confidence
-  columns, and writing prediction tables through the native SQLite DB write
-  path.
+  Table[Prediction] materialization, prediction-manifest metadata, actual
+  held-out-RMSE `estimated_error` values, and writing prediction tables through
+  the native SQLite DB write path. External confidence columns remain a
+  separately tested compatibility path.
 - Native case-runner tests cover sequential and bounded parallel scheduler
   policy validation, actual concurrent row evaluation, deterministic uneven
   partitions and result order, dependent result expressions, lifecycle hooks,

@@ -7385,7 +7385,10 @@ fn review_runtime_evidence(item: &Value) -> String {
         ("evaluation_data_hash", "evaluation_hash="),
         ("model_artifact_hash", "model_hash="),
         ("prediction_hash", "prediction_hash="),
-        ("confidence_column", "confidence="),
+        ("confidence_column", "confidence_column="),
+        ("error_estimate_column", "error_column="),
+        ("error_estimate_method", "error_method="),
+        ("error_estimate_unit", "error_unit="),
         ("database", "database="),
         ("manifest_path", "manifest="),
         ("manifest_hash", "manifest_hash="),
@@ -7417,6 +7420,18 @@ fn review_runtime_evidence(item: &Value) -> String {
                 evidence.push(format!("{label}{}", values.join(", ")));
             }
         }
+    }
+    if let Some(value) = result.get("error_estimate_value").and_then(Value::as_f64) {
+        let unit = review_text(result, "error_estimate_unit").unwrap_or("");
+        evidence.push(format!(
+            "error_estimate={}{}",
+            format_alignment_number(value),
+            if unit.is_empty() {
+                String::new()
+            } else {
+                format!(" {unit}")
+            }
+        ));
     }
     if let Some(tables) = result.get("tables").and_then(Value::as_array) {
         for table in tables {

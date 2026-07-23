@@ -1231,10 +1231,14 @@ const PREDICTION_TABLE_FIELD_COMPLETIONS: &[(&str, &str)] = &[
     ("target_quantity", "predicted target quantity kind"),
     ("target_unit", "predicted target display unit"),
     ("output_column", "prediction output column name"),
-    ("confidence_column", "prediction confidence column name"),
     (
-        "confidence_count",
-        "non-missing prediction confidence count",
+        "error_estimate_column",
+        "prediction error estimate column name",
+    ),
+    ("error_estimate_method", "prediction error estimate method"),
+    (
+        "error_estimate_count",
+        "non-missing prediction error estimate count",
     ),
     ("missing_count", "missing prediction output count"),
 ];
@@ -24356,6 +24360,12 @@ result = mean(1)
             .expect("prediction member completion should include output_column");
         assert_eq!(output_completion.detail, "prediction output column name");
         assert!(prediction_member_completions
+            .iter()
+            .any(|completion| completion.label == "error_estimate_column"));
+        assert!(prediction_member_completions
+            .iter()
+            .any(|completion| completion.label == "error_estimate_method"));
+        assert!(!prediction_member_completions
             .iter()
             .any(|completion| completion.label == "confidence_column"));
         let rmse_hover = snapshot
