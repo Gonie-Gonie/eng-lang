@@ -63,9 +63,10 @@ workflow, and covered by the breaking-change policy.
   operands, canonical-unit numeric comparison, null-safe Bool/Date/DateTime
   behavior, compiler/runtime-shared temporal validation with exact RHS
   diagnostics, selected columns, derived columns, sort keys, predicate evidence,
-  typed canonical join-key comparison, content-hashed joined object-store
-  tables consumable by downstream transforms, join pair counts, and row-level
-  diagnostics,
+  typed canonical join-key comparison, content-hashed filter/select/derive/sort/join
+  object-store tables consumable by later transforms, standard-text and DB
+  writes, model inputs, and other table consumers, join pair counts, and
+  row-level diagnostics,
   `typed_payload.timeseries_coverage[]` records for DateTime-indexed
   promoted-table coverage, native `method = interpolate` fill outputs plus
   explicit non-mutating `record_only` policies in
@@ -73,7 +74,7 @@ workflow, and covered by the breaking-change policy.
   coverage/fill summaries, filled TimeSeries outputs consumable by native
   statistics and HeatRate integration, compiler-planned native
   `typed_payload.expectation_suites[]` results over promoted and native
-  filter/select/sort table views with duration and bound-unit conversion,
+  materialized transform tables with duration and bound-unit conversion,
   `typed_payload.quality_results[]` common quality records for
   TimeSeries, validation, schema-constraint, and expectation-suite results,
   row/field failure details, report-facing `report_spec.quality_report`, HTML
@@ -451,7 +452,7 @@ is not mistaken for public module support.
 
 ## Planned Tracks
 
-- General table derived-value execution, fill transforms, and arbitrary TimeSeries expression execution.
+- Table aggregation/grouping/window transforms, table fill transforms, and arbitrary TimeSeries expression execution.
 - Flag-only boolean Args syntax.
 - Multi-return functions, package/module imports, and full formatter policy.
 - Native composite workflow modules beyond the current pinned/live

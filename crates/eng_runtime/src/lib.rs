@@ -24551,10 +24551,20 @@ print "mode={args.mode}"
                 "where {\n",
                 "    latitude > 36\n",
                 "}\n",
-                "latitude_only = select northern column latitude\n",
-                "expect latitude_only {\n",
+                "northern_fields = select northern columns latitude, station_id\n",
+                "expect northern_fields {\n",
                 "    latitude is monotonic\n",
                 "    latitude between 37 and 38\n",
+                "}\n",
+                "write standard_text northern_fields\n",
+                "with {\n",
+                "    output = file(\"outputs/northern_fields.txt\")\n",
+                "    overwrite = true\n",
+                "}\n",
+                "db = open sqlite file(\"outputs/transforms.sqlite\")\n",
+                "write northern_fields to db.table(\"northern_fields\")\n",
+                "with {\n",
+                "    mode = replace\n",
                 "}\n",
                 "report {\n",
                 "    show ordered\n",
@@ -24579,7 +24589,7 @@ print "mode={args.mode}"
         let suite = json_array_item_by_binding(
             &result,
             "/typed_payload/expectation_suites",
-            "latitude_only.expectations",
+            "northern_fields.expectations",
         )
         .expect("sorted table expectation suite");
         assert_eq!(
@@ -24598,12 +24608,81 @@ print "mode={args.mode}"
             .expect("monotonic expectation");
         assert_eq!(
             expectation.get("matched_result").and_then(Value::as_str),
-            Some("table_column:latitude_only.latitude")
+            Some("table_column:northern_fields.latitude")
         );
         assert!(expectation
             .get("reason")
             .and_then(Value::as_str)
             .is_some_and(|reason| reason.contains("all 1 value(s) are monotonic")));
+        let standard_text = fs::read_to_string(
+            build_root
+                .join("result")
+                .join("outputs")
+                .join("northern_fields.txt"),
+        )
+        .expect("transformed table standard_text output");
+        assert!(standard_text.contains("source=northern_fields"));
+        assert!(standard_text.contains("rows=1"));
+        assert!(standard_text.contains("columns=2"));
+        assert!(standard_text.contains("source_hash="));
+        assert!(standard_text.contains("latitude[1]\tstation_id\n37.5665\tSTN001\n"));
+
+        let ordered = json_array_item_by_field(&result, "/object_store/objects", "name", "ordered")
+            .expect("materialized sorted table");
+        assert_eq!(ordered["row_count"], 2);
+        assert!(ordered["source_hash"]
+            .as_str()
+            .is_some_and(|hash| !hash.is_empty()));
+        let ordered_latitude = ordered["columns"]
+            .as_array()
+            .and_then(|columns| columns.iter().find(|column| column["name"] == "latitude"))
+            .expect("sorted latitude column");
+        assert_eq!(
+            ordered_latitude["values"],
+            serde_json::json!([37.5665, 35.1796])
+        );
+
+        let northern =
+            json_array_item_by_field(&result, "/object_store/objects", "name", "northern")
+                .expect("materialized filtered table");
+        assert_eq!(northern["row_count"], 1);
+        assert!(northern["source_hash"]
+            .as_str()
+            .is_some_and(|hash| !hash.is_empty()));
+
+        let northern_fields =
+            json_array_item_by_field(&result, "/object_store/objects", "name", "northern_fields")
+                .expect("materialized selected table");
+        assert_eq!(northern_fields["row_count"], 1);
+        assert_eq!(
+            northern_fields["columns"]
+                .as_array()
+                .expect("selected columns")
+                .iter()
+                .map(|column| column["name"].as_str().expect("column name"))
+                .collect::<Vec<_>>(),
+            vec!["latitude", "station_id"]
+        );
+        assert!(northern_fields["source_hash"]
+            .as_str()
+            .is_some_and(|hash| !hash.is_empty()));
+
+        let database = build_root
+            .join("result")
+            .join("outputs")
+            .join("transforms.sqlite");
+        assert_eq!(
+            sqlite_query_scalar(&database, "SELECT COUNT(*) FROM northern_fields"),
+            serde_json::json!(1)
+        );
+        assert_eq!(
+            sqlite_query_scalar(&database, "SELECT station_id FROM northern_fields"),
+            serde_json::json!("STN001")
+        );
+        assert_eq!(
+            sqlite_query_scalar(&database, "SELECT latitude FROM northern_fields"),
+            serde_json::json!(37.5665)
+        );
         assert!(!virtual_path.exists());
     }
 

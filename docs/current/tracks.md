@@ -205,7 +205,8 @@ and next cleanup action.
   promoted table diagnostics, deterministic promoted-table row selection,
   filter/select/derive/sort/require_one/join table transform records with
   compiler-owned nested predicate execution, typed canonical join equality,
-  and materialized joined tables for downstream transforms,
+  and content-hashed filter/select/derive/sort/join tables for downstream
+  transforms and table outputs,
   native sample-table summaries, template-rendered case input artifacts,
   time-axis coverage summaries, explicit generic TimeSeries coverage artifacts,
   generic output-manifest artifact registry records, typed model specs/cards

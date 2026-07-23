@@ -5470,7 +5470,7 @@ fn ml_expected_source_kind_from_label(label: &str) -> Option<MlExpectedSourceKin
         Some(MlExpectedSourceKind::TrainTestSplit)
     } else if label.contains("Model[") {
         Some(MlExpectedSourceKind::Model)
-    } else if label.contains("Table[") || label.contains("materialized derive table") {
+    } else if label.contains("Table[") || label.contains("materialized table transform") {
         Some(MlExpectedSourceKind::Table)
     } else {
         None

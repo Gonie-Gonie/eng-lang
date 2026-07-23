@@ -6036,14 +6036,14 @@ fn analyze_write_decl(
             .iter()
             .find(|binding| binding.name == source)
             .map(|binding| binding.semantic_type.quantity_kind.as_str());
-        if !source_type.is_some_and(is_standard_text_table_quantity_kind) {
+        if !source_type.is_some_and(crate::table::is_materialized_table_quantity_kind) {
             diagnostics.push(
                 Diagnostic::error(
                     "E-WRITE-STANDARD-TEXT-001",
                     write.line,
                     &format!("Standard text source `{source}` is not a typed table."),
                     Some(
-                        "Write a promoted, generated, derived, or joined table with `write standard_text <table>`.",
+                        "Write a promoted, generated, or materialized filter/select/derive/sort/join table with `write standard_text <table>`.",
                     ),
                 )
                 .with_source_span(write.expression_span),
@@ -6110,13 +6110,13 @@ fn analyze_db_write_decl(
         .iter()
         .find(|binding| binding.name == source)
         .map(|binding| binding.semantic_type.quantity_kind.as_str());
-    if !source_type.is_some_and(is_materialized_table_quantity_kind) {
+    if !source_type.is_some_and(crate::table::is_materialized_table_quantity_kind) {
         diagnostics.push(
             Diagnostic::error(
                 "E-DB-SCHEMA-MISMATCH",
                 write.line,
                 &format!("DB write source `{source}` is not a typed table."),
-                Some("Write a promoted, generated, or derived table to `db.table(\"name\")`."),
+                Some("Write a promoted, generated, or materialized filter/select/derive/sort/join table to `db.table(\"name\")`."),
             )
             .with_source_span(write.expression_span),
         );
@@ -8804,7 +8804,9 @@ fn resolve_format_expression_type_with_args(
         let table_name = table_name.trim();
         if typed_bindings.iter().any(|binding| {
             binding.name == table_name
-                && is_materialized_table_quantity_kind(&binding.semantic_type.quantity_kind)
+                && crate::table::is_materialized_table_quantity_kind(
+                    &binding.semantic_type.quantity_kind,
+                )
         }) {
             return semantic_type("Count", "count");
         }
@@ -8867,14 +8869,6 @@ fn args_field_semantic_type(
             quantity_kind: field.type_name.clone(),
             display_unit: field.display_unit.clone(),
         })
-}
-
-fn is_materialized_table_quantity_kind(quantity_kind: &str) -> bool {
-    quantity_kind.starts_with("Table[") || quantity_kind == "TableTransform[Derive]"
-}
-
-fn is_standard_text_table_quantity_kind(quantity_kind: &str) -> bool {
-    quantity_kind.starts_with("Table[") || quantity_kind.starts_with("TableTransform[")
 }
 
 fn sample_table_field_semantic_type(
@@ -8964,7 +8958,7 @@ fn table_metadata_field_semantic_type(
         .iter()
         .find(|binding| binding.name == binding_name.trim())?;
     let quantity_kind = binding.semantic_type.quantity_kind.as_str();
-    let is_table = is_materialized_table_quantity_kind(quantity_kind);
+    let is_table = crate::table::is_materialized_table_quantity_kind(quantity_kind);
     if !is_table {
         return None;
     }

@@ -36,7 +36,7 @@ is still future work.
 | `eng.process` | External process boundaries with args, env, cwd, timeout/retry, expected outputs, tool version, stdout/stderr hashes, and status. |
 | `eng.test` | Local assertions, golden checks, and test-result artifacts. |
 | `eng.artifact` | Generated artifact kinds, `write standard_text` table artifacts, hashes, manifests, and validation records. |
-| `eng.table` | Promoted table diagnostics and executable schema-aware filter/select/derive/sort/require_one/join transforms, including typed canonical join keys and materialized joined tables. |
+| `eng.table` | Promoted table diagnostics and executable schema-aware filter/select/derive/sort/require_one/join transforms, including typed canonical join keys and content-hashed transform output tables. |
 | `eng.sampling` | Deterministic grid/random/LHS sample generation, promoted sample-table metadata, parameter ranges, duplicate case IDs, seeds, row hashes, and row-value previews. |
 | `eng.case` | Native CaseTable/CaseOutput/CaseRunResult/CaseResultCollection stages, template and explicit sequential or bounded parallel calculation execution, verified local result-cache replay, manifests, diagnostics, and process-adapter enrichment. |
 | `eng.timeseries` | Axis, coverage, fill, quality, alignment/resampling, and integration metadata above core TimeSeries semantics. |

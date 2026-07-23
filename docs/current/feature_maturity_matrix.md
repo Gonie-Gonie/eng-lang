@@ -497,7 +497,7 @@ separate.
   specs/cards in `typed_payload.model_specs[]` and `typed_payload.model_cards[]`,
   prediction manifests in `typed_payload.prediction_manifests[]`, model diagnostics
   in `typed_payload.model_diagnostics[]`, DateTime-indexed
-  `typed_payload.timeseries_coverage[]` records including explicit Gregorian-year coverage checks, native interpolation outputs and explicit non-mutating fill policies in `typed_payload.timeseries_fill[]`, `typed_payload.timeseries_quality[]` coverage/fill summaries, compiler-planned native `typed_payload.expectation_suites[]` results over promoted and filter/select/sort table views for timestamp continuity/ordering and unit-aware numeric ranges/bounds, `typed_payload.quality_results[]` common quality records for TimeSeries, validation, schema-constraint, and expectation-suite results with row/field failure details, report-facing `report_spec.quality_report`, HTML Quality Report tables, IDE Quality inspector payloads, native exact/nearest/linear TimeSeries outputs plus RMSE-referenced comparison evidence in `typed_payload.time_alignments[]` without unrelated table-column pairs, and time-axis coverage artifacts;
+  `typed_payload.timeseries_coverage[]` records including explicit Gregorian-year coverage checks, native interpolation outputs and explicit non-mutating fill policies in `typed_payload.timeseries_fill[]`, `typed_payload.timeseries_quality[]` coverage/fill summaries, compiler-planned native `typed_payload.expectation_suites[]` results over promoted and materialized transform tables for timestamp continuity/ordering and unit-aware numeric ranges/bounds, `typed_payload.quality_results[]` common quality records for TimeSeries, validation, schema-constraint, and expectation-suite results with row/field failure details, report-facing `report_spec.quality_report`, HTML Quality Report tables, IDE Quality inspector payloads, native exact/nearest/linear TimeSeries outputs plus RMSE-referenced comparison evidence in `typed_payload.time_alignments[]` without unrelated table-column pairs, and time-axis coverage artifacts;
   native workflow examples now emit weather, template-rendered case input,
   model-card, prediction-manifest, and DB side-effect artifacts without external
   process adapters; deterministic grid/random/LHS sampling materializes
@@ -526,8 +526,8 @@ separate.
   `typed_payload.table_diagnostics[]`, `typed_payload.table_selections[]`,
   `typed_payload.table_transforms[]` with schema-typed, canonical-unit,
   null-safe predicate and join-key comparison evidence, materialized
-  content-hashed joined object-store tables consumable by downstream
-  transforms, and row diagnostics,
+  content-hashed filter/select/derive/sort/join object-store tables consumable
+  by later transforms and general table outputs, and row diagnostics,
   `review_document.table_transforms[]`,
   `typed_payload.config_promotions[]`,
   `typed_payload.timeseries_coverage[]`, `typed_payload.timeseries_quality[]`, `typed_payload.expectation_suites[]`, `typed_payload.quality_results[]`, `report_spec.quality_report`, HTML Quality Report tables, IDE Quality inspector payloads, `typed_payload.time_alignments[]`, `typed_payload.sample_tables[]`,

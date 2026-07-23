@@ -3209,8 +3209,8 @@ pub(crate) fn materialize_runtime_data_with_result_dir(
         .extend(materialize_db_read_tables(report, result_dir));
 
     data.policy_results = materialize_policy_results(report, &mut data.tables);
-    let derived_tables = materialize_table_transform_tables(report, &data.tables);
-    data.tables.extend(derived_tables);
+    let transformed_tables = materialize_table_transform_tables(report, &data.tables);
+    data.tables.extend(transformed_tables);
     let explicit_case_tables = materialize_explicit_case_tables(report, &data.tables);
     data.tables.extend(explicit_case_tables);
     let case_apply_output_tables =
@@ -3287,8 +3287,7 @@ pub(crate) fn materialize_runtime_data_with_result_dir(
         &data.uncertainties,
         &data.timeseries_coverage,
     );
-    let expectation_tables = materialize_expectation_tables(report, &data.tables);
-    data.expectation_suites = materialize_expectation_suites(report, &expectation_tables);
+    data.expectation_suites = materialize_expectation_suites(report, &data.tables);
     data.quality_results = materialize_quality_results(
         &data.timeseries_quality,
         &data.validations,
@@ -4984,75 +4983,6 @@ fn materialize_expectation_suites(
         .collect()
 }
 
-fn materialize_expectation_tables(
-    report: &CheckReport,
-    tables: &[RuntimeTable],
-) -> Vec<RuntimeTable> {
-    let mut available_tables = tables.to_vec();
-
-    for transform in &report.semantic_program.table_transforms {
-        if available_tables
-            .iter()
-            .any(|table| table.binding == transform.binding)
-        {
-            continue;
-        }
-        let Some(source_table) = available_tables
-            .iter()
-            .find(|table| table.binding == transform.source_table)
-            .cloned()
-        else {
-            continue;
-        };
-        let source_rows = (0..source_table.row_count).collect::<Vec<_>>();
-        let rows = match transform.operation.as_str() {
-            "filter" => {
-                table_transform_row_diagnostics(report, &source_table, &source_rows, transform)
-                    .into_iter()
-                    .filter(|diagnostic| diagnostic.status == "matched")
-                    .map(|diagnostic| diagnostic.row_index.saturating_sub(1))
-                    .collect::<Vec<_>>()
-            }
-            "sort" => sorted_table_transform_rows(&source_table, &source_rows, transform),
-            "select" => source_rows,
-            _ => continue,
-        };
-        let selected_columns = (transform.operation == "select").then(|| {
-            transform
-                .selected_columns
-                .iter()
-                .filter(|column| column.status == "accepted")
-                .map(|column| column.name.as_str())
-                .collect::<HashSet<_>>()
-        });
-        let columns = source_table
-            .columns
-            .iter()
-            .filter(|column| {
-                selected_columns
-                    .as_ref()
-                    .is_none_or(|selected| selected.contains(column.name.as_str()))
-            })
-            .map(|column| runtime_column_rows(column, &rows))
-            .collect::<Vec<_>>();
-        available_tables.push(RuntimeTable {
-            binding: transform.binding.clone(),
-            schema_name: transform
-                .schema_name
-                .clone()
-                .unwrap_or_else(|| source_table.schema_name.clone()),
-            source: format!("{} {}", transform.operation, transform.source_table),
-            source_hash: None,
-            row_count: rows.len(),
-            columns,
-            parse_failures: runtime_parse_failures_for_rows(&source_table.parse_failures, &rows),
-            line: transform.line,
-        });
-    }
-
-    available_tables
-}
-
 fn materialize_expectation_result(
     expectation: &eng_compiler::ExpectationInfo,
     suite_target: &str,
@@ -6713,14 +6643,25 @@ fn materialize_table_transform_tables(
                     .filter(|diagnostic| diagnostic.status == "matched")
                     .map(|diagnostic| diagnostic.row_index.saturating_sub(1))
                     .collect::<Vec<_>>();
+                let source_table = table.clone();
+                let filtered_table = materialize_table_transform_output(
+                    transform,
+                    &source_table,
+                    &matched_rows,
+                    schema_name.clone(),
+                    None,
+                );
+                let materialized_rows = (0..filtered_table.row_count).collect::<Vec<_>>();
                 transform_rows.insert(
                     transform.binding.clone(),
                     TableTransformRows {
-                        base_table: table.binding.clone(),
-                        schema_name,
-                        rows: matched_rows,
+                        base_table: filtered_table.binding.clone(),
+                        schema_name: Some(filtered_table.schema_name.clone()),
+                        rows: materialized_rows,
                     },
                 );
+                available_tables.push(filtered_table.clone());
+                materialized_tables.push(filtered_table);
             }
             "select" => {
                 let Some((table, source_rows, schema_name)) = resolve_table_transform_source(
@@ -6730,14 +6671,31 @@ fn materialize_table_transform_tables(
                 ) else {
                     continue;
                 };
+                let selected_columns = transform
+                    .selected_columns
+                    .iter()
+                    .filter(|column| column.status == "accepted")
+                    .map(|column| column.name.clone())
+                    .collect::<Vec<_>>();
+                let source_table = table.clone();
+                let selected_table = materialize_table_transform_output(
+                    transform,
+                    &source_table,
+                    &source_rows,
+                    schema_name,
+                    Some(&selected_columns),
+                );
+                let materialized_rows = (0..selected_table.row_count).collect::<Vec<_>>();
                 transform_rows.insert(
                     transform.binding.clone(),
                     TableTransformRows {
-                        base_table: table.binding.clone(),
-                        schema_name,
-                        rows: source_rows,
+                        base_table: selected_table.binding.clone(),
+                        schema_name: Some(selected_table.schema_name.clone()),
+                        rows: materialized_rows,
                     },
                 );
+                available_tables.push(selected_table.clone());
+                materialized_tables.push(selected_table);
             }
             "sort" => {
                 let Some((table, source_rows, schema_name)) = resolve_table_transform_source(
@@ -6748,14 +6706,25 @@ fn materialize_table_transform_tables(
                     continue;
                 };
                 let sorted_rows = sorted_table_transform_rows(table, &source_rows, transform);
+                let source_table = table.clone();
+                let sorted_table = materialize_table_transform_output(
+                    transform,
+                    &source_table,
+                    &sorted_rows,
+                    schema_name,
+                    None,
+                );
+                let materialized_rows = (0..sorted_table.row_count).collect::<Vec<_>>();
                 transform_rows.insert(
                     transform.binding.clone(),
                     TableTransformRows {
-                        base_table: table.binding.clone(),
-                        schema_name,
-                        rows: sorted_rows,
+                        base_table: sorted_table.binding.clone(),
+                        schema_name: Some(sorted_table.schema_name.clone()),
+                        rows: materialized_rows,
                     },
                 );
+                available_tables.push(sorted_table.clone());
+                materialized_tables.push(sorted_table);
             }
             "derive" => {
                 let Some((table, source_rows, schema_name)) = resolve_table_transform_source(
@@ -6842,6 +6811,103 @@ fn materialize_table_transform_tables(
     }
 
     materialized_tables
+}
+
+fn materialize_table_transform_output(
+    transform: &eng_compiler::TableTransformInfo,
+    source_table: &RuntimeTable,
+    source_rows: &[usize],
+    schema_name: Option<String>,
+    selected_columns: Option<&[String]>,
+) -> RuntimeTable {
+    let columns = match selected_columns {
+        Some(selected_columns) => selected_columns
+            .iter()
+            .filter_map(|name| {
+                source_table
+                    .columns
+                    .iter()
+                    .find(|column| column.name == *name)
+            })
+            .map(|column| runtime_column_rows(column, source_rows))
+            .collect::<Vec<_>>(),
+        None => source_table
+            .columns
+            .iter()
+            .map(|column| runtime_column_rows(column, source_rows))
+            .collect::<Vec<_>>(),
+    };
+    let mut parse_failures =
+        runtime_parse_failures_for_rows(&source_table.parse_failures, source_rows);
+    if let Some(selected_columns) = selected_columns {
+        parse_failures.retain(|failure| selected_columns.contains(&failure.column));
+    }
+    let mut table = RuntimeTable {
+        binding: transform.binding.clone(),
+        schema_name: schema_name.unwrap_or_else(|| source_table.schema_name.clone()),
+        source: format!("{} {}", transform.operation, transform.source_table),
+        source_hash: None,
+        row_count: source_rows.len(),
+        columns,
+        parse_failures,
+        line: transform.line,
+    };
+    table.source_hash = Some(stable_hash_text(&table_transform_output_hash_payload(
+        transform,
+        &table,
+        source_table.source_hash.as_deref(),
+    )));
+    table
+}
+
+fn table_transform_output_hash_payload(
+    transform: &eng_compiler::TableTransformInfo,
+    table: &RuntimeTable,
+    source_hash: Option<&str>,
+) -> String {
+    let mut payload = format!(
+        "table_transform:{}:{}:{}:{}",
+        transform.binding,
+        transform.operation,
+        transform.source_table,
+        source_hash.unwrap_or_default()
+    );
+    for predicate in &transform.predicates {
+        payload.push_str(&format!(
+            "|predicate:{}:{}",
+            predicate.expression, predicate.status
+        ));
+    }
+    for column in &transform.selected_columns {
+        payload.push_str(&format!("|select:{}:{}", column.name, column.status));
+    }
+    for key in &transform.sort_keys {
+        payload.push_str(&format!(
+            "|sort:{}:{}:{}",
+            key.column, key.direction, key.status
+        ));
+    }
+    for column in &table.columns {
+        payload.push_str(&format!(
+            "|column:{}:{}:{}:{}",
+            column.name,
+            column.type_name,
+            column.unit.as_deref().unwrap_or_default(),
+            column.canonical_unit.as_deref().unwrap_or_default()
+        ));
+    }
+    for row in 0..table.row_count {
+        payload.push('|');
+        payload.push_str(&format!("row={row}"));
+        for column in &table.columns {
+            payload.push_str(&format!(
+                ";{}={}",
+                column.name,
+                table_cell_text(column, row)
+            ));
+        }
+    }
+    payload
 }
 
 fn materialize_derived_table(
@@ -28656,7 +28722,13 @@ with {
 energy_results = derive training_designs column annual_electricity = 10200 kWh + envelope_load_index * 2600 kWh - cooling_cop * 750 kWh
 peak_cooling_results = derive energy_results column peak_cooling = 7 kW + envelope_load_index * 7 kW - cooling_cop * 0.6 kW
 training_results = derive peak_cooling_results column unmet_hours = 3 h - cooling_cop * 0.2 h
-surrogate_model = train regression training_results
+eligible_results = filter training_results
+where {
+    annual_electricity > 0 kWh
+}
+ordered_results = sort eligible_results by cooling_cop desc
+model_inputs = select ordered_results columns cooling_cop, envelope_load_index, annual_electricity
+surrogate_model = train regression model_inputs
 with {
     target = annual_electricity
     features = [cooling_cop, envelope_load_index]
@@ -28706,6 +28778,31 @@ with {
         assert_eq!(
             round2(numeric_column_value(annual, 0).unwrap()),
             round2(expected_annual)
+        );
+
+        let model_inputs = runtime
+            .tables
+            .iter()
+            .find(|table| table.binding == "model_inputs")
+            .expect("materialized model input table");
+        assert_eq!(model_inputs.row_count, 4);
+        assert_eq!(
+            model_inputs
+                .columns
+                .iter()
+                .map(|column| column.name.as_str())
+                .collect::<Vec<_>>(),
+            ["cooling_cop", "envelope_load_index", "annual_electricity"]
+        );
+        assert!(model_inputs.source_hash.is_some());
+        let ordered_cop = model_inputs
+            .columns
+            .iter()
+            .find(|column| column.name == "cooling_cop")
+            .expect("ordered cooling COP");
+        assert!(
+            numeric_column_value(ordered_cop, 0).unwrap()
+                >= numeric_column_value(ordered_cop, model_inputs.row_count - 1).unwrap()
         );
 
         let regression = runtime

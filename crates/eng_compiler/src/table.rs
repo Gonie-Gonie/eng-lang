@@ -94,6 +94,25 @@ pub struct TableAnalysis {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+pub(crate) fn materialized_table_transform_operation(quantity_kind: &str) -> Option<&str> {
+    match quantity_kind {
+        "TableTransform[Filter]" => Some("Filter"),
+        "TableTransform[Select]" => Some("Select"),
+        "TableTransform[Sort]" => Some("Sort"),
+        "TableTransform[Derive]" => Some("Derive"),
+        "TableTransform[Join]" => Some("Join"),
+        _ => None,
+    }
+}
+
+pub(crate) fn is_materialized_table_quantity_kind(quantity_kind: &str) -> bool {
+    quantity_kind
+        .strip_prefix("Table[")
+        .and_then(|value| value.strip_suffix(']'))
+        .is_some_and(|value| !value.is_empty())
+        || materialized_table_transform_operation(quantity_kind).is_some()
+}
+
 pub fn analyze_table_transforms(
     parsed: &ParsedProgram,
     program: &SemanticProgram,
@@ -116,7 +135,7 @@ pub fn analyze_table_transforms(
                 binding: binding.name.clone(),
                 binding_span: binding.span,
                 operation: "filter".to_owned(),
-                schema_name: schema_name_for_table(program, &source_table),
+                schema_name: schema_name_for_source(program, &analysis.transforms, &source_table),
                 source_table,
                 secondary_table: None,
                 selected_columns: Vec::new(),

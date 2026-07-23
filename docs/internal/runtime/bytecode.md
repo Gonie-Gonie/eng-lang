@@ -98,7 +98,9 @@ array
 
 Schema columns and system variables are public boundary metadata, not automatic
 runtime scalar objects. The bytecode builder skips those declarations and emits
-objects for executable top-level bindings and promoted tables. Runtime
+objects for executable top-level bindings and promoted tables. Materialized
+`filter`, `select`, `derive`, `sort`, and `join` bindings use table objects and
+`load_table` instructions rather than scalar placeholders. Runtime
 materialization can later add concrete table, TimeSeries, case, model, and
 simulation shapes to the VM object-store summary. TimeSeries objects carry axis,
 quantity, and display-unit metadata.

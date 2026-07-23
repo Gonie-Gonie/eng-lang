@@ -142,9 +142,11 @@ pub fn build_bytecode_program(report: &CheckReport, source: &str) -> BytecodePro
                 len: 0,
                 line: binding.line,
             });
-        } else if let Some(schema_name) =
-            materialized_table_schema_name(&binding.semantic_type.quantity_kind)
-        {
+        } else if let Some(schema_name) = materialized_table_schema_name(
+            report,
+            &binding.name,
+            &binding.semantic_type.quantity_kind,
+        ) {
             objects.push(BytecodeObject::Table {
                 name: binding.name.clone(),
                 schema_name,
@@ -202,12 +204,36 @@ pub fn build_bytecode_program(report: &CheckReport, source: &str) -> BytecodePro
     }
 }
 
-fn materialized_table_schema_name(quantity_kind: &str) -> Option<String> {
-    quantity_kind
+fn materialized_table_schema_name(
+    report: &CheckReport,
+    binding: &str,
+    quantity_kind: &str,
+) -> Option<String> {
+    if let Some(schema_name) = quantity_kind
         .strip_prefix("Table[")
         .and_then(|value| value.strip_suffix(']'))
         .map(str::to_owned)
-        .or_else(|| (quantity_kind == "TableTransform[Derive]").then(|| "DerivedTable".to_owned()))
+    {
+        return Some(schema_name);
+    }
+    let operation = crate::table::materialized_table_transform_operation(quantity_kind)?;
+    report
+        .semantic_program
+        .table_transforms
+        .iter()
+        .find(|transform| transform.binding == binding)
+        .and_then(|transform| transform.schema_name.clone())
+        .or_else(|| {
+            let schema_name = match operation {
+                "Derive" => "DerivedTable",
+                "Join" => "JoinedTable",
+                "Filter" => "FilterTable",
+                "Select" => "SelectTable",
+                "Sort" => "SortTable",
+                _ => unreachable!("materialized table transform operation is exhaustive"),
+            };
+            Some(schema_name.to_owned())
+        })
 }
 
 fn is_public_boundary_binding(report: &CheckReport, name: &str, line: usize) -> bool {

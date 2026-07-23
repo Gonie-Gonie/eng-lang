@@ -596,6 +596,14 @@ Runtime artifacts record row counts, selected columns, derived columns, sort
 keys, predicate evidence, join key pair counts, and row diagnostics in
 `typed_payload.table_transforms[]`.
 
+Executed `filter`, `select`, `derive`, `sort`, and `join` bindings are actual
+content-hashed object-store tables. A filter retains matching rows, a select
+projects columns in the declared order, and a sort stores rows in the requested
+order; parse and conversion evidence is remapped to the output rows and
+columns. These bindings can be chained and passed to ordinary table consumers,
+including `write standard_text`, SQLite writes, and native model operations.
+`require_one` remains a checked single-row binding rather than a table.
+
 Join keys must use the same schema type. Numeric keys may use different
 compatible units and compare in canonical units; Bool keys compare normalized
 Boolean values; Date and DateTime keys compare valid calendar values and UTC
@@ -603,10 +611,9 @@ instants. Missing or invalid cells never match another missing or invalid cell.
 The compiler reports malformed keys on the exact `on` expression and type/unit
 mismatches on the exact right-hand column.
 
-An executed join also creates an object-store table that later `select`,
-`derive`, `sort`, or join operations can consume. Left-side column names are
-preserved. A right-side column with a unique name keeps that name, a same-name
-equi-join key is emitted once, and any other collision is renamed to
+For a join output, left-side column names are preserved. A right-side column
+with a unique name keeps that name, a same-name equi-join key is emitted once,
+and any other collision is renamed to
 `<right_binding>_<column>`; a numeric suffix is added only if that name is also
 occupied. The joined table records a content hash over both source hashes,
 join keys, output columns, and rows.
@@ -1264,7 +1271,7 @@ Rules:
 |---|---|
 | Top-level only | Imported files cannot hide DB writes |
 | SQLite output boundary | Database files live under `build/result` |
-| Typed source table | Source must be a promoted, generated, or derived typed table |
+| Typed source table | Source must be a promoted/generated table or a materialized `filter`/`select`/`derive`/`sort`/`join` result |
 | Schema preflight | Existing SQLite table columns must match the source schema unless `mode = replace` recreates the target table |
 | Reviewable records | `result.engres` and `review.json` include `db_manifests[]`; the matching `review_document.side_effects[].runtime_result` records database/manifest paths and hashes, transaction/schema status, table schema, and row count |
 | Manifest records | `output_manifest.json` records `sqlite_database` and `db_write_manifest` entries |
@@ -2066,7 +2073,7 @@ generation.
 | `E-WRITE-FMT-002` | `write text` interpolation is empty | Remove it or name a value |
 | `E-WRITE-FMT-003` | `write text` interpolation requested incompatible unit | Fix the interpolation unit |
 | `E-WRITE-FMT-004` | `write text` interpolation expression cannot be resolved | Bind the value or fix the placeholder |
-| `E-WRITE-STANDARD-TEXT-001` | `write standard_text` source is not a typed table | Write a promoted or generated table |
+| `E-WRITE-STANDARD-TEXT-001` | `write standard_text` source is not a typed table | Write a promoted/generated table or materialized table transform |
 | `E-WRITE-STANDARD-TEXT-OUTPUT` | `write standard_text` has no output path | Add `with { output = ... }` or `to "outputs/file.txt"` |
 | `E-FS-001` | File operation is not at top level | Move it to the root workflow |
 | `E-FS-002` | Unsupported file operation | Use `copy`, `move`, `delete`, or `mkdir` |

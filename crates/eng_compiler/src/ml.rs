@@ -477,10 +477,7 @@ fn matches_expected_source(quantity_kind: &str, expected: ExpectedMlSource) -> b
         ExpectedMlSource::Model => {
             quantity_kind.starts_with("Model[") && quantity_kind.ends_with(']')
         }
-        ExpectedMlSource::Table => {
-            quantity_kind.starts_with("Table[") && quantity_kind.ends_with(']')
-                || quantity_kind == "TableTransform[Derive]"
-        }
+        ExpectedMlSource::Table => crate::table::is_materialized_table_quantity_kind(quantity_kind),
     }
 }
 
@@ -489,7 +486,7 @@ fn expected_source_label(expected: ExpectedMlSource) -> &'static str {
         ExpectedMlSource::TimeSeries => "TimeSeries",
         ExpectedMlSource::TrainTestSplit => "TrainTestSplit",
         ExpectedMlSource::Model => "Model[Regression] or Model[MLP]",
-        ExpectedMlSource::Table => "Table[...] or materialized derive table",
+        ExpectedMlSource::Table => "Table[...] or materialized table transform",
     }
 }
 
@@ -505,7 +502,7 @@ fn expected_source_help(expected: ExpectedMlSource) -> &'static str {
             "Create `reg_model = regression(split, ...)` or `mlp_model = mlp(split, ...)` first."
         }
         ExpectedMlSource::Table => {
-            "Promote, generate, or derive a table first, then pass it as `predict model using samples` or `train regression table`."
+            "Promote, generate, or materialize a filter/select/derive/sort/join table first, then pass it as `predict model using samples` or `train regression table`."
         }
     }
 }

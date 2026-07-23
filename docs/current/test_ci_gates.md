@@ -152,7 +152,10 @@ syntax:
   Bool equality, numeric equality, quantity-unit conversion, missing-cell
   exclusion, bound Date values, invalid temporal-cell exclusion, invalid
   quoted and resolved temporal operands, exact RHS spans, and strict zoned
-  timestamp forms shared by compiler and runtime. Join regressions require
+  timestamp forms shared by compiler and runtime. Transform-output regressions
+  require content-hashed filter/select/sort object-store tables, actual sorted
+  row order, declared select-column order, chained transform execution, and
+  `write standard_text` consumption. Join regressions require
   exact compiler-owned `on` ranges, compatible-unit numeric equality, Bool
   normalization, UTC-equivalent DateTime equality, missing-key exclusion,
   deterministic right-column collision names, materialized joined object-store

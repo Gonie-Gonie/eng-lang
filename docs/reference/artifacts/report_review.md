@@ -891,7 +891,9 @@ split/model/MLP options: malformed arguments produce `E-ML-ARGS-001` or
 `E-ML-ARGS-002`, and unsupported model options produce `E-ML-ARGS-003`.
 
 For `train regression <table>`, the native runtime fits the supported linear
-regression model from materialized table rows. With `seed=<integer>`, it
+regression model from materialized table rows. Promoted/generated tables and
+materialized `filter`, `select`, `derive`, `sort`, or `join` outputs can be the
+training or prediction table. With `seed=<integer>`, it
 deterministically shuffles complete rows before selecting the train/test
 partition; without a seed it preserves input order. `split_strategy` reports
 `seeded_shuffle` or `ordered`, and `split_seed` reports the effective partition
@@ -1082,14 +1084,23 @@ require explicit `is [not] none`, and invalid temporal cells cannot match.
 Invalid quoted or resolved temporal operands fail checking with
 `E-TABLE-PREDICATE-VALUE` on the exact RHS and therefore do not produce a
 misleading successful transform with zero matched rows.
+
+Executed `filter`, `select`, `derive`, `sort`, and `join` bindings also appear
+as content-hashed tables in `result.engres.object_store.objects[]`. Their rows,
+columns, parse failures, conversion failures, and source hashes describe the
+actual transform output, so later transforms, `write standard_text`, SQLite
+writes, and native model operations consume the transformed data rather than
+only the transform record. Select outputs preserve declared column order;
+filter and sort outputs preserve their executed row order. `require_one`
+remains a checked row binding.
+
 Join key equality uses the same typed table values: numeric columns compare in
 canonical units, Bool cells compare normalized values, Date/DateTime cells
 compare valid dates or UTC instants, and missing cells never match. An executed
-join materializes an object-store table for downstream transforms. Left column
-names are preserved; unique right names are preserved; duplicate same-name
+join preserves left column names; unique right names are preserved; duplicate same-name
 equi-join keys are emitted once; and other right-side collisions use
 `<right_binding>_<column>` with a deterministic numeric suffix if needed.
-General table derived-value execution and fill transforms remain planned.
+Aggregation, grouping, window, and table fill transforms remain planned.
 
 ## Manual Checks
 

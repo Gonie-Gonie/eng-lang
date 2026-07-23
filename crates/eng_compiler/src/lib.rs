@@ -23813,6 +23813,30 @@ system Envelope {
 
     #[test]
     fn bytecode_classifies_materialized_workflow_tables_as_tables() {
+        for quantity_kind in [
+            "Table[Sample]",
+            "TableTransform[Filter]",
+            "TableTransform[Select]",
+            "TableTransform[Sort]",
+            "TableTransform[Derive]",
+            "TableTransform[Join]",
+        ] {
+            assert!(
+                crate::table::is_materialized_table_quantity_kind(quantity_kind),
+                "{quantity_kind}"
+            );
+        }
+        for quantity_kind in [
+            "TableRow",
+            "TableTransform[Aggregate]",
+            "Table[]",
+            "Table[broken",
+        ] {
+            assert!(
+                !crate::table::is_materialized_table_quantity_kind(quantity_kind),
+                "{quantity_kind}"
+            );
+        }
         let source = concat!(
             "designs = sample lhs\n",
             "with {\n",
@@ -23821,6 +23845,16 @@ system Envelope {
             "    cooling_cop = uniform(2.5, 5.0)\n",
             "}\n",
             "derived = derive designs column annual_electricity = cooling_cop * 100 kWh\n",
+            "filtered = filter derived\n",
+            "where {\n",
+            "    annual_electricity > 0 kWh\n",
+            "}\n",
+            "selected = select filtered columns cooling_cop, annual_electricity\n",
+            "sorted = sort selected by cooling_cop desc\n",
+            "joined = join selected with sorted\n",
+            "on {\n",
+            "    selected.cooling_cop == sorted.cooling_cop\n",
+            "}\n",
             "cases = materialize cases derived\n",
             "case_inputs = apply case_input_template over cases\n",
             "case_results = collect results case_inputs\n",
@@ -23835,19 +23869,27 @@ system Envelope {
         let program = build_bytecode_program(&report, source);
         for (binding, expected_schema) in [
             ("derived", "DerivedTable"),
+            ("filtered", "FilterTable"),
+            ("selected", "SelectTable"),
+            ("sorted", "SortTable"),
+            ("joined", "JoinedTable"),
             ("cases", "Case"),
             ("case_inputs", "CaseOutput"),
             ("case_results", "CaseResultCollection"),
         ] {
-            assert!(program.objects.iter().any(|object| matches!(
-                object,
-                BytecodeObject::Table {
-                    name,
-                    schema_name,
-                    row_count: 0,
-                    ..
-                } if name == binding && schema_name == expected_schema
-            )));
+            assert!(
+                program.objects.iter().any(|object| matches!(
+                    object,
+                    BytecodeObject::Table {
+                        name,
+                        schema_name,
+                        row_count: 0,
+                        ..
+                    } if name == binding && schema_name == expected_schema
+                )),
+                "missing {binding} as {expected_schema}: {:?}",
+                program.objects
+            );
             assert!(program.instructions.iter().any(|instruction| matches!(
                 instruction,
                 BytecodeInstruction::LoadTable { name } if name == binding
@@ -26518,10 +26560,10 @@ with {
     }
 
     #[test]
-    fn accepts_derived_table_for_table_regression_source() {
+    fn accepts_materialized_transform_table_for_model_db_and_metadata_consumers() {
         let report = check_source(
             "ok.eng",
-            "designs = sample lhs\nwith {\n    count = 4\n    seed = 5\n    cooling_cop = uniform(2.5, 5.0)\n}\nresults = derive designs column annual_electricity = 10000 kWh - cooling_cop * 500 kWh\nsurrogate_model = train regression results\nwith {\n    target = annual_electricity\n    features = [cooling_cop]\n    test = 0.25\n    seed = 7\n}\ndb = open sqlite file(\"outputs/results.sqlite\")\nwrite results to db.table(\"simulation_results\")\nprint \"Rows = {results.rows}\"\n",
+            "designs = sample lhs\nwith {\n    count = 4\n    seed = 5\n    cooling_cop = uniform(2.5, 5.0)\n}\nresults = derive designs column annual_electricity = 10000 kWh - cooling_cop * 500 kWh\neligible = filter results\nwhere {\n    annual_electricity > 0 kWh\n}\nordered = sort eligible by cooling_cop desc\ntraining = select ordered columns cooling_cop, annual_electricity\nsurrogate_model = train regression training\nwith {\n    target = annual_electricity\n    features = [cooling_cop]\n    test = 0.25\n    seed = 7\n}\ndb = open sqlite file(\"outputs/results.sqlite\")\nwrite training to db.table(\"simulation_results\")\nprint \"Rows = {training.rows}\"\n",
             &CheckOptions::default(),
         );
 
@@ -26533,11 +26575,23 @@ with {
             .find(|info| info.binding == "surrogate_model")
             .unwrap();
         assert_eq!(model.kind, "RegressionModel");
-        assert_eq!(model.source.as_deref(), Some("results"));
+        assert_eq!(model.source.as_deref(), Some("training"));
         assert_eq!(model.target.as_deref(), Some("annual_electricity"));
         assert_eq!(model.features, vec!["cooling_cop".to_owned()]);
         assert_eq!(model.test_fraction.as_deref(), Some("0.25"));
         assert_eq!(model.seed.as_deref(), Some("7"));
+        assert!(report
+            .semantic_program
+            .writes
+            .iter()
+            .any(|write| write.format == "db" && write.expression == "training"));
+        assert!(report
+            .semantic_program
+            .prints
+            .iter()
+            .any(|print| print.fields.iter().any(
+                |field| field.expression == "training.rows" && field.quantity_kind == "Count"
+            )));
     }
 
     #[test]
@@ -30191,6 +30245,10 @@ schema SensorData {
                 "}\n\n",
                 "stations = promote csv args.station_map as StationMap\n",
                 "ordered = sort stations by station_id desc\n",
+                "northern = filter ordered\n",
+                "where {\n",
+                "    latitude > 36\n",
+                "}\n",
             ),
         )
         .expect("source");
@@ -30209,6 +30267,14 @@ schema SensorData {
         assert_eq!(transform.sort_keys.len(), 1);
         assert_eq!(transform.sort_keys[0].column, "station_id");
         assert_eq!(transform.sort_keys[0].direction, "desc");
+        let filtered = report
+            .semantic_program
+            .table_transforms
+            .iter()
+            .find(|transform| transform.binding == "northern")
+            .expect("chained filter transform");
+        assert_eq!(filtered.schema_name.as_deref(), Some("StationMap"));
+        assert_eq!(filtered.predicates[0].status, "accepted");
 
         let review = review_json(&report);
         assert!(review.contains("\"operation\": \"sort\""));
