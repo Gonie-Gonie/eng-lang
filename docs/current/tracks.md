@@ -100,7 +100,9 @@ and next cleanup action.
   case/model/prediction/write/DB workflow tails. Unchanged native HTTP request
   and download tails now participate in the same checked span/line rebasing,
   including request binding/URL ownership, download URL ownership, and attached
-  `with` metadata.
+  `with` metadata. Native file-operation and `run command` tails now do the
+  same for their operation/source/destination or binding/command ownership and
+  attached options.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system

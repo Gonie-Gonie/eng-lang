@@ -175,7 +175,10 @@ review material. It is not a broad solver claim.
   now include unchanged native HTTP request and download boundaries: request
   binding/URL spans and download URL/owner lines are checked against the exact
   old and new source before they move, while attached `with` and dependency
-  metadata follows the same checked tail. A third strict
+  metadata follows the same checked tail. Unchanged `copy`, `move`, `delete`,
+  `mkdir`, and `run command` tails use the same contract: operation/source/
+  destination/`to` or binding/`run`/`command`/operand spans and owner lines must
+  all remain coherent before attached options are retained. A third strict
   path, `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and

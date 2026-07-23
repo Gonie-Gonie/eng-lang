@@ -2467,8 +2467,6 @@ fn rebase_supported_workflow_tail_spans(
         || !semantic.component_assemblies.is_empty()
         || !semantic.classes.is_empty()
         || !semantic.class_objects.is_empty()
-        || !semantic.file_operations.is_empty()
-        || !semantic.process_runs.is_empty()
         || !semantic.tests.is_empty()
         || !semantic.expectation_suites.is_empty()
     {
@@ -2691,6 +2689,51 @@ fn rebase_supported_workflow_tail_spans(
         rebase_db_table_target_spans(rebaser, &mut read.target)?;
         rebaser.rebase(&mut read.as_span)?;
         rebaser.rebase(&mut read.schema_span)?;
+    }
+    for operation in &mut semantic.file_operations {
+        rebaser.rebase_matching_with_line(
+            &mut operation.operation_span,
+            &operation.operation,
+            &mut operation.line,
+        )?;
+        rebaser.rebase(&mut operation.source_span)?;
+        if operation.source_span.line != operation.line {
+            return None;
+        }
+        match (
+            operation.operation.as_str(),
+            operation.destination.as_ref(),
+            operation.destination_span.as_mut(),
+            operation.to_span.as_mut(),
+        ) {
+            ("copy" | "move", Some(_), Some(destination_span), Some(to_span)) => {
+                rebaser.rebase(destination_span)?;
+                rebaser.rebase_matching(to_span, "to")?;
+                if destination_span.line != operation.line || to_span.line != operation.line {
+                    return None;
+                }
+            }
+            ("delete" | "mkdir", None, None, None) => {}
+            _ => return None,
+        }
+    }
+    for process in &mut semantic.process_runs {
+        rebaser.rebase_matching_with_line(
+            &mut process.binding_span,
+            &process.binding,
+            &mut process.line,
+        )?;
+        rebaser.rebase_matching(&mut process.run_span, "run")?;
+        rebaser.rebase_matching(&mut process.command_keyword_span, "command")?;
+        rebaser.rebase(process.command_span.as_mut()?)?;
+        if process.run_span.line != process.line
+            || process.command_keyword_span.line != process.line
+            || process
+                .command_span
+                .is_some_and(|span| span.line != process.line)
+        {
+            return None;
+        }
     }
     for command in &mut semantic.command_styles {
         rebaser.rebase_optional(&mut command.target_span)?;
@@ -18896,6 +18939,7 @@ factor = 0.5
             "    count = 4\n",
             "    value = uniform(1, 2)\n",
             "}\n",
+            "copy file(\"input.txt\") to file(\"build/copied.txt\")\n",
             "result = run command \"cmd\"\n",
             "with {\n",
             "    args = [\"/C\", \"echo\", \"ok\"]\n",
@@ -18909,23 +18953,88 @@ factor = 0.5
             &CheckOptions::default(),
         );
         assert!(process_report.diagnostics.is_empty());
+        let process_reused =
+            recheck_sampling_block_incrementally(&process_report, process_source, &process_changed)
+                .expect("file/process tails should support checked byte-width rebasing");
+        let process_fresh = check_source(
+            "incremental-sampling-process-tail.eng",
+            &process_changed,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&process_reused, &process_fresh, &process_changed);
+        assert_eq!(
+            process_reused.semantic_program.file_operations[0]
+                .operation_span
+                .start,
+            process_report.semantic_program.file_operations[0]
+                .operation_span
+                .start
+                + 1
+        );
+        assert_eq!(
+            process_reused.semantic_program.process_runs[0]
+                .binding_span
+                .start,
+            process_report.semantic_program.process_runs[0]
+                .binding_span
+                .start
+                + 1
+        );
+
+        let shifted_reused =
+            recheck_sampling_block_incrementally(&process_report, process_source, &process_shifted)
+                .expect("file/process tails should support checked line-count rebasing");
+        let shifted_fresh = check_source(
+            "incremental-sampling-process-tail.eng",
+            &process_shifted,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&shifted_reused, &shifted_fresh, &process_shifted);
+        assert_eq!(
+            shifted_reused.semantic_program.file_operations[0].line,
+            process_report.semantic_program.file_operations[0].line + 1
+        );
+        assert_eq!(
+            shifted_reused.semantic_program.process_runs[0].line,
+            process_report.semantic_program.process_runs[0].line + 1
+        );
+
+        let changed_process_tail =
+            process_changed.replacen("command \"cmd\"", "command \"tool\"", 1);
         assert!(
             recheck_sampling_block_incrementally(
                 &process_report,
+                process_source,
+                &changed_process_tail,
+            )
+            .is_none(),
+            "a changed process tail must use full analysis"
+        );
+        let mut stale_file_operation = process_report.clone();
+        stale_file_operation.semantic_program.file_operations[0]
+            .destination_span
+            .as_mut()
+            .expect("copy destination span")
+            .start += 1;
+        assert!(
+            recheck_sampling_block_incrementally(
+                &stale_file_operation,
                 process_source,
                 &process_changed,
             )
             .is_none(),
-            "unsupported source-ranged process tails must retain full analysis"
+            "stale file-operation spans must reject workflow-tail reuse"
         );
+        let mut stale_process = process_report.clone();
+        stale_process.semantic_program.process_runs[0]
+            .command_span
+            .as_mut()
+            .expect("process command span")
+            .start += 1;
         assert!(
-            recheck_sampling_block_incrementally(
-                &process_report,
-                process_source,
-                &process_shifted,
-            )
-            .is_none(),
-            "unsupported process tails must reject sampling line-count reuse"
+            recheck_sampling_block_incrementally(&stale_process, process_source, &process_changed,)
+                .is_none(),
+            "stale process spans must reject workflow-tail reuse"
         );
 
         let import_root = std::env::temp_dir().join(format!(

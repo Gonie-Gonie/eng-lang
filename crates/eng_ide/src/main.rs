@@ -5405,6 +5405,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "native_ide_reuses_changed_schema_block_analysis",
         "native_ide_reuses_changed_schema_policy_before_workflow_tail",
         "native_ide_reuses_changed_sampling_block_analysis",
+        "native_ide_reuses_sampling_blocks_before_file_process_tails",
         "native_ide_incremental_analysis_rejects_stale_or_different_context",
         "native_ide_signature_help_uses_compiler_analysis_and_utf16_positions",
     ] {
@@ -6484,6 +6485,93 @@ mod tests {
         assert_eq!(reused.semantic_program.sample_generations[0].count, 12);
         assert_eq!(reused.semantic_program.sample_generations[0].seed, Some(7));
         assert_eq!(reused.semantic_program.prints.len(), 1);
+    }
+
+    #[test]
+    fn native_ide_reuses_sampling_blocks_before_file_process_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let state = IdeState::default();
+        let path = Path::new("native_ide_sampling_side_effect_tail_cache.eng");
+        let documents = Vec::new();
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    value = uniform(1, 2)\n",
+            "}\n",
+            "copy file(\"input.txt\") to file(\"build/copied.txt\")\n",
+            "result = run command \"cmd\"\n",
+            "with {\n",
+            "    args = [\"/C\", \"echo\", \"ok\"]\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    value = uniform(1, 2)\n",
+            "}\n",
+            "copy file(\"input.txt\") to file(\"build/copied.txt\")\n",
+            "result = run command \"cmd\"\n",
+            "with {\n",
+            "    args = [\"/C\", \"echo\", \"ok\"]\n",
+            "}\n",
+        );
+        assert_eq!(initial_source.len() + 2, source.len());
+
+        let initial = ide_analysis_report(&state, path, initial_source, &documents)
+            .expect("initial sampling side-effect analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached sampling side-effect analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, path, source, &documents)
+            .expect("changed sampling side-effect analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed sampling side-effect analysis")
+                .validated_at,
+            validated_at,
+            "file/process tail reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.sample_generations[0].count, 12);
+        assert_eq!(reused.semantic_program.file_operations[0].line, 7);
+        assert_eq!(
+            reused.semantic_program.file_operations[0]
+                .destination_span
+                .expect("copy destination span")
+                .line,
+            7
+        );
+        assert_eq!(reused.semantic_program.process_runs[0].line, 8);
+        assert_eq!(
+            reused.semantic_program.process_runs[0]
+                .command_span
+                .expect("process command span")
+                .line,
+            8
+        );
     }
 
     #[test]

@@ -134,7 +134,10 @@ Editor
   function metadata. This includes unchanged native HTTP requests and
   downloads: their request binding, URL, and owner line metadata moves only
   after the old and new source slices match, and attached `with` options follow
-  the same checked tail. A strict document with one root schema can likewise reparse
+  the same checked tail. Unchanged `copy`, `move`, `delete`, `mkdir`, and
+  `run command` statements are handled similarly after their operation/path or
+  binding/command spans and owner lines pass the same consistency checks. A
+  strict document with one root schema can likewise reparse
   schema names, columns, types, units, defaults, constraints, missing policies,
   and shifted lines, rebuild column hover/type metadata, and recheck a following
   scalar suffix. When the schema name and complete column contract remain

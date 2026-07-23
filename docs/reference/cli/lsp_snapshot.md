@@ -800,7 +800,11 @@ Supported unchanged tails include native HTTP requests and downloads: request
 binding/URL spans and download URL/owner lines are validated against both
 sources and rebased with attached `with` and dependency metadata. Query/header
 values and download targets have no independent spans, so they remain eligible
-only under the byte-identical outside-line requirement. Invalid
+only under the byte-identical outside-line requirement. Unchanged native file
+operations and process runs are also eligible after their operation/source/
+destination/`to` or binding/`run`/`command`/operand spans, owner lines,
+operation-specific optional-span structure, and attached `with` metadata pass
+the same checks. Invalid
 returns, side effects, additional root functions, changed imports, changed tail
 text, contract changes before a workflow tail, stale ownership, and unsupported
 source-ranged tail families retain full analysis. A third changed-block path

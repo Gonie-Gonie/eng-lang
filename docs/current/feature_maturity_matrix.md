@@ -328,6 +328,10 @@ separate.
   URL/owner lines are verified and rebased together with their attached
   `with`/dependency metadata. Unspanned request options and download targets
   remain reusable only because every outside source line is byte-identical.
+  Unchanged native file operations and process runs are also supported after
+  checking operation/source/destination/`to` or binding/`run`/`command`/operand
+  spans, owner lines, operation-specific optional-span structure, and attached
+  `with` metadata.
   Invalid returns, side
   effects, additional root functions, changed imports, changed workflow-tail
   text, contract changes before a workflow tail, stale ownership, unsupported
