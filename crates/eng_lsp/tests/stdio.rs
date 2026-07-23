@@ -3281,6 +3281,136 @@ fn definition_stdin_follows_static_imports() {
 }
 
 #[test]
+fn definition_stdin_follows_bundled_class_declarations() {
+    fn request_definition(
+        server: &str,
+        source_path: &Path,
+        source: &str,
+        usage_line_text: &str,
+        usage_symbol: &str,
+    ) -> Value {
+        let line = source
+            .lines()
+            .position(|line| line.contains(usage_line_text))
+            .expect("usage line should exist");
+        let character = source
+            .lines()
+            .nth(line)
+            .expect("usage line should be readable")
+            .find(usage_symbol)
+            .expect("usage symbol should exist")
+            + 1;
+        let mut child = Command::new(server)
+            .arg("--definition-stdin")
+            .arg(source_path)
+            .arg(line.to_string())
+            .arg(character.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("eng-lsp definition-stdin should start");
+        child
+            .stdin
+            .take()
+            .expect("stdin should be piped")
+            .write_all(source.as_bytes())
+            .expect("source should be written to stdin");
+        let output = child
+            .wait_with_output()
+            .expect("definition-stdin should exit");
+        assert!(
+            output.status.success(),
+            "definition-stdin failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("definition stdout should be JSON")
+    }
+
+    let server = env!("CARGO_BIN_EXE_eng-lsp");
+    let source_path = repo_root()
+        .join("examples/official/19_class_object/main.eng")
+        .canonicalize()
+        .expect("class object example should exist");
+    let source = std::fs::read_to_string(&source_path).expect("source should be readable");
+    let module_path = repo_root()
+        .join("stdlib/eng/building.eng")
+        .canonicalize()
+        .expect("bundled building source should exist");
+    let module_uri = file_uri(&module_path);
+    let module_source =
+        std::fs::read_to_string(&module_path).expect("bundled building source should be readable");
+    let cases = [
+        (
+            "use eng.building",
+            "eng.building",
+            "# module: eng.building",
+            "eng.building",
+            false,
+        ),
+        (
+            "wall = Construction",
+            "Construction",
+            "class Construction",
+            "Construction",
+            false,
+        ),
+        (
+            "wall_u = wall.u_value",
+            "u_value",
+            "u_value: ThermalTransmittance",
+            "u_value",
+            false,
+        ),
+        (
+            "building_summary = building.summary",
+            "building.summary",
+            "method summary()",
+            "summary",
+            true,
+        ),
+    ];
+
+    for (usage_line, usage_symbol, definition_line_text, definition_label, use_last) in cases {
+        let definition =
+            request_definition(server, &source_path, &source, usage_line, usage_symbol);
+        let definition_line = if use_last {
+            module_source
+                .lines()
+                .enumerate()
+                .filter_map(|(line, text)| text.contains(definition_line_text).then_some(line))
+                .last()
+        } else {
+            module_source
+                .lines()
+                .position(|line| line.contains(definition_line_text))
+        }
+        .expect("bundled declaration line should exist");
+        let definition_character = module_source
+            .lines()
+            .nth(definition_line)
+            .expect("bundled declaration line should be readable")
+            .find(definition_label)
+            .expect("bundled declaration label should exist");
+
+        assert_eq!(definition["uri"], module_uri, "{usage_symbol}");
+        assert_eq!(
+            definition["range"]["start"]["line"], definition_line,
+            "{usage_symbol}"
+        );
+        assert_eq!(
+            definition["range"]["start"]["character"], definition_character,
+            "{usage_symbol}"
+        );
+        assert_eq!(
+            definition["range"]["end"]["character"],
+            definition_character + definition_label.len(),
+            "{usage_symbol}"
+        );
+    }
+}
+
+#[test]
 fn references_stdin_searches_workspace_by_static_import_identity() {
     let server = env!("CARGO_BIN_EXE_eng-lsp");
     let workspace_root = repo_root().join("build/editor-tests/workspace_references_cli");

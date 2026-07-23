@@ -9834,6 +9834,7 @@ function Invoke-IdePackage {
     New-Item -ItemType Directory -Force -Path (Join-Path $VsixExtensionRoot "bin") | Out-Null
     Copy-Item -Force $ReleaseEng (Join-Path $VsixExtensionRoot "bin\eng.exe")
     Copy-Item -Force $ReleaseLsp (Join-Path $VsixExtensionRoot "bin\eng-lsp.exe")
+    Copy-Item -Recurse -Force (Join-Path $RepoRoot "stdlib") (Join-Path $VsixExtensionRoot "stdlib")
     New-VsixManifest -Path (Join-Path $VsixStage "extension.vsixmanifest") -Version $Version
     $VsixZipPath = "$VsixPath.zip"
     Remove-Item -LiteralPath $VsixZipPath -Force -ErrorAction SilentlyContinue
@@ -10708,7 +10709,9 @@ function Invoke-PackageSmoke {
             "extension\themes\englang-dark-color-theme.json",
             "extension\themes\englang-light-color-theme.json",
             "extension\bin\eng.exe",
-            "extension\bin\eng-lsp.exe"
+            "extension\bin\eng-lsp.exe",
+            "extension\stdlib\eng\modules.toml",
+            "extension\stdlib\eng\building.eng"
         )) {
             if ($VsixEntryNames -notcontains $RequiredVsixEntry) {
                 throw "VS Code VSIX did not include $RequiredVsixEntry"

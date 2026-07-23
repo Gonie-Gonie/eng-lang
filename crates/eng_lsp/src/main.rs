@@ -7502,9 +7502,14 @@ fn definition_for_request(request: &Value, documents: &Documents) -> Option<Valu
     if let Some(target) = stdlib_module_definition_target(&symbol) {
         return Some(definition_location_json(&target));
     }
-    if let Some(hover) = hover_for_symbol(&snapshot.hovers, &symbol) {
+    if let Some(hover) = class_member_hover_for_definition(&snapshot.hovers, &symbol)
+        .or_else(|| hover_for_symbol(&snapshot.hovers, &symbol))
+    {
         let label = definition_label_for_hover_name(&hover.name);
-        if let Some(target) = definition_target_in_source(uri, &text, &label, hover.line)
+        if let Some(target) = (!hover.is_root_source())
+            .then(|| imported_hover_definition_target(&path, documents, hover, &label))
+            .flatten()
+            .or_else(|| definition_target_in_source(uri, &text, &label, hover.line))
             .or_else(|| imported_definition_target(&path, &text, documents, &label, hover.line))
         {
             return Some(definition_location_json(&target));
@@ -8978,6 +8983,26 @@ fn definition_label_for_hover_name(name: &str) -> String {
     label.strip_suffix("()").unwrap_or(label).to_owned()
 }
 
+fn class_member_hover_for_definition<'a>(
+    hovers: &'a [eng_lsp::LspHover],
+    symbol: &str,
+) -> Option<&'a eng_lsp::LspHover> {
+    let (receiver, member) = symbol.rsplit_once('.')?;
+    let object = hovers.iter().find(|hover| {
+        hover.is_root_source() && hover.kind == "class_object" && hover.name == receiver
+    })?;
+    let class_name = object
+        .quantity_kind
+        .strip_prefix("Object[")?
+        .strip_suffix(']')?;
+    let field_name = format!("{class_name}.{member}");
+    let method_name = format!("{field_name}()");
+    hovers.iter().find(|hover| {
+        matches!(hover.kind.as_str(), "class_field" | "class_method")
+            && (hover.name == field_name || hover.name == method_name)
+    })
+}
+
 fn definition_location_json(target: &DefinitionTarget) -> Value {
     json!({
         "uri": target.uri,
@@ -9331,6 +9356,55 @@ fn imported_definition_target_from_program(
     None
 }
 
+fn imported_hover_definition_target(
+    root_source_path: &Path,
+    documents: &Documents,
+    hover: &eng_lsp::LspHover,
+    label: &str,
+) -> Option<DefinitionTarget> {
+    let display_path = hover.source_path.as_deref()?;
+    for path in imported_source_path_candidates(root_source_path, display_path) {
+        let (uri, source) =
+            if let Some((uri, state)) = workspace_document_for_path(documents, &path) {
+                (uri.clone(), Cow::Borrowed(state.text.as_str()))
+            } else {
+                let Ok(source) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let path = path.canonicalize().unwrap_or(path);
+                (file_uri_from_path(&path), Cow::Owned(source))
+            };
+        if let Some(target) = definition_target_in_source(&uri, source.as_ref(), label, hover.line)
+        {
+            return Some(target);
+        }
+    }
+    None
+}
+
+fn imported_source_path_candidates(root_source_path: &Path, display_path: &str) -> Vec<PathBuf> {
+    let raw = Path::new(display_path);
+    let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
+    if raw.is_absolute() {
+        push_unique_path(&mut candidates, &mut seen, raw.to_path_buf());
+        return candidates;
+    }
+
+    if let Ok(relative) = raw.strip_prefix("stdlib") {
+        for root in stdlib_root_candidates() {
+            push_unique_path(&mut candidates, &mut seen, root.join(relative));
+        }
+    }
+    if let Some(parent) = root_source_path.parent() {
+        push_unique_path(&mut candidates, &mut seen, parent.join(raw));
+    }
+    if let Ok(current_dir) = std::env::current_dir() {
+        push_unique_path(&mut candidates, &mut seen, current_dir.join(raw));
+    }
+    candidates
+}
+
 fn stdlib_module_definition_target(symbol: &str) -> Option<DefinitionTarget> {
     if !symbol
         .strip_prefix("eng.")
@@ -9338,19 +9412,63 @@ fn stdlib_module_definition_target(symbol: &str) -> Option<DefinitionTarget> {
     {
         return None;
     }
-    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)?;
     let module_name = symbol.strip_prefix("eng.")?;
-    let module_path = repo_root
-        .join("stdlib")
-        .join("eng")
-        .join(format!("{module_name}.eng"));
-    if module_path.exists() {
-        return stdlib_module_file_definition_target(&module_path, symbol);
+    for stdlib_root in stdlib_root_candidates() {
+        let module_path = stdlib_root.join("eng").join(format!("{module_name}.eng"));
+        if module_path.exists() {
+            if let Some(target) = stdlib_module_file_definition_target(&module_path, symbol) {
+                return Some(target);
+            }
+        }
+        let registry_path = stdlib_root.join("eng").join("modules.toml");
+        if let Some(target) = stdlib_module_registry_definition_target(&registry_path, symbol) {
+            return Some(target);
+        }
     }
-    let registry_path = repo_root.join("stdlib").join("eng").join("modules.toml");
-    stdlib_module_registry_definition_target(&registry_path, symbol)
+    None
+}
+
+fn stdlib_root_candidates() -> Vec<PathBuf> {
+    let executable = std::env::current_exe().ok();
+    let current_dir = std::env::current_dir().ok();
+    let mut candidates =
+        stdlib_root_candidates_for_layout(executable.as_deref(), current_dir.as_deref());
+    let mut seen = candidates
+        .iter()
+        .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
+        .collect::<HashSet<_>>();
+    if let Some(repo_root) = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+    {
+        push_unique_path(&mut candidates, &mut seen, repo_root.join("stdlib"));
+    }
+    candidates
+}
+
+fn stdlib_root_candidates_for_layout(
+    executable: Option<&Path>,
+    current_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(executable_dir) = executable.and_then(Path::parent) {
+        push_unique_path(&mut candidates, &mut seen, executable_dir.join("stdlib"));
+        if let Some(extension_root) = executable_dir.parent() {
+            push_unique_path(&mut candidates, &mut seen, extension_root.join("stdlib"));
+        }
+    }
+    if let Some(current_dir) = current_dir {
+        push_unique_path(&mut candidates, &mut seen, current_dir.join("stdlib"));
+    }
+    candidates
+}
+
+fn push_unique_path(candidates: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>, path: PathBuf) {
+    let identity = path.canonicalize().unwrap_or_else(|_| path.clone());
+    if seen.insert(identity.clone()) {
+        candidates.push(identity);
+    }
 }
 
 fn stdlib_module_file_definition_target(
@@ -12775,6 +12893,19 @@ total = double_length(double_length(adjusted)) + shared_length
         assert_eq!(symbol_at_position(source, 0, 9).as_deref(), Some("Q_coil"));
         assert_eq!(symbol_at_position(source, 0, 2), None);
         assert_eq!(symbol_at_position("alpha  beta", 0, 6), None);
+    }
+
+    #[test]
+    fn stdlib_root_candidates_cover_portable_and_vsix_layouts() {
+        let portable_executable = Path::new("/opt/englang/eng-lsp");
+        let portable = stdlib_root_candidates_for_layout(Some(portable_executable), None);
+        assert!(portable.contains(&PathBuf::from("/opt/englang/stdlib")));
+
+        let vsix_executable = Path::new("/home/user/.vscode/extensions/englang/bin/eng-lsp");
+        let vsix = stdlib_root_candidates_for_layout(Some(vsix_executable), None);
+        assert!(vsix.contains(&PathBuf::from(
+            "/home/user/.vscode/extensions/englang/stdlib"
+        )));
     }
 
     #[test]

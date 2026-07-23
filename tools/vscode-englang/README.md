@@ -85,8 +85,10 @@ embedding compiler logic in JavaScript.
 - owner-aware `run_case` completion and highlighting for `scheduler`, `workers`,
   sequential/parallel policy values, and CaseRunResult runner/worker/lifecycle
   fields
-- compiler-backed go-to-definition for current-file and static-import symbols,
-  preferring every modified open EngLang buffer over disk
+- compiler-backed go-to-definition for current-file, static-import, and
+  source-backed standard-library symbols, preferring every modified open
+  EngLang buffer over disk and resolving bundled class members to their owning
+  declarations
 - safe current-file semantic rename plus unsaved-aware, static-import-aware
   workspace rename for importable declarations and verified references
 - compiler-backed same-symbol read/write highlighting in the current file, excluding
@@ -166,8 +168,9 @@ embedding compiler logic in JavaScript.
 4. Open the extracted folder or any EngLang project folder.
 5. Open a `.eng` file and run `EngLang: Check Current File`.
 
-The packaged VSIX contains the EngLang command-line and editor tooling, so no
-Rust setup is required for diagnostics or live editor checks. The default
+The packaged VSIX contains the EngLang command-line and editor tooling plus the
+source-visible standard library used by module and class definition navigation,
+so no Rust setup is required for diagnostics or live editor checks. The default
 diagnostics mode uses stable file checks. In Settings, switch EngLang diagnostics
 to live editor checks, or run `EngLang: Switch Diagnostics Mode...`, to update
 Problems while typing. In `settings.json`, set:
@@ -259,7 +262,8 @@ The extension is a local editor client for the bundled EngLang tooling. It keeps
 one `eng-lsp --stdio` process running, synchronizes every open EngLang document,
 and uses standard LSP requests for live Problems, hover, completion, document
 symbols, workspace symbols, folding, semantic tokens, same-symbol highlights,
-definition, formatting, static-import-aware references, semantic rename, and
+source-backed standard-library and static-import definition, formatting,
+static-import-aware references, semantic rename, and
 quick fixes. The extension-only `englang/snapshot` request carries review and
 decoration metadata over the same session. Short-lived compiler endpoints remain
 only as a compatibility fallback for an older or unavailable configured server.

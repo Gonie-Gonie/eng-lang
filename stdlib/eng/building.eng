@@ -1,3 +1,5 @@
+# module: eng.building
+
 class Construction {
     name: String
     u_value: ThermalTransmittance [W/m2/K]
