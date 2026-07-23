@@ -1,6 +1,7 @@
 use crate::ast::{AstItem, FastBinding};
 use crate::parser::ParsedProgram;
-use crate::semantic::SemanticProgram;
+use crate::quantities::parse_numeric_literal;
+use crate::semantic::{unit_compatible_with_quantity, SemanticProgram};
 use crate::{Diagnostic, SchemaColumn, SourceSpan};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -393,20 +394,12 @@ fn predicates_for_owner(
         .map(|predicate| {
             let mut info = parse_predicate(&predicate.expression, predicate.line);
             let Some(plan) = info.plan.clone() else {
-                diagnostics.push(
-                    Diagnostic::error(
-                        "E-TABLE-PREDICATE-UNSUPPORTED",
-                        predicate.line,
-                        &format!(
-                            "Filter predicate `{}` is not executable.",
-                            predicate.expression
-                        ),
-                        Some(
-                            "Use Bool columns or literals, `not`, parentheses, `and`/`or`, comparisons, or `is [not] none`.",
-                        ),
-                    )
-                    .with_source_span(predicate.span),
-                );
+                diagnostics.push(table_predicate_unsupported_diagnostic(
+                    predicate.line,
+                    predicate.span,
+                    &predicate.expression,
+                    None,
+                ));
                 return info;
             };
             for column in predicate_plan_columns(&plan) {
@@ -848,7 +841,10 @@ fn parse_table_predicate_plan_inner(expression: &str) -> Option<TablePredicatePl
     if let Some((index, operator)) = top_level_predicate_comparison(expression) {
         let column = simple_column(&expression[..index])?;
         let value = expression[index + operator.len()..].trim();
-        if value.is_empty() || top_level_predicate_comparison(value).is_some() {
+        if value.is_empty()
+            || top_level_predicate_comparison(value).is_some()
+            || !predicate_value_syntax_supported(value)
+        {
             return None;
         }
         return Some(TablePredicatePlan::Comparison {
@@ -1020,6 +1016,17 @@ struct PredicateValidationContext<'a> {
     diagnostics: &'a mut Vec<Diagnostic>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum PredicateValueKind {
+    Text,
+    Boolean,
+    Numeric { unit: Option<String> },
+    Argument { type_name: String, unit: String },
+    DateConstructor,
+    Binding { type_name: String },
+    Unsupported,
+}
+
 fn validate_predicate_type(
     plan: &TablePredicatePlan,
     status: &mut String,
@@ -1058,7 +1065,11 @@ fn validate_predicate_type(
                 *status = "type_mismatch".to_owned();
             }
         }
-        TablePredicatePlan::Comparison { column, value, .. } => {
+        TablePredicatePlan::Comparison {
+            column,
+            operator,
+            value,
+        } => {
             let Some(schema_column) = schema_column_for_source(
                 context.program,
                 context.transforms,
@@ -1070,26 +1081,42 @@ fn validate_predicate_type(
             let Some(value) = value.as_deref() else {
                 return;
             };
-            if schema_type_is_temporal(&schema_column.type_name) {
-                if predicate_value_is_obviously_non_temporal(value) {
-                    context.diagnostics.push(table_predicate_type_diagnostic(
+            let value_kind = predicate_value_kind(context.program, value);
+            let unsupported_binding = matches!(
+                &value_kind,
+                PredicateValueKind::Binding { type_name }
+                    if !schema_type_is_temporal(&schema_column.type_name)
+                        || type_name != "Date"
+            );
+            if matches!(&value_kind, PredicateValueKind::Unsupported) || unsupported_binding {
+                let reason = match &value_kind {
+                    PredicateValueKind::Binding { type_name } => Some(format!(
+                        "binding `{}` has type `{type_name}`; use a literal or `args.<name>` value here",
+                        value.trim()
+                    )),
+                    _ => Some(format!("value `{}` is not executable", value.trim())),
+                };
+                context
+                    .diagnostics
+                    .push(table_predicate_unsupported_diagnostic(
                         context.line,
                         context.expression_span,
                         context.expression,
-                        column,
-                        &schema_column.type_name,
-                        "Date/DateTime literal such as date(year, month, day) or an ISO timestamp string",
+                        reason.as_deref(),
                     ));
-                    *status = "type_mismatch".to_owned();
-                }
-            } else if predicate_value_is_date_constructor(value) {
+                *status = "unsupported".to_owned();
+                return;
+            }
+            let expected =
+                predicate_value_expected_type(schema_column, operator, value, &value_kind);
+            if let Some(expected) = expected {
                 context.diagnostics.push(table_predicate_type_diagnostic(
                     context.line,
                     context.expression_span,
                     context.expression,
                     column,
                     &schema_column.type_name,
-                    "non-date value",
+                    &expected,
                 ));
                 *status = "type_mismatch".to_owned();
             }
@@ -1098,12 +1125,135 @@ fn validate_predicate_type(
     }
 }
 
+fn predicate_value_syntax_supported(value: &str) -> bool {
+    let value = value.trim();
+    serde_json::from_str::<String>(value).is_ok()
+        || parse_numeric_literal(value).is_some_and(|(number, _)| number.is_finite())
+        || matches!(value.to_ascii_lowercase().as_str(), "true" | "false")
+        || args_value_name(value).is_some()
+        || predicate_value_is_date_constructor(value)
+        || simple_column(value).is_some()
+}
+
+fn predicate_value_kind(program: &SemanticProgram, value: &str) -> PredicateValueKind {
+    let value = value.trim();
+    if serde_json::from_str::<String>(value).is_ok() {
+        return PredicateValueKind::Text;
+    }
+    if matches!(value.to_ascii_lowercase().as_str(), "true" | "false") {
+        return PredicateValueKind::Boolean;
+    }
+    if let Some((number, unit)) = parse_numeric_literal(value) {
+        return if number.is_finite() {
+            PredicateValueKind::Numeric { unit }
+        } else {
+            PredicateValueKind::Unsupported
+        };
+    }
+    if let Some(name) = args_value_name(value) {
+        return program
+            .arg_values
+            .iter()
+            .find(|argument| argument.name == name)
+            .map(|argument| PredicateValueKind::Argument {
+                type_name: argument.type_name.clone(),
+                unit: argument.display_unit.clone(),
+            })
+            .unwrap_or(PredicateValueKind::Unsupported);
+    }
+    if predicate_value_is_date_constructor(value) {
+        return if program
+            .functions
+            .iter()
+            .any(|function| function.name == "date")
+        {
+            PredicateValueKind::Unsupported
+        } else {
+            PredicateValueKind::DateConstructor
+        };
+    }
+    if let Some(name) = simple_column(value) {
+        return program
+            .typed_bindings
+            .iter()
+            .rev()
+            .find(|binding| binding.is_top_level && binding.name == name)
+            .map(|binding| PredicateValueKind::Binding {
+                type_name: binding.semantic_type.quantity_kind.clone(),
+            })
+            .unwrap_or(PredicateValueKind::Unsupported);
+    }
+    PredicateValueKind::Unsupported
+}
+
+fn predicate_value_expected_type(
+    column: &SchemaColumn,
+    operator: &str,
+    value: &str,
+    value_kind: &PredicateValueKind,
+) -> Option<String> {
+    if column.type_name == "Bool" {
+        if !matches!(operator, "==" | "!=") {
+            return Some("Boolean equality comparison using `==` or `!=`".to_owned());
+        }
+        let compatible = matches!(value_kind, PredicateValueKind::Boolean)
+            || matches!(
+                value_kind,
+                PredicateValueKind::Argument { type_name, .. } if type_name == "Bool"
+            );
+        return (!compatible).then(|| "Bool literal or Bool Args value".to_owned());
+    }
+    if column.type_name == "String" {
+        let compatible = matches!(value_kind, PredicateValueKind::Text)
+            || matches!(
+                value_kind,
+                PredicateValueKind::Argument { type_name, .. } if type_name == "String"
+            );
+        return (!compatible).then(|| "quoted string literal or String Args value".to_owned());
+    }
+    if schema_type_is_temporal(&column.type_name) {
+        let compatible = match value_kind {
+            PredicateValueKind::Text => !predicate_value_is_obviously_non_temporal(value),
+            PredicateValueKind::DateConstructor => true,
+            PredicateValueKind::Argument { type_name, .. } => schema_type_is_temporal(type_name),
+            PredicateValueKind::Binding { type_name } => type_name == "Date",
+            _ => false,
+        };
+        return (!compatible).then(|| {
+            "Date/DateTime literal, `date(year, month, day)`, native Date binding, or temporal Args value".to_owned()
+        });
+    }
+
+    let compatible = match value_kind {
+        PredicateValueKind::Numeric { unit } => unit
+            .as_deref()
+            .is_none_or(|unit| unit_compatible_with_quantity(&column.type_name, unit)),
+        PredicateValueKind::Argument { type_name, unit } => {
+            type_name == &column.type_name
+                || unit != "unknown" && unit_compatible_with_quantity(&column.type_name, unit)
+        }
+        _ => false,
+    };
+    (!compatible).then(|| "finite numeric literal or quantity-compatible Args value".to_owned())
+}
+
+fn args_value_name(value: &str) -> Option<&str> {
+    let name = value.trim().strip_prefix("args.")?;
+    is_identifier(name).then_some(name)
+}
+
 fn schema_type_is_temporal(type_name: &str) -> bool {
     matches!(type_name, "Date" | "DateTime")
 }
 
 fn predicate_value_is_date_constructor(value: &str) -> bool {
-    value.trim().starts_with("date(")
+    let value = value.trim();
+    let Some(arguments) = value.strip_prefix("date") else {
+        return false;
+    };
+    let arguments = arguments.trim_start();
+    arguments.starts_with('(')
+        && matching_outer_predicate_parenthesis_end(arguments) == Some(arguments.len())
 }
 
 fn predicate_value_is_obviously_non_temporal(value: &str) -> bool {
@@ -1175,6 +1325,27 @@ fn table_predicate_type_diagnostic(
             "Filter predicate `{expression}` compares column `{column}` of type `{type_name}` with an incompatible value."
         ),
         Some(&format!("Use a {expected} for this table predicate.")),
+    )
+    .with_source_span(source_span)
+}
+
+fn table_predicate_unsupported_diagnostic(
+    line: usize,
+    source_span: SourceSpan,
+    expression: &str,
+    reason: Option<&str>,
+) -> Diagnostic {
+    let message = reason.map_or_else(
+        || format!("Filter predicate `{expression}` is not executable."),
+        |reason| format!("Filter predicate `{expression}` is not executable: {reason}."),
+    );
+    Diagnostic::error(
+        "E-TABLE-PREDICATE-UNSUPPORTED",
+        line,
+        &message,
+        Some(
+            "Use Bool columns or literals, `not`, parentheses, `and`/`or`, typed comparisons, or `is [not] none`.",
+        ),
     )
     .with_source_span(source_span)
 }

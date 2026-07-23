@@ -1041,8 +1041,12 @@ metadata is the projection of a compiler-owned executable plan; nested
 parentheses, `not`, Boolean columns, and `and`/`or` execute from that plan rather
 than being reparsed independently by the runtime. Unsupported conditions fail
 checking with `E-TABLE-PREDICATE-UNSUPPORTED` and do not appear as
-`metadata_only` runtime predicates. General table derived-value execution and
-fill transforms remain planned.
+`metadata_only` runtime predicates. Comparison values are checked against the
+schema before execution. Predicate evidence keeps the source operand and its
+resolved Args, literal, numeric, or Date value; numeric comparisons use
+canonical-unit values, Bool comparisons use Bool equality, missing cells
+require explicit `is [not] none`, and invalid temporal cells cannot match.
+General table derived-value execution and fill transforms remain planned.
 
 ## Manual Checks
 

@@ -58,8 +58,9 @@ workflow, and covered by the breaking-change policy.
   provenance, `typed_payload.table_diagnostics[]` summaries for promoted data,
   `typed_payload.table_selections[]` records for deterministic promoted-table row
   selection, `typed_payload.table_transforms[]` records for filter/select/derive/sort/require_one/join
-  row counts, compiler-planned nested Boolean/Date/DateTime predicate execution,
-  selected columns, derived columns, sort keys, predicate evidence, join key
+  row counts, compiler-planned nested predicate execution with schema-typed
+  operands, canonical-unit numeric comparison, null-safe Bool/Date/DateTime
+  behavior, selected columns, derived columns, sort keys, predicate evidence, join key
   pair counts, and row-level diagnostics,
   `typed_payload.timeseries_coverage[]` records for DateTime-indexed
   promoted-table coverage, native `method = interpolate` fill outputs plus

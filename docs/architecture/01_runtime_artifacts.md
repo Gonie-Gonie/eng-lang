@@ -508,7 +508,10 @@ schema-aware filter/select/derive/sort/require_one/join evidence, including row
 counts, predicates, join keys, row diagnostics, status, and reason. Filter rows
 are selected by the compiler-owned predicate plan used during checking; the
 runtime does not maintain a second string parser or accept metadata-only
-conditions.
+conditions. Predicate operands are typed against the source schema before
+execution. Runtime comparisons normalize compatible numeric units, resolve
+Args and native Date values, treat missing cells as false for ordinary
+comparisons, and exclude invalid Date/DateTime cells.
 
 `review.json` is produced by `eng check --review` and by saved `eng run`
 artifacts. The `plot_manifest` section declares the runtime plot manifest

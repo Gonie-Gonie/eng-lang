@@ -6981,7 +6981,8 @@ fn runtime_table_transform_predicates(
                 resolved_value: predicate
                     .value
                     .as_deref()
-                    .and_then(|value| resolve_table_selection_value(value, report)),
+                    .and_then(|value| resolve_table_predicate_value(value, report))
+                    .map(|value| value.text),
                 matched_count,
                 status: predicate.status.clone(),
                 line: predicate.line,
@@ -7069,7 +7070,8 @@ fn table_row_predicate_expected_value(
         _ => predicate
             .value
             .as_deref()
-            .and_then(|value| resolve_table_selection_value(value, report))
+            .and_then(|value| resolve_table_predicate_value(value, report))
+            .map(|value| value.text)
             .or_else(|| predicate.value.clone()),
     }
 }
@@ -7352,8 +7354,9 @@ fn table_transform_predicate_plan_matches(
                     let Some(value) = value.as_deref() else {
                         return false;
                     };
-                    let expected = resolve_table_selection_value(value, report)
-                        .unwrap_or_else(|| strip_selection_quotes(value));
+                    let Some(expected) = resolve_table_predicate_value(value, report) else {
+                        return false;
+                    };
                     table_transform_compare_value(table, column, &actual, &expected, operator)
                 }
             }
@@ -7375,39 +7378,141 @@ fn table_transform_bool_value(value: &str) -> Option<bool> {
     }
 }
 
+struct ResolvedTablePredicateValue {
+    text: String,
+    unit: Option<String>,
+}
+
+fn resolve_table_predicate_value(
+    value: &str,
+    report: &CheckReport,
+) -> Option<ResolvedTablePredicateValue> {
+    let value = value.trim();
+    if let Some(name) = value.strip_prefix("args.") {
+        let argument = report
+            .semantic_program
+            .arg_values
+            .iter()
+            .find(|argument| argument.name == name.trim())?;
+        let unit = is_numeric_schema_type(&argument.type_name)
+            .then(|| argument.display_unit.clone())
+            .filter(|unit| !unit.trim().is_empty() && unit != "unknown");
+        return Some(ResolvedTablePredicateValue {
+            text: strip_selection_quotes(&argument.value),
+            unit,
+        });
+    }
+    if let Some((number, unit)) = eng_compiler::parse_numeric_literal(value) {
+        return number.is_finite().then(|| ResolvedTablePredicateValue {
+            text: number.to_string(),
+            unit,
+        });
+    }
+    if let Ok(text) = serde_json::from_str::<String>(value) {
+        return Some(ResolvedTablePredicateValue { text, unit: None });
+    }
+    if matches!(value.to_ascii_lowercase().as_str(), "true" | "false") {
+        return Some(ResolvedTablePredicateValue {
+            text: value.to_ascii_lowercase(),
+            unit: None,
+        });
+    }
+    resolve_table_selection_value(value, report)
+        .map(|text| ResolvedTablePredicateValue { text, unit: None })
+}
+
 fn table_transform_compare_value(
     table: &RuntimeTable,
     column: &str,
     actual: &str,
+    expected: &ResolvedTablePredicateValue,
+    operator: &str,
+) -> bool {
+    if selection_value_is_none(actual) {
+        return false;
+    }
+    let Some(column_info) = table.columns.iter().find(|item| item.name == column) else {
+        return false;
+    };
+    if matches!(column_info.type_name.as_str(), "Date" | "DateTime") {
+        return table_transform_temporal_compare(
+            &column_info.type_name,
+            actual,
+            &expected.text,
+            operator,
+        );
+    }
+    if column_info.type_name == "Bool" {
+        let Some(actual) = table_transform_bool_value(actual) else {
+            return false;
+        };
+        let Some(expected) = table_transform_bool_value(&expected.text) else {
+            return false;
+        };
+        return match operator {
+            "==" => actual == expected,
+            "!=" => actual != expected,
+            _ => false,
+        };
+    }
+    if is_numeric_schema_type(&column_info.type_name) {
+        let Some(actual) = table_transform_numeric_value(column_info, actual, None) else {
+            return false;
+        };
+        let Some(expected) =
+            table_transform_numeric_value(column_info, &expected.text, expected.unit.as_deref())
+        else {
+            return false;
+        };
+        return actual
+            .partial_cmp(&expected)
+            .is_some_and(|ordering| table_transform_ordering_matches(ordering, operator));
+    }
+    table_transform_ordering_matches(actual.trim().cmp(expected.text.trim()), operator)
+}
+
+fn table_transform_numeric_value(
+    column: &RuntimeColumn,
+    value: &str,
+    source_unit: Option<&str>,
+) -> Option<f64> {
+    let value = value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())?;
+    let Some(canonical_unit) = column.canonical_unit.as_deref() else {
+        return source_unit
+            .is_none_or(|unit| {
+                column
+                    .unit
+                    .as_deref()
+                    .is_some_and(|column_unit| normalize_unit(column_unit) == normalize_unit(unit))
+            })
+            .then_some(value);
+    };
+    convert_to_canonical_unit(
+        value,
+        source_unit.or(column.unit.as_deref()),
+        canonical_unit,
+        &column.type_name,
+    )
+    .ok()
+}
+
+fn table_transform_temporal_compare(
+    type_name: &str,
+    actual: &str,
     expected: &str,
     operator: &str,
 ) -> bool {
-    if table_column_is_temporal(table, column) {
-        return table_transform_temporal_compare(actual, expected, operator);
-    }
-    match operator {
-        "==" => actual.trim() == expected.trim(),
-        "!=" => actual.trim() != expected.trim(),
-        "<=" => !table_transform_value_after(actual, expected),
-        ">=" => !table_transform_value_before(actual, expected),
-        "<" => table_transform_value_before(actual, expected),
-        ">" => table_transform_value_after(actual, expected),
-        _ => false,
-    }
-}
-
-fn table_column_is_temporal(table: &RuntimeTable, column_name: &str) -> bool {
-    table
-        .columns
-        .iter()
-        .find(|column| column.name == column_name)
-        .is_some_and(|column| matches!(column.type_name.as_str(), "Date" | "DateTime"))
-}
-
-fn table_transform_temporal_compare(actual: &str, expected: &str, operator: &str) -> bool {
-    let Some(ordering) = table_temporal_ordering(actual, expected) else {
+    let Some(ordering) = table_temporal_ordering(type_name, actual, expected) else {
         return false;
     };
+    table_transform_ordering_matches(ordering, operator)
+}
+
+fn table_transform_ordering_matches(ordering: Ordering, operator: &str) -> bool {
     match operator {
         "==" => ordering == Ordering::Equal,
         "!=" => ordering != Ordering::Equal,
@@ -7419,40 +7524,27 @@ fn table_transform_temporal_compare(actual: &str, expected: &str, operator: &str
     }
 }
 
-fn table_temporal_ordering(actual: &str, expected: &str) -> Option<Ordering> {
-    if let (Some(actual), Some(expected)) = (
-        parse_utc_timestamp_seconds(actual.trim()),
-        parse_utc_timestamp_seconds(expected.trim()),
-    ) {
+fn table_temporal_ordering(type_name: &str, actual: &str, expected: &str) -> Option<Ordering> {
+    let actual = actual.trim();
+    let expected = expected.trim();
+    let (actual_timestamp, actual_date) = match type_name {
+        "Date" => (None, runtime_date_value(actual)?),
+        "DateTime" => (
+            Some(parse_utc_timestamp_seconds(actual)?),
+            table_selection_date_prefix(actual)?,
+        ),
+        _ => return None,
+    };
+    let expected_timestamp = parse_utc_timestamp_seconds(expected);
+    let expected_date = if expected_timestamp.is_some() {
+        table_selection_date_prefix(expected)?
+    } else {
+        runtime_date_value(expected)?
+    };
+    if let (Some(actual), Some(expected)) = (actual_timestamp, expected_timestamp) {
         return Some(actual.cmp(&expected));
     }
-    match (
-        table_selection_date_prefix(actual),
-        table_selection_date_prefix(expected),
-    ) {
-        (Some(actual), Some(expected)) => Some(actual.cmp(expected)),
-        _ => None,
-    }
-}
-
-fn table_transform_value_after(actual: &str, expected: &str) -> bool {
-    match (
-        actual.trim().parse::<f64>().ok(),
-        expected.trim().parse::<f64>().ok(),
-    ) {
-        (Some(actual), Some(expected)) => actual > expected,
-        _ => table_selection_value_after(actual, expected),
-    }
-}
-
-fn table_transform_value_before(actual: &str, expected: &str) -> bool {
-    match (
-        actual.trim().parse::<f64>().ok(),
-        expected.trim().parse::<f64>().ok(),
-    ) {
-        (Some(actual), Some(expected)) => actual < expected,
-        _ => table_selection_value_before(actual, expected),
-    }
+    Some(actual_date.cmp(expected_date))
 }
 
 fn one_based_rows(rows: &[usize]) -> Vec<usize> {
@@ -23432,18 +23524,18 @@ fn runtime_temporal_cell_is_valid(type_name: &str, value: &str) -> bool {
     if type_name == "DateTime" {
         return parse_utc_timestamp_seconds(value).is_some();
     }
+    runtime_date_value(value).is_some()
+}
+
+fn runtime_date_value(value: &str) -> Option<&str> {
+    let value = value.trim();
     let mut parts = value.split('-');
-    let Some(year) = parts.next().and_then(|part| part.parse::<i64>().ok()) else {
-        return false;
-    };
-    let Some(month) = parts.next().and_then(|part| part.parse::<i64>().ok()) else {
-        return false;
-    };
-    let Some(day) = parts.next().and_then(|part| part.parse::<i64>().ok()) else {
-        return false;
-    };
-    parts.next().is_none()
-        && format_gregorian_date(year, month, day).is_ok_and(|formatted| formatted == value)
+    let year = parts.next()?.parse::<i64>().ok()?;
+    let month = parts.next()?.parse::<i64>().ok()?;
+    let day = parts.next()?.parse::<i64>().ok()?;
+    (parts.next().is_none()
+        && format_gregorian_date(year, month, day).is_ok_and(|formatted| formatted == value))
+    .then_some(value)
 }
 
 fn time_series_quantity(quantity_kind: &str) -> Option<(String, String)> {
@@ -28743,6 +28835,128 @@ with {
                 && failure.column == "timestamp"
                 && failure.message.contains("DateTime")
         }));
+    }
+
+    #[test]
+    fn compares_table_predicates_by_schema_type_unit_and_null_semantics() {
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repo root");
+        let source_dir = repo_root
+            .join("build")
+            .join("runtime-data-typed-table-predicates");
+        let _ = std::fs::remove_dir_all(&source_dir);
+        std::fs::create_dir_all(source_dir.join("data")).expect("source data dir");
+        std::fs::write(
+            source_dir.join("data").join("rows.csv"),
+            concat!(
+                "id,rank,score,active,power,day,timestamp\n",
+                "ten,1,10,TRUE,1,2024-02-29,2024-02-29T12:00:00Z\n",
+                "missing,2,,false,0,2024-03-01,2024-03-01T12:00:00Z\n",
+                "other,3,2,false,2,2024-02-28,2024-02-28T12:00:00Z\n",
+                "invalid,4,1,false,3,2024-02-30,2024-02-30T12:00:00Z\n",
+            ),
+        )
+        .expect("typed predicate rows csv");
+        let source_path = source_dir.join("main.eng");
+        let source = concat!(
+            "schema TypedRow {\n",
+            "    id: String\n",
+            "    rank: Int\n",
+            "    score: DimensionlessNumber [1]\n",
+            "    active: Bool\n",
+            "    power: HeatRate [kW]\n",
+            "    day: Date\n",
+            "    timestamp: DateTime\n",
+            "}\n\n",
+            "args {\n",
+            "    rows_path: CsvFile = file(\"data/rows.csv\")\n",
+            "    wanted_rank: Int = 1\n",
+            "    threshold: DimensionlessNumber [1] = 10\n",
+            "}\n\n",
+            "deadline = date(2024, 2, 29)\n",
+            "rows = promote csv args.rows_path as TypedRow\n",
+            "numeric_equal = filter rows\n",
+            "where {\n",
+            "    score == 10.0\n",
+            "}\n",
+            "argument_equal = filter rows\n",
+            "where {\n",
+            "    score == args.threshold\n",
+            "}\n",
+            "primitive_argument_equal = filter rows\n",
+            "where {\n",
+            "    rank == args.wanted_rank\n",
+            "}\n",
+            "non_positive = filter rows\n",
+            "where {\n",
+            "    score <= 0\n",
+            "}\n",
+            "active_rows = filter rows\n",
+            "where {\n",
+            "    active == TRUE\n",
+            "}\n",
+            "converted_power = filter rows\n",
+            "where {\n",
+            "    power == 1000 W\n",
+            "}\n",
+            "deadline_rows = filter rows\n",
+            "where {\n",
+            "    day == deadline\n",
+            "}\n",
+            "valid_days = filter rows\n",
+            "where {\n",
+            "    day <= date(2024, 3, 1)\n",
+            "}\n",
+            "valid_timestamps = filter rows\n",
+            "where {\n",
+            "    timestamp < \"2024-03-02T00:00:00Z\"\n",
+            "}\n",
+        );
+        let report = check_source(&source_path, source, &CheckOptions::default());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let runtime = materialize_runtime_data(&report, source);
+
+        for binding in [
+            "numeric_equal",
+            "argument_equal",
+            "primitive_argument_equal",
+            "active_rows",
+            "converted_power",
+            "deadline_rows",
+        ] {
+            let transform = runtime
+                .table_transforms
+                .iter()
+                .find(|transform| transform.binding == binding)
+                .unwrap_or_else(|| panic!("missing {binding} transform"));
+            assert_eq!(transform.matched_row_indices, vec![1], "{binding}");
+            assert_eq!(transform.output_row_count, 1, "{binding}");
+        }
+        let non_positive = runtime
+            .table_transforms
+            .iter()
+            .find(|transform| transform.binding == "non_positive")
+            .expect("non-positive transform");
+        assert!(non_positive.matched_row_indices.is_empty());
+        assert_eq!(non_positive.output_row_count, 0);
+        assert_eq!(non_positive.row_diagnostics[1].status, "excluded");
+        assert_eq!(
+            non_positive.row_diagnostics[1].predicates[0]
+                .actual
+                .as_deref(),
+            Some("")
+        );
+        for binding in ["valid_days", "valid_timestamps"] {
+            let transform = runtime
+                .table_transforms
+                .iter()
+                .find(|transform| transform.binding == binding)
+                .unwrap_or_else(|| panic!("missing {binding} transform"));
+            assert_eq!(transform.matched_row_indices, vec![1, 2, 3], "{binding}");
+            assert_eq!(transform.output_row_count, 3, "{binding}");
+        }
     }
 
     #[test]

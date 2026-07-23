@@ -520,8 +520,8 @@ separate.
   core, not core language identity.
 - Evidence: official side-effect examples, process artifacts, output manifests,
   `typed_payload.table_diagnostics[]`, `typed_payload.table_selections[]`,
-  `typed_payload.table_transforms[]` with Date/DateTime predicate comparison
-  evidence and row diagnostics,
+  `typed_payload.table_transforms[]` with schema-typed, canonical-unit,
+  null-safe predicate comparison evidence and row diagnostics,
   `review_document.table_transforms[]`,
   `typed_payload.config_promotions[]`,
   `typed_payload.timeseries_coverage[]`, `typed_payload.timeseries_quality[]`, `typed_payload.expectation_suites[]`, `typed_payload.quality_results[]`, `report_spec.quality_report`, HTML Quality Report tables, IDE Quality inspector payloads, `typed_payload.time_alignments[]`, `typed_payload.sample_tables[]`,

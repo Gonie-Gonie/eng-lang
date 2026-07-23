@@ -511,14 +511,25 @@ promoted table schema, rejects direct use of a non-Bool column with
 `E-TABLE-PREDICATE-TYPE`, and validates join keys against both promoted table
 schemas. A condition outside the executable grammar reports
 `E-TABLE-PREDICATE-UNSUPPORTED` on the full condition instead of becoming a
-metadata-only predicate that silently excludes every row. Date/DateTime
-predicates compare ISO timestamp strings by UTC instant when both sides include
-time zones, and compare date-only values by their `YYYY-MM-DD` prefix, including
-values produced by a direct or bound `date(year, month, day)` value. Promoted
-CSV `Bool` cells are normalized from `true`/`false`; `Date` and `DateTime` cells
-retain ISO text and are checked against Gregorian calendar rules. Invalid cells
-are listed in runtime table parse diagnostics. The compiler records the
-transform contract in `review_document.table_transforms[]`.
+metadata-only predicate that silently excludes every row. Comparison operands
+are schema-checked: String columns accept quoted strings or String Args, Bool
+columns accept Bool literals or Bool Args with `==`/`!=`, numeric columns accept
+finite literals or quantity-compatible Args, and temporal columns accept ISO
+values, temporal Args, or a direct/bound `date(year, month, day)` value. An
+unresolved binding or unsupported value expression is rejected instead of
+being compared as source text.
+
+Numeric predicates compare canonical values, so compatible units such as
+`1 kW` and `1000 W` are equal. A missing cell never satisfies an ordinary
+comparison, including `!=`, `<`, `<=`, `>`, or `>=`; use `is none` or
+`is not none` when missingness is part of the condition. Date/DateTime
+predicates compare valid ISO timestamp values by UTC instant when both sides
+include time zones, and compare a valid date-only operand by `YYYY-MM-DD`.
+Promoted CSV `Bool` cells are normalized from `true`/`false`; `Date` and
+`DateTime` cells retain ISO text and are checked against Gregorian calendar
+rules. Invalid cells are listed in runtime table parse diagnostics and cannot
+match a temporal comparison. The compiler records the transform contract in
+`review_document.table_transforms[]`.
 Runtime artifacts record row counts, selected columns, derived columns, sort
 keys, predicate evidence, join key pair counts, and row diagnostics in
 `typed_payload.table_transforms[]`.

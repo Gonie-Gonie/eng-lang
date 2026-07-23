@@ -147,7 +147,10 @@ syntax:
   access. Focused compiler/runtime tests additionally require one shared
   executable predicate plan for parentheses, `not`, Boolean columns, and
   `and`/`or`; reject unsupported conditions on their exact source span; and
-  preserve Bool/Date/DateTime CSV cells without numeric coercion.
+  preserve Bool/Date/DateTime CSV cells without numeric coercion. Typed
+  comparison regressions cover unresolved values, incompatible types/units,
+  Bool equality, numeric equality, quantity-unit conversion, missing-cell
+  exclusion, bound Date values, and invalid temporal-cell exclusion.
 - Focused `native_date` compiler/runtime/LSP tests cover Gregorian leap
   rules, fast/explicit/`const`/alias typing, Args override validation,
   ISO print and artifact values, object-store links, shadowing, and exact UTF-16

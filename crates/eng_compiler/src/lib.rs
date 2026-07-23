@@ -29499,6 +29499,119 @@ schema SensorData {
     }
 
     #[test]
+    fn rejects_incompatible_or_unresolved_table_predicate_values() {
+        let root = env::temp_dir().join(format!(
+            "englang-table-predicate-value-types-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("data")).expect("data dir");
+        fs::write(
+            root.join("data").join("rows.csv"),
+            "region,score,active,power\ndemo,10,true,1\n",
+        )
+        .expect("predicate rows csv");
+        let source_path = root.join("main.eng");
+        fs::write(
+            &source_path,
+            concat!(
+                "schema TypedRow {\n",
+                "    region: String\n",
+                "    score: DimensionlessNumber [1]\n",
+                "    active: Bool\n",
+                "    power: HeatRate [kW]\n",
+                "}\n\n",
+                "args {\n",
+                "    rows_path: CsvFile = file(\"data/rows.csv\")\n",
+                "}\n\n",
+                "threshold = 10\n",
+                "rows = promote csv args.rows_path as TypedRow\n",
+                "bad_function = filter rows\n",
+                "where {\n",
+                "    region == contains(region, \"demo\")\n",
+                "}\n",
+                "bad_binding = filter rows\n",
+                "where {\n",
+                "    score == threshold\n",
+                "}\n",
+                "bad_numeric = filter rows\n",
+                "where {\n",
+                "    score == \"high\"\n",
+                "}\n",
+                "bad_bool_order = filter rows\n",
+                "where {\n",
+                "    active < true\n",
+                "}\n",
+                "bad_unit = filter rows\n",
+                "where {\n",
+                "    power == 10 m\n",
+                "}\n",
+                "bad_string = filter rows\n",
+                "where {\n",
+                "    region == 10\n",
+                "}\n",
+            ),
+        )
+        .expect("predicate source");
+
+        let report = check_file(&source_path, &CheckOptions::default()).expect("check file");
+        assert!(report.has_errors());
+        assert_eq!(
+            report
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.code == "E-TABLE-PREDICATE-UNSUPPORTED")
+                .count(),
+            2
+        );
+        assert_eq!(
+            report
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.code == "E-TABLE-PREDICATE-TYPE")
+                .count(),
+            4
+        );
+
+        let source = fs::read_to_string(&source_path).expect("predicate source text");
+        for expected in [
+            "region == contains(region, \"demo\")",
+            "score == threshold",
+            "score == \"high\"",
+            "active < true",
+            "power == 10 m",
+            "region == 10",
+        ] {
+            assert!(
+                report.diagnostics.iter().any(|diagnostic| {
+                    diagnostic
+                        .source_span
+                        .is_some_and(|span| source.get(span.start..span.end) == Some(expected))
+                }),
+                "missing exact diagnostic span for {expected}: {:?}",
+                report.diagnostics
+            );
+        }
+        for (binding, status) in [
+            ("bad_function", "unsupported"),
+            ("bad_binding", "unsupported"),
+            ("bad_numeric", "type_mismatch"),
+            ("bad_bool_order", "type_mismatch"),
+            ("bad_unit", "type_mismatch"),
+            ("bad_string", "type_mismatch"),
+        ] {
+            let predicate = report
+                .semantic_program
+                .table_transforms
+                .iter()
+                .find(|transform| transform.binding == binding)
+                .and_then(|transform| transform.predicates.first())
+                .unwrap_or_else(|| panic!("missing {binding} predicate"));
+            assert_eq!(predicate.status, status, "{binding}");
+        }
+    }
+
+    #[test]
     fn records_table_select_columns_transform() {
         let root = env::temp_dir().join(format!("englang-table-select-ok-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
