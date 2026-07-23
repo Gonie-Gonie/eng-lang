@@ -822,7 +822,13 @@ operations and process runs are also eligible after their operation/source/
   typed/hover/type records must match the previous report before records from
   the new source positions are accepted. Changed class/object text or stale
   spans and derived values retain full analysis. Import-owned class/object
-  records also retain full analysis. Invalid returns, side effects, additional
+  records also retain full analysis. Native root domain tails are likewise
+  reconstructed from parser-owned declarations. Complete names, generic
+  parameters, package/version values, across/through variables, normalized
+  units/dimensions, conservation records, spans, lines, and statuses must match
+  the previous report before new-position records pass domain contract
+  validation. Changed, stale, or import-owned domain records retain full
+  analysis. Invalid returns, side effects, additional
   root functions, changed imports, changed tail
 text, contract changes before a workflow tail, stale ownership, and unsupported
 source-ranged tail families retain full analysis. A third changed-block path

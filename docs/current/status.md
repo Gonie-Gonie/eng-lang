@@ -192,7 +192,12 @@ review material. It is not a broad solver claim.
   fields, defaults, validations, methods, object literals, copy-with fields,
   evaluated validations, and each object's parallel typed/hover/type records
   must exactly reproduce the previous report; only then are complete records
-  rebuilt from the new source positions and revalidated. A third
+  rebuilt from the new source positions and revalidated. Unchanged root domain
+  tails are also reconstructed from source. Complete domain names, generic
+  parameters, package/version values, across/through variables, normalized
+  units/dimensions, conservation records, spans, lines, and statuses must match
+  before new-position records are accepted and domain contracts are
+  revalidated. A third
   strict path, `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and
@@ -220,7 +225,8 @@ review material. It is not a broad solver claim.
   changed uncertainty tails, stale uncertainty spans or derived fields,
   changed test/expectation tails or stale rebuilt records,
   changed class/object tails or stale class/object records,
-  import-owned class/object tails,
+  changed domain tails or stale domain records,
+  import-owned class/object or domain tails,
   remaining unsupported source-ranged tail families,
   sampling parameter-contract changes, nested sampling options, changed sample
   members embedded in larger suffix expressions, invalid

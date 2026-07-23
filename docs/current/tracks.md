@@ -114,6 +114,11 @@ and next cleanup action.
   Complete class field/default/validation/method records, object literal/copy
   fields and evaluated validations, plus each object's typed/hover/type metadata
   must match the old report before the new-position records are accepted.
+  Root domain tails follow the same rule for generic parameters,
+  package/version values, across/through variables, normalized units and
+  dimensions, conservation records, spans, lines, and statuses; domain
+  contracts are revalidated after reconstruction. Import-owned domain records
+  retain full analysis.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current
   compilation-wide component-instance namespace with explicit per-system

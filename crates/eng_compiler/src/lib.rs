@@ -2546,6 +2546,7 @@ fn rebase_supported_workflow_tail_spans(
 ) -> Option<()> {
     let semantic = &report.semantic_program;
     let rebuild_class_tail = !semantic.classes.is_empty() || !semantic.class_objects.is_empty();
+    let rebuild_domain_tail = !semantic.domains.is_empty();
     if (rebaser.previous_tail_line != rebaser.source_tail_line && report.source_files.len() != 1)
         || semantic
             .imports
@@ -2571,7 +2572,6 @@ fn rebase_supported_workflow_tail_spans(
         || !semantic.state_space_type_blocks.is_empty()
         || !semantic.state_space_vectors.is_empty()
         || !semantic.linear_operators.is_empty()
-        || !semantic.domains.is_empty()
         || !semantic.component_templates.is_empty()
         || !semantic.component_instances.is_empty()
         || !semantic.connections.is_empty()
@@ -2584,16 +2584,28 @@ fn rebase_supported_workflow_tail_spans(
             .class_objects
             .iter()
             .any(|object| !object.span.is_root_source())
+        || semantic
+            .domains
+            .iter()
+            .any(|domain| !domain.span.is_root_source())
     {
         return None;
     }
+    let previous_tail_program = (rebuild_class_tail || rebuild_domain_tail)
+        .then(|| parser::parse_source(rebaser.previous_source));
     if rebuild_class_tail {
-        let parsed = parser::parse_source(rebaser.previous_source);
-        let (classes, class_objects) = semantic::rebuild_class_tail_metadata(&parsed, semantic)?;
+        let (classes, class_objects) =
+            semantic::rebuild_class_tail_metadata(previous_tail_program.as_ref()?, semantic)?;
         if classes != semantic.classes
             || class_objects != semantic.class_objects
             || !semantic::class_object_metadata_matches_derived(semantic)
         {
+            return None;
+        }
+    }
+    if rebuild_domain_tail {
+        let domains = semantic::rebuild_domain_tail_metadata(previous_tail_program.as_ref()?)?;
+        if domains != semantic.domains {
             return None;
         }
     }
@@ -2626,13 +2638,19 @@ fn rebase_supported_workflow_tail_spans(
     for derivation in &mut semantic.unit_derivations {
         rebaser.rebase_line(&mut derivation.line)?;
     }
-    if rebuild_class_tail {
+    if rebuild_class_tail || rebuild_domain_tail {
         let parsed = parser::parse_source(rebaser.source);
-        let (classes, class_objects) = semantic::rebuild_class_tail_metadata(&parsed, semantic)?;
-        semantic.classes = classes;
-        semantic.class_objects = class_objects;
-        if !semantic::class_object_metadata_matches_derived(semantic) {
-            return None;
+        if rebuild_class_tail {
+            let (classes, class_objects) =
+                semantic::rebuild_class_tail_metadata(&parsed, semantic)?;
+            semantic.classes = classes;
+            semantic.class_objects = class_objects;
+            if !semantic::class_object_metadata_matches_derived(semantic) {
+                return None;
+            }
+        }
+        if rebuild_domain_tail {
+            semantic.domains = semantic::rebuild_domain_tail_metadata(&parsed)?;
         }
     }
     for request in &mut semantic.net_requests {
@@ -19797,6 +19815,169 @@ factor = 0.5
             recheck_sampling_block_incrementally(&import_owned_class, previous_source, source,)
                 .is_none(),
             "import-owned class tails must retain full analysis"
+        );
+    }
+
+    #[test]
+    fn incrementally_rechecks_sampling_blocks_before_unchanged_domain_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "domain Fluid[Medium M] package \"eng.std.domains.fluid\" version \"0.1.0\" {\n",
+            "    across pressure: Pressure [Pa]\n",
+            "    through m_dot: MassFlowRate [kg/s]\n",
+            "    conservation sum(m_dot) = 0\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "domain Fluid[Medium M] package \"eng.std.domains.fluid\" version \"0.1.0\" {\n",
+            "    across pressure: Pressure [Pa]\n",
+            "    through m_dot: MassFlowRate [kg/s]\n",
+            "    conservation sum(m_dot) = 0\n",
+            "}\n",
+        );
+        let previous = check_source(
+            "incremental-sampling-domain-tail.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        assert_eq!(previous.semantic_program.domains.len(), 1);
+        let previous_domain = &previous.semantic_program.domains[0];
+        assert_eq!(previous_domain.type_parameters.len(), 1);
+        assert_eq!(previous_domain.variables.len(), 2);
+        assert_eq!(previous_domain.conservations.len(), 1);
+        assert_eq!(
+            previous_domain.package.as_deref(),
+            Some("eng.std.domains.fluid")
+        );
+        assert_eq!(previous_domain.version.as_deref(), Some("0.1.0"));
+
+        let reused = recheck_sampling_block_incrementally(&previous, previous_source, source)
+            .expect("unchanged root domain tails should support checked rebuilding");
+        let fresh = check_source(
+            "incremental-sampling-domain-tail.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            fresh.diagnostics.is_empty(),
+            "unexpected changed diagnostics: {:#?}",
+            fresh.diagnostics
+        );
+        assert_fresh_equivalent(&reused, &fresh, source);
+        let reused_domain = &reused.semantic_program.domains[0];
+        assert_eq!(reused_domain.line, previous_domain.line + 1);
+        assert_eq!(
+            reused_domain.type_parameters[0].name_span.line,
+            previous_domain.type_parameters[0].name_span.line + 1
+        );
+        assert_eq!(
+            reused_domain.variables[0].line,
+            previous_domain.variables[0].line + 1
+        );
+        assert_eq!(
+            reused_domain.variables[1]
+                .unit_span
+                .expect("through unit span")
+                .line,
+            previous_domain.variables[1]
+                .unit_span
+                .expect("previous through unit span")
+                .line
+                + 1
+        );
+        assert_eq!(
+            reused_domain.conservations[0].expression_span.line,
+            previous_domain.conservations[0].expression_span.line + 1
+        );
+
+        let same_width_source = previous_source.replacen("seed = 42", "seed = 84", 1);
+        let same_width_reused =
+            recheck_sampling_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("same-width sampling edits should preserve root domain tails");
+        let same_width_fresh = check_source(
+            "incremental-sampling-domain-tail.eng",
+            &same_width_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_tail = source.replacen("sum(m_dot) = 0", "sum(m_dot) = 1", 1);
+        assert!(
+            recheck_sampling_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "a changed domain tail must use full analysis"
+        );
+        let mut stale_domain_span = previous.clone();
+        stale_domain_span.semantic_program.domains[0].type_parameters[0]
+            .name_span
+            .start += 1;
+        assert!(
+            recheck_sampling_block_incrementally(&stale_domain_span, previous_source, source,)
+                .is_none(),
+            "stale domain spans must reject reuse"
+        );
+        let mut stale_domain_unit = previous.clone();
+        stale_domain_unit.semantic_program.domains[0].variables[0].canonical_unit =
+            "kPa".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_domain_unit, previous_source, source,)
+                .is_none(),
+            "stale derived domain units must reject reuse"
+        );
+        let mut stale_conservation = previous.clone();
+        stale_conservation.semantic_program.domains[0].conservations[0].status =
+            "evaluated".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(&stale_conservation, previous_source, source,)
+                .is_none(),
+            "stale conservation status must reject reuse"
+        );
+        let mut import_owned_domain = previous.clone();
+        import_owned_domain.semantic_program.domains[0]
+            .span
+            .source_id = SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(&import_owned_domain, previous_source, source,)
+                .is_none(),
+            "import-owned domain tails must retain full analysis"
         );
     }
 

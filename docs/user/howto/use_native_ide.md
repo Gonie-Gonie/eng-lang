@@ -169,8 +169,11 @@ Editor
   as well, but only after complete class fields, defaults, validations, methods,
   object literals, copy-with fields, evaluated validations, and object
   typed/hover/type records reproduce from the old source and rebuild at the new
-  positions. Import-owned class/object tails and sampling line movement with
-  static file imports use full analysis.
+  positions. Unchanged root domain blocks can move only after complete generic,
+  package/version, across/through variable, normalized unit/dimension, and
+  conservation records reproduce from the old source and pass domain contract
+  validation at their new positions. Import-owned class/object/domain tails and
+  sampling line movement with static file imports use full analysis.
   Redacted CLI
   values, runtime-dependent or invalid defaults,
   invalid returns, side effects, policies or nested blocks, additional root

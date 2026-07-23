@@ -1,12 +1,12 @@
 use crate::ast::{
     ArgsFieldDecl, AssertDecl, AstItem, ClassFieldDecl, ClassMethodDecl, ClassObjectCopyDecl,
     ClassObjectDecl, ClassObjectFieldDecl, ClassValidationDecl, CommandClauseDecl,
-    CommandStyleDecl, ConnectDecl, ConstDecl, CsvExportDecl, CsvExportFieldDecl, DbTableTargetDecl,
-    DomainTypeParameterDecl, DomainVariableDecl, EquationDecl, ExpectationDecl, ExplicitDecl,
-    FastBinding, FileOperationDecl, FunctionDecl, FunctionParamDecl, GoldenDecl, ImportDecl,
-    PortDecl, PrintDecl, ProcessRunDecl, ReturnDecl, StateSpaceTypeBlockDecl,
-    StateSpaceTypeMemberDecl, StateSpaceVectorDecl, SystemVariableDecl, TestDecl, WhereBindingDecl,
-    WithOptionDecl, WriteDecl,
+    CommandStyleDecl, ConnectDecl, ConservationDecl, ConstDecl, CsvExportDecl, CsvExportFieldDecl,
+    DbTableTargetDecl, DomainDecl, DomainTypeParameterDecl, DomainVariableDecl, EquationDecl,
+    ExpectationDecl, ExplicitDecl, FastBinding, FileOperationDecl, FunctionDecl, FunctionParamDecl,
+    GoldenDecl, ImportDecl, PortDecl, PrintDecl, ProcessRunDecl, ReturnDecl,
+    StateSpaceTypeBlockDecl, StateSpaceTypeMemberDecl, StateSpaceVectorDecl, SystemVariableDecl,
+    TestDecl, WhereBindingDecl, WithOptionDecl, WriteDecl,
 };
 use crate::behavior::{BEHAVIOR_STATUS_DECLARED, BEHAVIOR_STATUS_NOT_DECLARED};
 use crate::cache::CacheRecordInfo;
@@ -1189,6 +1189,31 @@ fn unique_semantic_record_index<T: PartialEq>(records: &[T], expected: &T) -> Op
         .filter_map(|(index, record)| (record == expected).then_some(index));
     let index = matches.next()?;
     matches.next().is_none().then_some(index)
+}
+
+pub(crate) fn rebuild_domain_tail_metadata(parsed: &ParsedProgram) -> Option<Vec<DomainInfo>> {
+    let mut domains = Vec::new();
+    let mut current_domain_index = None;
+    let mut diagnostics = Vec::new();
+
+    for item in &parsed.items {
+        match item {
+            AstItem::Domain(declaration) => {
+                domains.push(analyze_domain(declaration));
+                current_domain_index = Some(domains.len() - 1);
+            }
+            AstItem::DomainVariable(variable) => {
+                analyze_domain_variable(variable, domains.get_mut(current_domain_index?)?);
+            }
+            AstItem::Conservation(conservation) => {
+                analyze_conservation(conservation, domains.get_mut(current_domain_index?)?);
+            }
+            _ => {}
+        }
+    }
+
+    validate_domain_contracts(&domains, &mut diagnostics);
+    diagnostics.is_empty().then_some(domains)
 }
 
 pub(crate) fn rebuild_class_tail_metadata(
@@ -2602,20 +2627,7 @@ pub fn analyze(program: &ParsedProgram) -> SemanticOutput {
             }
             AstItem::StateSpaceTypeBlock(_) | AstItem::StateSpaceTypeMember(_) => {}
             AstItem::Domain(domain) => {
-                domains.push(DomainInfo {
-                    name: domain.name.clone(),
-                    span: domain.name_span,
-                    type_parameters: domain
-                        .type_parameters
-                        .iter()
-                        .map(domain_type_parameter_info)
-                        .collect(),
-                    package: domain.package.clone(),
-                    version: domain.version.clone(),
-                    variables: Vec::new(),
-                    conservations: Vec::new(),
-                    line: domain.span.line,
-                });
+                domains.push(analyze_domain(domain));
                 current_domain_index = Some(domains.len() - 1);
             }
             AstItem::DomainVariable(variable) => {
@@ -2625,15 +2637,7 @@ pub fn analyze(program: &ParsedProgram) -> SemanticOutput {
             }
             AstItem::Conservation(conservation) => {
                 if let Some(domain_index) = current_domain_index {
-                    let domain = &mut domains[domain_index];
-                    domain.conservations.push(ConservationInfo {
-                        domain: domain.name.clone(),
-                        text: conservation.text.clone(),
-                        span: conservation.span,
-                        expression_span: conservation.text_span,
-                        status: "recorded".to_owned(),
-                        line: conservation.line,
-                    });
+                    analyze_conservation(conservation, &mut domains[domain_index]);
                 }
             }
             AstItem::Component(component) => {
@@ -12503,6 +12507,23 @@ fn object_type_name(class_name: &str) -> String {
     format!("Object[{class_name}]")
 }
 
+fn analyze_domain(declaration: &DomainDecl) -> DomainInfo {
+    DomainInfo {
+        name: declaration.name.clone(),
+        span: declaration.name_span,
+        type_parameters: declaration
+            .type_parameters
+            .iter()
+            .map(domain_type_parameter_info)
+            .collect(),
+        package: declaration.package.clone(),
+        version: declaration.version.clone(),
+        variables: Vec::new(),
+        conservations: Vec::new(),
+        line: declaration.span.line,
+    }
+}
+
 fn analyze_domain_variable(declaration: &DomainVariableDecl, domain: &mut DomainInfo) {
     let display_unit = declaration
         .unit
@@ -12520,6 +12541,17 @@ fn analyze_domain_variable(declaration: &DomainVariableDecl, domain: &mut Domain
         unit_span: declaration.unit_span,
         canonical_unit,
         dimension,
+        line: declaration.line,
+    });
+}
+
+fn analyze_conservation(declaration: &ConservationDecl, domain: &mut DomainInfo) {
+    domain.conservations.push(ConservationInfo {
+        domain: domain.name.clone(),
+        text: declaration.text.clone(),
+        span: declaration.span,
+        expression_span: declaration.text_span,
+        status: "recorded".to_owned(),
         line: declaration.line,
     });
 }

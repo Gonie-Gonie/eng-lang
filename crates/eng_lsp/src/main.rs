@@ -13158,6 +13158,101 @@ mod tests {
     }
 
     #[test]
+    fn changed_sampling_blocks_before_domain_tails_use_incremental_recheck() {
+        let root = std::env::temp_dir().join(format!(
+            "eng_lsp_sampling_domain_tail_cache_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("sampling domain fixture should be created");
+        let path = root.join("current.eng");
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "domain Fluid[Medium M] package \"eng.std.domains.fluid\" version \"0.1.0\" {\n",
+            "    across pressure: Pressure [Pa]\n",
+            "    through m_dot: MassFlowRate [kg/s]\n",
+            "    conservation sum(m_dot) = 0\n",
+            "}\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "domain Fluid[Medium M] package \"eng.std.domains.fluid\" version \"0.1.0\" {\n",
+            "    across pressure: Pressure [Pa]\n",
+            "    through m_dot: MassFlowRate [kg/s]\n",
+            "    conservation sum(m_dot) = 0\n",
+            "}\n",
+        );
+        assert_eq!(initial_source.len() + 2, source.len());
+        std::fs::write(&path, initial_source).expect("sampling domain source should be written");
+        let path = path
+            .canonicalize()
+            .expect("sampling domain source should exist");
+        let uri = file_uri_from_path(&path);
+        let mut documents = Documents::new();
+        documents.insert(
+            uri.clone(),
+            DocumentState::new(initial_source.to_owned(), Some(1)),
+        );
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, initial_source, &documents),
+            snapshot_for_source(&path, initial_source)
+        );
+        let change = json!({
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 2 },
+                "contentChanges": [{ "text": source }]
+            }
+        });
+        let (changed_uri, changed_state) = document_state_from_notification(&change, &documents)
+            .expect("sampling domain edit should be accepted");
+        documents.insert(changed_uri.clone(), changed_state);
+        let affected = diagnostic_documents_after_change(&changed_uri, &documents);
+        invalidate_dependent_document_analyses(&changed_uri, &affected);
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, source, &documents),
+            snapshot_for_source(&path, source)
+        );
+        assert_eq!(
+            documents[&uri].sampling_block_reuse_count(),
+            1,
+            "unchanged root domain tails should use sampling-block reuse"
+        );
+        let cache = documents[&uri]
+            .analysis_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let report = &cache
+            .analysis
+            .as_ref()
+            .expect("sampling domain analysis should be cached")
+            .report;
+        assert_eq!(report.semantic_program.sample_generations[0].count, 12);
+        let domain = &report.semantic_program.domains[0];
+        assert_eq!(domain.line, 8);
+        assert_eq!(domain.type_parameters[0].name_span.line, 8);
+        assert_eq!(domain.variables[0].line, 9);
+        assert_eq!(domain.variables[1].line, 10);
+        assert_eq!(domain.conservations[0].expression_span.line, 11);
+        drop(cache);
+
+        std::fs::remove_dir_all(&root).expect("sampling domain fixture should be removed");
+    }
+
+    #[test]
     fn scalar_suffix_edits_after_rich_prefix_use_incremental_compiler_recheck() {
         let root = std::env::temp_dir().join(format!(
             "eng_lsp_rich_prefix_scalar_analysis_cache_{}",
