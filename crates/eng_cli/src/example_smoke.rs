@@ -5118,6 +5118,14 @@ pub(crate) fn command_test(_args: Vec<String>) -> ExitCode {
             "E-CLASS-METHOD-CALL-002",
         ),
         (
+            "examples/diagnostics/error_messages/class_field_access_unknown.eng",
+            "E-CLASS-FIELD-ACCESS-001",
+        ),
+        (
+            "examples/diagnostics/error_messages/class_field_access_non_object.eng",
+            "E-CLASS-FIELD-ACCESS-002",
+        ),
+        (
             "examples/diagnostics/error_messages/class_copy_unknown_source.eng",
             "E-CLASS-COPY-001",
         ),

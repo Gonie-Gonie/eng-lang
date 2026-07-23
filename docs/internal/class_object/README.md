@@ -192,6 +192,8 @@ non-scalar field uses full analysis.
 | `E-CLASS-FIELD-UNKNOWN-001` | Object sets a field not declared by its class. |
 | `E-CLASS-FIELD-TYPE-001` | Field value has an incompatible type or quantity. |
 | `E-CLASS-FIELD-TYPE-002` | Class field uses an unknown type. |
+| `E-CLASS-FIELD-ACCESS-001` | A class-object field path references an unknown field. |
+| `E-CLASS-FIELD-ACCESS-002` | A class-object field path continues through a non-object field. |
 | `E-CLASS-VALIDATION-001` | Class validation rule is not a supported comparison. |
 | `E-CLASS-VALIDATION-002` | Object literal fails a class validation rule. |
 | `E-CLASS-METHOD-SELF-001` | Method return expression cannot resolve `self.<field>`. |
@@ -211,6 +213,8 @@ Diagnostic fixtures live under `examples/diagnostics/error_messages/`:
 - `class_validation_fail.eng`
 - `class_method_return_mismatch.eng`
 - `class_method_unknown.eng`
+- `class_field_access_unknown.eng`
+- `class_field_access_non_object.eng`
 - `class_copy_unknown_source.eng`
 
 ## Artifact Surface

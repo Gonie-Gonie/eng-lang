@@ -340,6 +340,8 @@ review material. It is not a broad solver claim.
   copy-with values, chained field/method access, `self.<field>` path methods,
   and simple validations materialize natively; mutation, inheritance, argument
   methods, polymorphic dispatch, and simulation lowering remain outside scope.
+  Invalid field chains select the exact unknown or non-object segment and report
+  the available fields or the path where traversal must stop.
 
 ## Supported But Narrow Main Behavior
 

@@ -25718,6 +25718,8 @@ copy_missing = nope with {
             "}\r\n",
             "bad_nested_field = building.unknown.summary()\r\n",
             "bad_nested_type = building.name.summary()\r\n",
+            "bad_field_access = building.zone.unknown\r\n",
+            "bad_non_object_access = building.name.length\r\n",
         );
         let snapshot = snapshot_for_source(Path::new("class_diagnostic_utf16_ranges.eng"), source);
         let assert_range = |code: &str, line_needle: &str, expected: &str| {
@@ -25775,6 +25777,12 @@ copy_missing = nope with {
             ("E-CLASS-METHOD-CALL-001", "unknown_call =", "ghost"),
             ("E-CLASS-METHOD-CALL-004", "bad_nested_field =", "unknown"),
             ("E-CLASS-METHOD-CALL-005", "bad_nested_type =", "name"),
+            ("E-CLASS-FIELD-ACCESS-001", "bad_field_access =", "unknown"),
+            (
+                "E-CLASS-FIELD-ACCESS-002",
+                "bad_non_object_access =",
+                "name",
+            ),
         ] {
             assert_range(code, line, expected);
         }

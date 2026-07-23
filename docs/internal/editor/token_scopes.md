@@ -667,7 +667,7 @@ join expression, and run-case source/option/results errors select the source,
 option key, or owner expression. Deprecated root/test/assert/golden diagnostics
 select their declaration keyword or header, while implicit TimeSeries fill
 warnings select the fill expression. Missing run-case results emit one Problems
-entry. The global 153-file diagnostic audit rejects any range that would need
+entry. The global 156-file diagnostic audit rejects any range that would need
 LSP text inference; its fallback count is zero.
 
 Lexical numbers require identifier boundaries and consume a valid decimal

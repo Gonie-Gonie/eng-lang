@@ -11539,14 +11539,25 @@ fn analyze_class_object_field(
         );
     }
 
-    let actual = class_field_expression_semantic_type(
-        &field.name,
+    let field_access_diagnostic_start = diagnostics.len();
+    let validated_field_access = validate_object_field_access_expression(
         &field.expression,
-        typed_bindings,
-        functions,
+        field.expression_span,
         classes,
         class_objects,
+        diagnostics,
     );
+    let invalid_field_access = diagnostics.len() > field_access_diagnostic_start;
+    let actual = validated_field_access.or_else(|| {
+        class_field_expression_semantic_type(
+            &field.name,
+            &field.expression,
+            typed_bindings,
+            functions,
+            classes,
+            class_objects,
+        )
+    });
     let (quantity_kind, display_unit, status) = match (expected_field, actual) {
         (Some(expected), Some(actual)) => {
             let expected_type = class_field_expected_semantic_type(expected, classes);
@@ -11572,18 +11583,20 @@ fn analyze_class_object_field(
             }
         }
         (Some(expected), None) => {
-            diagnostics.push(
-                Diagnostic::error(
-                    "E-CLASS-FIELD-TYPE-001",
-                    field.expression_span.line,
-                    &format!(
-                        "Cannot type-check field `{}` for class `{}`.",
-                        field.name, class_name
-                    ),
-                    Some("Use a typed binding, object, string literal, bool, or numeric literal with a compatible unit."),
-                )
-                .with_source_span(field.expression_span),
-            );
+            if !invalid_field_access {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "E-CLASS-FIELD-TYPE-001",
+                        field.expression_span.line,
+                        &format!(
+                            "Cannot type-check field `{}` for class `{}`.",
+                            field.name, class_name
+                        ),
+                        Some("Use a typed binding, object, string literal, bool, or numeric literal with a compatible unit."),
+                    )
+                    .with_source_span(field.expression_span),
+                );
+            }
             let expected_type = class_field_expected_semantic_type(expected, classes);
             (
                 expected_type.quantity_kind,
@@ -11989,19 +12002,41 @@ fn class_field_expression_semantic_type(
         .or_else(|| infer_quantity(field_name, expression))
 }
 
-fn object_field_access_semantic_type(
-    expression: &str,
-    classes: &[ClassInfo],
-    class_objects: &[ClassObjectInfo],
-) -> Option<SemanticType> {
+enum ObjectFieldAccessResolution {
+    Resolved(SemanticType),
+    Invalid(ObjectFieldAccessError),
+}
+
+enum ObjectFieldAccessError {
+    UnknownField {
+        segment_index: usize,
+        class_name: String,
+        field_name: String,
+        available_fields: Vec<String>,
+    },
+    NonObjectField {
+        segment_index: usize,
+        field_path: String,
+        field_type: String,
+    },
+}
+
+fn object_field_access_segments(expression: &str) -> Option<Vec<&str>> {
     let segments = expression
         .trim()
         .split('.')
         .map(str::trim)
         .collect::<Vec<_>>();
-    if segments.len() < 2 || segments.iter().any(|segment| !is_identifier(segment)) {
-        return None;
-    }
+    (segments.len() >= 2 && segments.iter().all(|segment| is_identifier(segment)))
+        .then_some(segments)
+}
+
+fn object_field_access_resolution(
+    expression: &str,
+    classes: &[ClassInfo],
+    class_objects: &[ClassObjectInfo],
+) -> Option<ObjectFieldAccessResolution> {
+    let segments = object_field_access_segments(expression)?;
     let object_name = segments[0];
     let object = class_objects
         .iter()
@@ -12009,20 +12044,128 @@ fn object_field_access_semantic_type(
     let mut class_info = classes
         .iter()
         .find(|class_info| class_info.name == object.class_name)?;
+    let mut field_path = object_name.to_owned();
     for (index, field_name) in segments[1..].iter().enumerate() {
-        let field = class_info
+        let segment_index = index + 1;
+        let Some(field) = class_info
             .fields
             .iter()
-            .find(|field| field.name == *field_name)?;
+            .find(|field| field.name == *field_name)
+        else {
+            return Some(ObjectFieldAccessResolution::Invalid(
+                ObjectFieldAccessError::UnknownField {
+                    segment_index,
+                    class_name: class_info.name.clone(),
+                    field_name: (*field_name).to_owned(),
+                    available_fields: class_info
+                        .fields
+                        .iter()
+                        .map(|field| field.name.clone())
+                        .collect(),
+                },
+            ));
+        };
         let expected = class_field_expected_semantic_type(field, classes);
-        if index + 1 == segments.len() - 1 {
-            return semantic_type(&expected.quantity_kind, &expected.display_unit);
+        if segment_index + 1 == segments.len() {
+            return Some(ObjectFieldAccessResolution::Resolved(expected));
         }
-        class_info = classes
+        field_path.push('.');
+        field_path.push_str(field_name);
+        let Some(next_class) = classes
             .iter()
-            .find(|candidate| candidate.name == field.type_name)?;
+            .find(|candidate| candidate.name == field.type_name)
+        else {
+            return Some(ObjectFieldAccessResolution::Invalid(
+                ObjectFieldAccessError::NonObjectField {
+                    segment_index,
+                    field_path,
+                    field_type: field.type_name.clone(),
+                },
+            ));
+        };
+        class_info = next_class;
     }
     None
+}
+
+fn object_field_access_semantic_type(
+    expression: &str,
+    classes: &[ClassInfo],
+    class_objects: &[ClassObjectInfo],
+) -> Option<SemanticType> {
+    match object_field_access_resolution(expression, classes, class_objects)? {
+        ObjectFieldAccessResolution::Resolved(semantic_type) => Some(semantic_type),
+        ObjectFieldAccessResolution::Invalid(_) => None,
+    }
+}
+
+fn validate_object_field_access_expression(
+    expression: &str,
+    expression_span: SourceSpan,
+    classes: &[ClassInfo],
+    class_objects: &[ClassObjectInfo],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<SemanticType> {
+    let resolution = object_field_access_resolution(expression, classes, class_objects)?;
+    match resolution {
+        ObjectFieldAccessResolution::Resolved(semantic_type) => Some(semantic_type),
+        ObjectFieldAccessResolution::Invalid(error) => {
+            let segments = object_field_access_segments(expression)?;
+            let segment_index = match &error {
+                ObjectFieldAccessError::UnknownField { segment_index, .. }
+                | ObjectFieldAccessError::NonObjectField { segment_index, .. } => *segment_index,
+            };
+            let span =
+                source_span_for_subslice(expression_span, expression, segments[segment_index])
+                    .unwrap_or(expression_span);
+            let diagnostic = match error {
+                ObjectFieldAccessError::UnknownField {
+                    class_name,
+                    field_name,
+                    available_fields,
+                    ..
+                } => {
+                    let help = if available_fields.is_empty() {
+                        format!("Class `{class_name}` declares no fields; stop the access before `{field_name}`.")
+                    } else {
+                        format!(
+                            "Use a field declared by class `{class_name}`: {}.",
+                            available_fields.join(", ")
+                        )
+                    };
+                    Diagnostic::error(
+                        "E-CLASS-FIELD-ACCESS-001",
+                        span.line,
+                        &format!(
+                            "Class-object field access `{}` cannot resolve field `{}` on class `{}`.",
+                            expression.trim(), field_name, class_name
+                        ),
+                        Some(&help),
+                    )
+                }
+                ObjectFieldAccessError::NonObjectField {
+                    field_path,
+                    field_type,
+                    ..
+                } => {
+                    let help = format!(
+                        "Stop at `{field_path}` or continue through a field whose declared type is a class."
+                    );
+                    Diagnostic::error(
+                        "E-CLASS-FIELD-ACCESS-002",
+                        span.line,
+                        &format!(
+                            "Class-object field access `{}` cannot continue through `{}` because it has type `{}`, not a class object.",
+                            expression.trim(), field_path, field_type
+                        ),
+                        Some(&help),
+                    )
+                }
+            };
+            diagnostics.push(diagnostic.with_source_span(span));
+            None
+        }
+    }
 }
 
 fn class_field_types_compatible(expected: &SemanticType, actual: &SemanticType) -> bool {
@@ -17742,6 +17885,13 @@ fn analyze_fast_binding(binding: &FastBinding, accum: &mut SemanticAccum<'_>) {
         accum.class_objects,
         accum.diagnostics,
     );
+    let field_access_type = validate_object_field_access_expression(
+        &binding.expression,
+        binding.expression_span,
+        accum.classes,
+        accum.class_objects,
+        accum.diagnostics,
+    );
     let db_read = db_read_info(binding);
     if let Some(read) = &db_read {
         accum.db_reads.push(read.clone());
@@ -17762,13 +17912,7 @@ fn analyze_fast_binding(binding: &FastBinding, accum: &mut SemanticAccum<'_>) {
                 &uncertainty.display_unit,
             )
         })
-        .or_else(|| {
-            object_field_access_semantic_type(
-                &binding.expression,
-                accum.classes,
-                accum.class_objects,
-            )
-        })
+        .or(field_access_type)
         .or(method_call_type)
         .or(db_read_type)
         .or_else(|| db_connection_semantic_type(&binding.expression))

@@ -131,7 +131,7 @@ block or inline return expression; missing-return diagnostics use the function
 name because there is no expression. Component assembly balance and
 algebraic-loop diagnostics use the first source component name as their stable
 anchor. Unconnected-port diagnostics use the port name, and invalid port-domain
-diagnostics use the complete domain reference. A corpus gate scans all 153
+diagnostics use the complete domain reference. A corpus gate scans all 156
 example, diagnostic, and grammar-fixture `.eng` files and requires every
 diagnostic in these assembly/port classes to retain a valid compiler range.
 Domain declarations additionally preserve generic kind/name, variable type/unit,
@@ -168,8 +168,9 @@ fixes prefer that Problems range, while a missing single option is inserted into
 the attached `with` block or a newly created block. Every `E-CLASS-*` diagnostic
 also has a compiler-owned range. Field defaults and object assignments select
 their value, invalid validation and method return declarations select their
-expression, missing fields select the object name, and method-call diagnostics
-select the receiver, method, or argument. A dedicated promotion guard requires
+expression, missing fields select the object name, invalid field chains select
+the unknown or non-object segment, and method-call diagnostics select the
+receiver, method, or argument. A dedicated promotion guard requires
 schema lookups to select the schema name and CSV/JSON/config source and
 validation failures to select the source operand. Unreadable sources do not
 cascade into missing-column or missing-field diagnostics. Process commands, DB
@@ -187,7 +188,7 @@ join expression; run-case source and option errors select the source or option
 key; deprecated root/test declarations select their source keyword/header; and
 implicit TimeSeries fill warnings select the fill expression. A missing
 run-case `results` map produces one diagnostic on its owner expression rather
-than duplicate messages. The global 153-file corpus gate requires zero uses of
+than duplicate messages. The global 156-file corpus gate requires zero uses of
 the older range-inference path. That inference code remains only as a defensive
 compatibility path for diagnostics outside the checked compiler corpus.
 Diagnostics owned by an imported file are not published against the checked

@@ -23424,6 +23424,100 @@ system Envelope {
     }
 
     #[test]
+    fn chained_class_field_access_diagnostics_select_the_invalid_segment() {
+        let source = concat!(
+            "class Zone {\n",
+            "    name: String\n",
+            "}\n",
+            "class Building {\n",
+            "    name: String\n",
+            "    zone: Zone\n",
+            "}\n",
+            "class Campus {\n",
+            "    building: Building\n",
+            "}\n",
+            "class Label {\n",
+            "    value: String\n",
+            "}\n",
+            "office = Zone {\n",
+            "    name = \"Office\"\n",
+            "}\n",
+            "building = Building {\n",
+            "    name = \"Lab\"\n",
+            "    zone = office\n",
+            "}\n",
+            "campus = Campus {\n",
+            "    building = building\n",
+            "}\n",
+            "missing_terminal = building.zone.missing\n",
+            "missing_intermediate = campus.building.absent.name\n",
+            "non_object_intermediate = campus.building.name.length\n",
+            "label = Label {\n",
+            "    value = building.zone.unknown\n",
+            "}\n",
+        );
+        let report = check_source(
+            "invalid_chained_class_field_access.eng",
+            source,
+            &CheckOptions::default(),
+        );
+
+        for (code, line_needle, expected, help_fragment) in [
+            (
+                "E-CLASS-FIELD-ACCESS-001",
+                "missing_terminal =",
+                "missing",
+                "class `Zone`: name",
+            ),
+            (
+                "E-CLASS-FIELD-ACCESS-001",
+                "missing_intermediate =",
+                "absent",
+                "class `Building`: name, zone",
+            ),
+            (
+                "E-CLASS-FIELD-ACCESS-002",
+                "non_object_intermediate =",
+                "name",
+                "Stop at `campus.building.name`",
+            ),
+            (
+                "E-CLASS-FIELD-ACCESS-001",
+                "value = building.zone.unknown",
+                "unknown",
+                "class `Zone`: name",
+            ),
+        ] {
+            let line = source
+                .lines()
+                .position(|line| line.contains(line_needle))
+                .map(|index| index + 1)
+                .unwrap_or_else(|| panic!("missing source line `{line_needle}`"));
+            let diagnostic = report
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.code == code && diagnostic.line == line)
+                .unwrap_or_else(|| panic!("missing {code}: {:#?}", report.diagnostics));
+            let span = diagnostic
+                .source_span
+                .unwrap_or_else(|| panic!("{code} should own a source span"));
+            assert_eq!(&source[span.start..span.end], expected);
+            assert!(
+                diagnostic
+                    .help
+                    .as_deref()
+                    .is_some_and(|help| help.contains(help_fragment)),
+                "unexpected {code} help: {:?}",
+                diagnostic.help
+            );
+        }
+        assert!(!report
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E-CLASS-FIELD-TYPE-001"));
+    }
+
+    #[test]
     fn rejects_failed_class_validation() {
         let report = check_source(
             "bad_class_validation.eng",

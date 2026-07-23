@@ -1,0 +1,17 @@
+class Zone {
+    name: String
+}
+
+class Building {
+    zone: Zone
+}
+
+office = Zone {
+    name = "Office"
+}
+
+building = Building {
+    zone = office
+}
+
+bad_field = building.zone.missing

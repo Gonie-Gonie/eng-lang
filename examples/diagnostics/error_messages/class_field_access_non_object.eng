@@ -1,0 +1,9 @@
+class Building {
+    name: String
+}
+
+building = Building {
+    name = "Lab"
+}
+
+bad_field = building.name.length
