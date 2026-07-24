@@ -230,7 +230,15 @@ review material. It is not a broad solver claim.
   changed stable-contract function or schema and a changed sampling block retain
   later unchanged root schemas; an ordered imported-schema prefix is preserved.
   Changed schema-tail text, stale plans or parallel records, ambiguous root
-  ownership, and duplicate schema identities use full analysis. A third strict path,
+  ownership, and duplicate schema identities use full analysis. A later
+  unchanged root Args block follows the same rebuild-before-reuse rule. The
+  compiler reproduces its complete field/type/unit/default/span records and
+  resolved values from the old parser-owned source, reconstructs non-secret CLI
+  overrides, and resolves complete records at the new positions. This supports
+  Args tails after changed stable-contract functions or schemas and changed
+  sampling blocks, including same-width edits. Changed Args text, stale
+  default-backed values, secret CLI values, duplicate blocks or fields, and
+  non-root ownership use full analysis. A third strict path,
   `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and
@@ -262,6 +270,7 @@ review material. It is not a broad solver claim.
   changed or stale pure-function tails,
   changed or stale const tails or import-owned const records,
   changed or stale schema tails or ambiguous root-schema ownership,
+  changed or stale Args tails, secret CLI values, or non-root Args ownership,
   changed or stale state-space type/system/vector/operator tails,
   changed system tails or stale system/vector/operator/parallel records,
   changed component tails or stale template/instance/connection/assembly

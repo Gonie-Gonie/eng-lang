@@ -101,7 +101,12 @@ and next cleanup action.
   column record. Changed stable-contract functions or schemas and changed
   sampling blocks may retain those later schemas; same-width sampling edits
   verify the old schema records, and ordered imported-schema prefixes remain
-  untouched. This
+  untouched. Later root Args blocks also use parser-owned reconstruction for
+  every field/type/unit/default/span and resolved value. Reproducible
+  non-secret CLI overrides are reconstructed; changed text, stale
+  default-backed values, secret CLI values, duplicate blocks/fields, and
+  non-root ownership retain full analysis. Same-width sampling edits verify
+  those Args records too. This
   includes Args field/default/unit changes with reproducible non-secret CLI
   overrides; function name/signature/unit/local/line-count changes; and schema
   name/column/type/unit/default/constraint/missing-policy changes; and canonical
@@ -151,9 +156,9 @@ and next cleanup action.
   Args/function/schema/native-sampling + supported suffixes to schema
   column-contract edits before promotions, changed sample metadata embedded in
   compound expressions,
-  remaining Args/schema/const/import structural tail families, other unsupported
-  source-ranged tail families, token-bearing line-count and parameter-shape
-  changes, static-import line rebasing, and changed downstream workflow blocks
+  remaining import structural tail families, other unsupported source-ranged
+  tail families, token-bearing line-count and parameter-shape changes,
+  static-import line rebasing, and changed downstream workflow blocks
   while keeping module API contracts and runtime behavior aligned.
 
 ## T6 Uncertainty

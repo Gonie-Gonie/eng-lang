@@ -423,6 +423,13 @@ separate.
   typed constraint and missing-policy execution plans, and each column's
   expected/typed/hover/type/unit records. Same-width sampling edits verify the
   old schema records too; ordered imported-schema prefixes remain untouched.
+  A later unchanged root Args block is likewise rebuilt rather than shifted.
+  The old parser-owned block, fields, types, units, defaults, spans, resolved
+  values, redaction state, and value source must reproduce exactly. The compiler
+  then resolves the new-position records with reconstructed non-secret CLI
+  overrides. Same-width sampling edits force this verification too. Secret CLI
+  values, changed Args text, stale default-backed values, duplicate blocks or
+  fields, and non-root ownership use full analysis.
   Root component tails are reconstructed rather than shifted: templates,
   parameters, inputs, ports, local expressions/equations,
   constructor instances/arguments, connections, and the complete assembly
@@ -432,8 +439,9 @@ separate.
   Invalid sampling specifications, warning-producing
   compatibility aliases, nested option objects, changed compound sample-member
   expressions, static file imports during line movement, changed or stale
-  function, const, schema, or component tails, ambiguous root-function/schema
-  ownership, or import-owned const/component ownership,
+  function, const, schema, Args, or component tails, ambiguous
+  root-function/schema/Args ownership, secret Args CLI values, or import-owned
+  const/component ownership,
   unsupported source-ranged tail families, parameter-contract edits, and changed
   workflow statements use full analysis.
   Axis metadata is rebuilt and cache records are rekeyed

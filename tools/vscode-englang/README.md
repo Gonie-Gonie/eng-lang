@@ -40,10 +40,10 @@ embedding compiler logic in JavaScript.
   request/download, file-operation/process-run boundaries, and fully
   revalidated uncertainty, native test/expectation records, and rebuilt
   root `const` plus expected/typed/hover/type/unit records, complete root schema/
-  column/constraint/missing-policy records, class/class-object, root-domain,
-  standalone state-space type, plus pure root-system, complete state-space
-  vector/operator, and root component template/instance/connection/assembly
-  metadata
+  column/constraint/missing-policy records, complete root Args field/default/
+  resolved-value records, class/class-object, root-domain, standalone
+  state-space type, plus pure root-system, complete state-space vector/operator,
+  and root component template/instance/connection/assembly metadata
 - quote/escape-aware call and workflow-option diagnostics, so commas, semicolons,
   parentheses, and arithmetic symbols inside strings do not become arguments,
   process `env` entries, or scalar operators
@@ -330,7 +330,12 @@ typed constraint and missing-policy execution plans, and exact expected, typed,
 hover, type, and unit records for every column. A changed stable-contract schema
 can retain a later unchanged schema, and ordered imported-schema prefixes remain
 untouched. Changed tail text, stale plans or parallel records, duplicate schema
-names, and ambiguous root ownership select full analysis. Unchanged
+names, and ambiguous root ownership select full analysis. Later root Args
+blocks are regenerated with complete field/type/unit/default/span records and
+resolved values. Non-secret CLI overrides are reconstructed from the verified
+prior report; changed Args text, stale default-backed values, secret CLI
+values, duplicate blocks or fields, and non-root ownership select full
+analysis. Unchanged
 native HTTP request binding/URL spans and download URL/owner lines are included, with
 attached `with` and dependency metadata; unspanned query/header values and
 download targets remain eligible only while every outside line is byte-exact.
@@ -374,10 +379,11 @@ schema-only documents, and line shifts are supported there. When the schema name
 and complete column contract remain stable, the integrated path can instead
 replace changed constraint and missing-policy execution plans before an
 unchanged workflow tail. It validates and rebases CSV/config promotion spans
-plus supported later workflow metadata. Additional schemas, invalid policies,
-column-contract or tail edits in the workflow form, changed imports, stale
-ownership, unsupported source-ranged tail families, and unsupported nested
-blocks select full analysis.
+plus supported later workflow metadata. Later unchanged root schemas can remain
+under the checked schema-tail contract. Additional changed schemas or schemas
+outside that verified tail, invalid policies, column-contract or tail edits in
+the workflow form, changed imports, stale ownership, unsupported source-ranged
+tail families, and unsupported nested blocks select full analysis.
 A fourth integrated changed-block entry point,
 `recheck_sampling_block_incrementally`, reparses one native
 `name = sample lhs|random|grid` declaration and its attached flat multi-line
@@ -401,9 +407,9 @@ case/model/prediction/write/DB ownership. Variable-width method/count/seed/bound
 edits and token-free blank/comment insertion or removal inside the block
 validate and rebase supported root-source tail spans and line metadata. Root
 pure-function tails are reconstructed and revalidated even for same-width
-sampling edits; root const and schema tails force the same old-report
-verification, so stale function, const, or schema metadata cannot bypass the
-check.
+sampling edits; root const, schema, and Args tails force the same old-report
+verification, so stale function, const, schema, or Args metadata cannot bypass
+the check.
 Sampling line movement requires a root-only source registry. Remaining unsupported
 source-ranged tail families, static file imports during line movement,
 parameter-contract edits, changed workflow statements, diagnostics, or

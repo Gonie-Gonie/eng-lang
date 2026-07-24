@@ -850,9 +850,11 @@ pub fn recheck_args_block_and_scalar_suffix_incrementally(
 /// validates and rebases supported downstream compiler spans before replacing the function body.
 /// Later root pure functions are reconstructed from parser-owned headers, parameters, locals, and
 /// returns. Later root `const` declarations are reanalyzed with their expected-type, typed-binding,
-/// hover, type-info, and unit-derivation records. Imported const metadata, unsupported source-ranged
-/// workflow families, diagnostics, stale metadata, or any changed tail text return `None` for a
-/// normal full check.
+/// hover, type-info, and unit-derivation records. Later root schemas are rebuilt with complete
+/// column, execution-plan, and parallel typing records, and one later root `Args` block is rebuilt
+/// with its fields and resolved values. Imported const metadata, secret CLI values, unsupported
+/// source-ranged workflow families, diagnostics, stale metadata, or any changed tail text return
+/// `None` for a normal full check.
 pub fn recheck_function_block_incrementally(
     report: &CheckReport,
     previous_source: &str,
@@ -1109,9 +1111,10 @@ fn recheck_function_block_with_unchanged_workflow_tail_incrementally(
 /// later root `const` declarations and all five parallel typing records are reanalyzed as a unit.
 /// Later unchanged root schemas are likewise rebuilt with every column, constraint/missing-policy
 /// execution plan, and five parallel column records. Imported schema prefixes remain ordered and
-/// untouched. Imported const metadata, unsupported source-ranged workflow families, diagnostics,
-/// stale metadata, changed column contracts, or any changed tail text return `None` for a normal
-/// full check.
+/// untouched. A later unchanged root `Args` block is rebuilt with every field and resolved value,
+/// including reproducible non-secret CLI overrides. Imported const metadata, secret CLI values,
+/// unsupported source-ranged workflow families, diagnostics, stale metadata, changed column
+/// contracts, or any changed tail text return `None` for a normal full check.
 pub fn recheck_schema_block_incrementally(
     report: &CheckReport,
     previous_source: &str,
@@ -1404,12 +1407,13 @@ fn recheck_schema_block_with_unchanged_workflow_tail_incrementally(
 /// removed inside the block when the report has no static file imports. Exact root-source spans and
 /// line metadata in the supported unchanged workflow tail are rebased by the resulting deltas. Root
 /// `const` declarations with their five parallel typing records, pure functions, state-space type
-/// blocks, schemas with their columns/plans/five parallel records, scalar systems, state-space
-/// vectors, linear operators, component templates, constructor instances, connections, and
-/// assembly graphs are rebuilt from parser-owned source and derived metadata instead of being
-/// shifted blindly. Imported schema prefixes remain ordered; imported const metadata, unsupported
-/// source-ranged workflow families, any ownership, parameter-contract, source-span, diagnostic, or
-/// stale-report ambiguity return `None` for a normal full check.
+/// blocks, schemas with their columns/plans/five parallel records, root `Args` blocks with resolved
+/// values, scalar systems, state-space vectors, linear operators, component templates, constructor
+/// instances, connections, and assembly graphs are rebuilt from parser-owned source and derived
+/// metadata instead of being shifted blindly. Imported schema prefixes remain ordered; imported
+/// const metadata, secret CLI values, unsupported source-ranged workflow families, any ownership,
+/// parameter-contract, source-span, diagnostic, or stale-report ambiguity return `None` for a
+/// normal full check.
 pub fn recheck_sampling_block_incrementally(
     report: &CheckReport,
     previous_source: &str,
@@ -1604,14 +1608,29 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
         .consts
         .iter()
         .any(|constant| constant.line >= previous_tail_line);
-    let has_schema_tail = parser::parse_source(previous_source)
-        .items
+    let parsed_previous_source = parser::parse_source(previous_source);
+    let has_schema_tail = report
+        .semantic_program
+        .schemas
         .iter()
-        .any(|item| {
+        .any(|schema| schema.span.is_root_source() && schema.line >= previous_tail_line)
+        || parsed_previous_source.items.iter().any(|item| {
             matches!(
                 item,
                 AstItem::Schema(schema)
                     if schema.span.is_root_source() && schema.span.line >= previous_tail_line
+            )
+        });
+    let has_args_tail = report
+        .semantic_program
+        .args_blocks
+        .iter()
+        .any(|args| args.span.is_root_source() && args.line >= previous_tail_line)
+        || parsed_previous_source.items.iter().any(|item| {
+            matches!(
+                item,
+                AstItem::Args(args)
+                    if args.span.is_root_source() && args.span.line >= previous_tail_line
             )
         });
     if previous_tail_offset != source_tail_offset
@@ -1619,6 +1638,7 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
         || has_function_tail
         || has_const_tail
         || has_schema_tail
+        || has_args_tail
     {
         let rebaser = IncrementalRootSpanRebaser {
             previous_source,
@@ -1804,6 +1824,12 @@ struct IncrementalArgsBlockReplacement {
     source_block_count: usize,
     previous_field_count: usize,
     source_field_count: usize,
+}
+
+struct RebuiltArgsTailMetadata {
+    args_offset: usize,
+    args_blocks: Vec<ArgsBlockInfo>,
+    arg_values: Vec<ArgValueInfo>,
 }
 
 struct IncrementalFunctionBlockReplacement {
@@ -2645,6 +2671,22 @@ fn rebase_supported_workflow_tail_spans(
                         && schema.span.line >= rebaser.previous_tail_line
             )
         });
+    let rebuild_args_tail = semantic
+        .args_blocks
+        .iter()
+        .any(|args| args.span.is_root_source() && args.line >= rebaser.previous_tail_line)
+        || parsed_previous_source.items.iter().any(|item| {
+            matches!(
+                item,
+                AstItem::Args(args)
+                    if args.span.is_root_source() && args.span.line >= rebaser.previous_tail_line
+            )
+        });
+    let args_options = if rebuild_args_tail {
+        Some(incremental_arg_options_from_report(report)?)
+    } else {
+        None
+    };
     let rebuild_class_tail = !semantic.classes.is_empty() || !semantic.class_objects.is_empty();
     let rebuild_domain_tail = !semantic.domains.is_empty();
     let rebuild_state_space_type_tail = !semantic.state_space_type_blocks.is_empty();
@@ -2670,10 +2712,6 @@ fn rebase_supported_workflow_tail_spans(
                 .functions
                 .iter()
                 .any(|item| item.line >= rebaser.previous_tail_line))
-        || semantic
-            .args_blocks
-            .iter()
-            .any(|item| item.line >= rebaser.previous_tail_line)
         || semantic
             .classes
             .iter()
@@ -2723,6 +2761,7 @@ fn rebase_supported_workflow_tail_spans(
     let previous_tail_program = (rebuild_const_tail
         || rebuild_function_tail
         || rebuild_schema_tail
+        || rebuild_args_tail
         || rebuild_class_tail
         || rebuild_domain_tail
         || rebuild_state_space_type_tail
@@ -2750,6 +2789,17 @@ fn rebase_supported_workflow_tail_spans(
             rebaser.previous_tail_line,
         )?;
         if !schema_tail_metadata_matches_derived(semantic, &rebuilt) {
+            return None;
+        }
+    }
+    if rebuild_args_tail {
+        let rebuilt = rebuild_args_tail_metadata(
+            previous_tail_program.as_ref()?,
+            semantic,
+            args_options.as_ref()?,
+            rebaser.previous_tail_line,
+        )?;
+        if !args_tail_metadata_matches_derived(semantic, &rebuilt) {
             return None;
         }
     }
@@ -2864,6 +2914,7 @@ fn rebase_supported_workflow_tail_spans(
     if rebuild_const_tail
         || rebuild_function_tail
         || rebuild_schema_tail
+        || rebuild_args_tail
         || rebuild_class_tail
         || rebuild_domain_tail
         || rebuild_state_space_type_tail
@@ -3235,6 +3286,16 @@ fn rebase_supported_workflow_tail_spans(
     }
     for value in &mut semantic.arg_values {
         rebaser.rebase_line(&mut value.line)?;
+    }
+    if rebuild_args_tail {
+        let parsed = parser::parse_source(rebaser.source);
+        let rebuilt = rebuild_args_tail_metadata(
+            &parsed,
+            semantic,
+            args_options.as_ref()?,
+            rebaser.source_tail_line,
+        )?;
+        replace_args_tail_metadata(semantic, rebuilt)?;
     }
     for dependency in &mut semantic.environment_dependencies {
         rebaser.rebase_line(&mut dependency.line)?;
@@ -5275,14 +5336,136 @@ fn analyze_incremental_args_block(program: &ParsedProgram) -> Option<Vec<ArgsBlo
     (output.semantic_program == empty).then_some(args_blocks)
 }
 
+fn rebuild_args_tail_metadata(
+    parsed: &ParsedProgram,
+    program: &SemanticProgram,
+    options: &CheckOptions,
+    tail_line: usize,
+) -> Option<RebuiltArgsTailMetadata> {
+    let items = parsed
+        .items
+        .iter()
+        .filter(|item| match item {
+            AstItem::Args(declaration) => {
+                declaration.span.is_root_source() && declaration.span.line >= tail_line
+            }
+            AstItem::ArgsField(declaration) => {
+                declaration.span.is_root_source() && declaration.line >= tail_line
+            }
+            _ => false,
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let block_count = items
+        .iter()
+        .filter(|item| matches!(item, AstItem::Args(_)))
+        .count();
+    if block_count != 1 || program.args_blocks.len() != 1 {
+        return None;
+    }
+    let args_offset = program.args_blocks.len().checked_sub(block_count)?;
+    let previous_tail = program.args_blocks.get(args_offset..)?;
+    if previous_tail.iter().any(|args| !args.span.is_root_source()) {
+        return None;
+    }
+
+    let filtered = ParsedProgram {
+        lines: parsed.lines.clone(),
+        items,
+    };
+    let mut output = semantic::analyze(&filtered);
+    if !output.diagnostics.is_empty() || !output.inferred_declarations.is_empty() {
+        return None;
+    }
+    let args_blocks = std::mem::take(&mut output.semantic_program.args_blocks);
+    let last_line = parsed.lines.last()?.line;
+    if args_blocks.len() != previous_tail.len()
+        || !incremental_args_blocks_are_well_formed(&args_blocks, last_line)
+    {
+        return None;
+    }
+
+    let empty = semantic::analyze(&ParsedProgram {
+        lines: Vec::new(),
+        items: Vec::new(),
+    })
+    .semantic_program;
+    output.semantic_program.workflow = empty.workflow.clone();
+    if output.semantic_program != empty {
+        return None;
+    }
+
+    let mut rebuilt_program = program.clone();
+    rebuilt_program
+        .args_blocks
+        .get_mut(args_offset..)?
+        .clone_from_slice(&args_blocks);
+    rebuilt_program.arg_values.clear();
+    let (arg_values, diagnostics) = resolve_arg_values(&rebuilt_program, options);
+    if !diagnostics.is_empty()
+        || !incremental_arg_values_match_fields(&rebuilt_program.args_blocks, &arg_values)
+    {
+        return None;
+    }
+    Some(RebuiltArgsTailMetadata {
+        args_offset,
+        args_blocks,
+        arg_values,
+    })
+}
+
+fn args_tail_metadata_matches_derived(
+    program: &SemanticProgram,
+    rebuilt: &RebuiltArgsTailMetadata,
+) -> bool {
+    program.args_blocks.get(rebuilt.args_offset..) == Some(rebuilt.args_blocks.as_slice())
+        && program.arg_values == rebuilt.arg_values
+}
+
+fn args_tail_contract_is_stable(previous: &ArgsBlockInfo, source: &ArgsBlockInfo) -> bool {
+    previous.name == source.name
+        && previous.fields.len() == source.fields.len()
+        && previous
+            .fields
+            .iter()
+            .zip(&source.fields)
+            .all(|(previous, source)| {
+                previous.name == source.name
+                    && previous.type_name == source.type_name
+                    && previous.display_unit == source.display_unit
+                    && previous.default_value == source.default_value
+                    && previous.redacted == source.redacted
+                    && previous.required == source.required
+            })
+}
+
+fn replace_args_tail_metadata(
+    program: &mut SemanticProgram,
+    rebuilt: RebuiltArgsTailMetadata,
+) -> Option<()> {
+    let previous_tail = program.args_blocks.get(rebuilt.args_offset..)?;
+    if previous_tail.len() != rebuilt.args_blocks.len()
+        || previous_tail.iter().any(|args| !args.span.is_root_source())
+        || !previous_tail
+            .iter()
+            .zip(&rebuilt.args_blocks)
+            .all(|(previous, source)| args_tail_contract_is_stable(previous, source))
+        || program.arg_values != rebuilt.arg_values
+    {
+        return None;
+    }
+    program
+        .args_blocks
+        .get_mut(rebuilt.args_offset..)?
+        .clone_from_slice(&rebuilt.args_blocks);
+    program.arg_values = rebuilt.arg_values;
+    uncertainty::resolved_argument_diagnostics(program)
+        .is_empty()
+        .then_some(())
+}
+
 fn incremental_arg_options_from_report(report: &CheckReport) -> Option<CheckOptions> {
-    if !incremental_args_blocks_are_well_formed(
-        &report.semantic_program.args_blocks,
-        report.syntax_summary.lines,
-    ) || !incremental_arg_values_match_fields(
-        &report.semantic_program.args_blocks,
-        &report.semantic_program.arg_values,
-    ) {
+    if !incremental_args_prefix_matches_report(report, report.syntax_summary.lines) {
         return None;
     }
     let mut args = Vec::new();
@@ -22490,6 +22673,299 @@ factor = 0.5
             .missing_policies
             .iter()
             .all(|policy| policy.execution_plan.is_some()));
+    }
+
+    #[test]
+    fn incrementally_rechecks_changed_blocks_before_unchanged_args_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "args {\n",
+            "    threshold: Length [m] = 2 m\n",
+            "    label: String = \"baseline\"\n",
+            "}\n",
+            "limit = args.threshold\n",
+            "print \"args tail ready\"\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "args {\n",
+            "    threshold: Length [m] = 2 m\n",
+            "    label: String = \"baseline\"\n",
+            "}\n",
+            "limit = args.threshold\n",
+            "print \"args tail ready\"\n",
+        );
+        let options = CheckOptions {
+            args: vec![ArgOverride {
+                name: "threshold".to_owned(),
+                value: "4 m".to_owned(),
+            }],
+            ..CheckOptions::default()
+        };
+        let previous = check_source(
+            "incremental-sampling-args-tail.eng",
+            previous_source,
+            &options,
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        let rebuilt = rebuild_args_tail_metadata(
+            &parser::parse_source(previous_source),
+            &previous.semantic_program,
+            &options,
+            previous.semantic_program.args_blocks[0].line,
+        )
+        .expect("old-source Args metadata should rebuild exactly");
+        assert!(args_tail_metadata_matches_derived(
+            &previous.semantic_program,
+            &rebuilt,
+        ));
+
+        let reused = recheck_sampling_block_incrementally(&previous, previous_source, source)
+            .expect("unchanged root Args tails should support checked rebuilding");
+        let fresh = check_source("incremental-sampling-args-tail.eng", source, &options);
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(reused.semantic_program.args_blocks[0].line, 9);
+        assert_eq!(reused.semantic_program.args_blocks[0].fields[0].line, 10);
+        assert_eq!(reused.semantic_program.arg_values[0].line, 10);
+        assert_eq!(reused.semantic_program.arg_values[0].source, "cli");
+        assert_eq!(reused.semantic_program.arg_values[0].value, "4 m");
+        assert_eq!(
+            reused
+                .semantic_program
+                .typed_bindings
+                .iter()
+                .find(|binding| binding.name == "limit")
+                .expect("Args-dependent scalar binding")
+                .line,
+            13
+        );
+
+        let same_width_source = previous_source.replacen("seed = 42", "seed = 84", 1);
+        let same_width_reused =
+            recheck_sampling_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("same-width sampling edits should verify and preserve Args tails");
+        let same_width_fresh = check_source(
+            "incremental-sampling-args-tail.eng",
+            &same_width_source,
+            &options,
+        );
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_tail = source.replacen("2 m", "3 m", 1);
+        assert!(
+            recheck_sampling_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "changed Args tails must use full analysis"
+        );
+        let mut stale_field = previous.clone();
+        stale_field.semantic_program.args_blocks[0].fields[0].display_unit = "cm".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(
+                &stale_field,
+                previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "stale Args field metadata must reject same-width reuse"
+        );
+        let mut stale_value = previous.clone();
+        stale_value
+            .semantic_program
+            .arg_values
+            .iter_mut()
+            .find(|value| value.name == "label")
+            .expect("default-backed Args value")
+            .value = "stale".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(
+                &stale_value,
+                previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "stale resolved Args values must reject same-width reuse"
+        );
+        let mut import_owned_args = previous.clone();
+        import_owned_args.semantic_program.args_blocks[0]
+            .span
+            .source_id = SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(
+                &import_owned_args,
+                previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "Args tails with import-owned spans must retain full analysis"
+        );
+
+        let secret_previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "args {\n",
+            "    token: Secret[String]\n",
+            "}\n",
+            "print \"secret args tail ready\"\n",
+        );
+        let secret_source = secret_previous_source.replacen("seed = 42", "seed = 84", 1);
+        let secret_options = CheckOptions {
+            args: vec![ArgOverride {
+                name: "token".to_owned(),
+                value: "private-token".to_owned(),
+            }],
+            ..CheckOptions::default()
+        };
+        let secret_previous = check_source(
+            "incremental-secret-args-tail.eng",
+            secret_previous_source,
+            &secret_options,
+        );
+        assert!(
+            secret_previous.diagnostics.is_empty(),
+            "unexpected secret Args diagnostics: {:#?}",
+            secret_previous.diagnostics
+        );
+        assert!(
+            recheck_sampling_block_incrementally(
+                &secret_previous,
+                secret_previous_source,
+                &secret_source,
+            )
+            .is_none(),
+            "redacted CLI values cannot be reconstructed from a prior report"
+        );
+
+        let previous_function_source = concat!(
+            "fn identity(value: Length [m]) -> Length [m] {\n",
+            "    result = value\n",
+            "    return result\n",
+            "}\n",
+            "args {\n",
+            "    threshold: Length [m] = 2 m\n",
+            "}\n",
+            "limit = args.threshold\n",
+            "print \"function args tail ready\"\n",
+        );
+        let function_source = concat!(
+            "fn identity(value: Length [m]) -> Length [m] {\n",
+            "    adjusted = value\n",
+            "    result = adjusted\n",
+            "    return result\n",
+            "}\n",
+            "args {\n",
+            "    threshold: Length [m] = 2 m\n",
+            "}\n",
+            "limit = args.threshold\n",
+            "print \"function args tail ready\"\n",
+        );
+        let previous_function = check_source(
+            "incremental-function-args-tail.eng",
+            previous_function_source,
+            &CheckOptions::default(),
+        );
+        let reused_function = recheck_function_block_incrementally(
+            &previous_function,
+            previous_function_source,
+            function_source,
+        )
+        .expect("a stable changed function should preserve a later root Args block");
+        let fresh_function = check_source(
+            "incremental-function-args-tail.eng",
+            function_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused_function, &fresh_function, function_source);
+        assert_eq!(reused_function.semantic_program.args_blocks[0].line, 6);
+        assert_eq!(reused_function.semantic_program.arg_values[0].line, 7);
+
+        let previous_schema_source = concat!(
+            "schema PrimaryData {\n",
+            "    primary: Length [m]\n",
+            "    constraints {\n",
+            "        primary >= 0 m\n",
+            "    }\n",
+            "}\n",
+            "args {\n",
+            "    threshold: Length [m] = 2 m\n",
+            "}\n",
+            "limit = args.threshold\n",
+            "print \"schema args tail ready\"\n",
+        );
+        let schema_source = concat!(
+            "schema PrimaryData {\n",
+            "    primary: Length [m]\n",
+            "    constraints {\n",
+            "        primary >= 0 m\n",
+            "        primary <= 10 m\n",
+            "    }\n",
+            "}\n",
+            "args {\n",
+            "    threshold: Length [m] = 2 m\n",
+            "}\n",
+            "limit = args.threshold\n",
+            "print \"schema args tail ready\"\n",
+        );
+        let previous_schema = check_source(
+            "incremental-schema-args-tail.eng",
+            previous_schema_source,
+            &CheckOptions::default(),
+        );
+        let reused_schema = recheck_schema_block_incrementally(
+            &previous_schema,
+            previous_schema_source,
+            schema_source,
+        )
+        .expect("a stable changed schema should preserve a later root Args block");
+        let fresh_schema = check_source(
+            "incremental-schema-args-tail.eng",
+            schema_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused_schema, &fresh_schema, schema_source);
+        assert_eq!(reused_schema.semantic_program.args_blocks[0].line, 8);
+        assert_eq!(reused_schema.semantic_program.arg_values[0].line, 9);
     }
 
     #[test]

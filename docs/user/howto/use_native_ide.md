@@ -141,7 +141,12 @@ Editor
   typed constraint/missing-policy plan, and expected/typed/hover/type/unit
   column records. This supports unchanged schema tails after function, schema,
   or sampling edits, including a changed first schema before a later stable
-  schema; ordered imported-schema prefixes remain untouched. This includes unchanged native
+  schema; ordered imported-schema prefixes remain untouched. A later root Args
+  block is likewise rebuilt with complete field/type/unit/default/span and
+  resolved-value records. Non-secret CLI overrides are reconstructed before the
+  new records are accepted; changed Args text, stale default-backed values,
+  secret CLI values, duplicate blocks or fields, and non-root ownership select
+  full analysis. This includes unchanged native
   HTTP requests and downloads: their request binding, URL, and owner line metadata moves only
   after the old and new source slices match, and attached `with` options follow
   the same checked tail. Unchanged `copy`, `move`, `delete`, `mkdir`, and
@@ -190,10 +195,11 @@ Editor
   templates, parameters, inputs, ports, local expressions/equations, constructor
   instances/arguments, connections, and complete assembly graph metadata can
   move under the same exact reconstruction rule. Function tails force the same
-  old-report reconstruction even for same-width sampling edits; root const and
-  root schema tails force the same check. Root functions or schemas with ambiguous source ownership,
+  old-report reconstruction even for same-width sampling edits; root const,
+  root schema, and root Args tails force the same check. Root functions,
+  schemas, or Args blocks with ambiguous source ownership,
   import-owned const/class/object/domain/state-space/component definitions,
-  changed or stale function/const/schema/component tails, and sampling line movement
+  changed or stale function/const/schema/Args/component tails, and sampling line movement
   with static file imports use full analysis.
   Redacted CLI
   values, runtime-dependent or invalid defaults,
