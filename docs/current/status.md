@@ -223,7 +223,14 @@ review material. It is not a broad solver claim.
   typed, hover, type, and unit records must reproduce from the old source before
   records rebuilt at new positions are accepted. Changed or stale const tails,
   stale parallel records, and import-owned const metadata use full analysis. A
-  third strict path,
+  later root schema tail is also reconstructed instead of span-shifted. The
+  compiler rebuilds complete schema/column records, typed constraint and
+  missing-policy execution plans, and each column's expected, typed, hover,
+  type, and unit records from the old and new parser-owned source. This lets a
+  changed stable-contract function or schema and a changed sampling block retain
+  later unchanged root schemas; an ordered imported-schema prefix is preserved.
+  Changed schema-tail text, stale plans or parallel records, ambiguous root
+  ownership, and duplicate schema identities use full analysis. A third strict path,
   `recheck_schema_block_incrementally`, reparses one root schema, its
   columns, constraints, and missing policies, rebuilds all parallel column
   metadata, and rechecks a following scalar suffix. When the schema name and
@@ -254,6 +261,7 @@ review material. It is not a broad solver claim.
   changed domain tails or stale domain records,
   changed or stale pure-function tails,
   changed or stale const tails or import-owned const records,
+  changed or stale schema tails or ambiguous root-schema ownership,
   changed or stale state-space type/system/vector/operator tails,
   changed system tails or stale system/vector/operator/parallel records,
   changed component tails or stale template/instance/connection/assembly

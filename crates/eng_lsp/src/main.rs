@@ -13949,6 +13949,124 @@ mod tests {
     }
 
     #[test]
+    fn changed_blocks_before_schema_tails_use_incremental_recheck() {
+        let root = std::env::temp_dir().join(format!(
+            "eng_lsp_sampling_schema_tail_cache_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("sampling schema-tail fixture should be created");
+        let path = root.join("current.eng");
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "schema SensorData {\n",
+            "    time: DateTime index\n",
+            "    value: Length [m]\n",
+            "    constraints {\n",
+            "        time is monotonic\n",
+            "        value between 0 m and 10 m\n",
+            "    }\n",
+            "    missing {\n",
+            "        value: interpolate max_gap=5 min\n",
+            "    }\n",
+            "}\n",
+            "print \"schema tail ready\"\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "schema SensorData {\n",
+            "    time: DateTime index\n",
+            "    value: Length [m]\n",
+            "    constraints {\n",
+            "        time is monotonic\n",
+            "        value between 0 m and 10 m\n",
+            "    }\n",
+            "    missing {\n",
+            "        value: interpolate max_gap=5 min\n",
+            "    }\n",
+            "}\n",
+            "print \"schema tail ready\"\n",
+        );
+        std::fs::write(&path, initial_source)
+            .expect("sampling schema-tail source should be written");
+        let path = path
+            .canonicalize()
+            .expect("sampling schema-tail source should exist");
+        let uri = file_uri_from_path(&path);
+        let mut documents = Documents::new();
+        documents.insert(
+            uri.clone(),
+            DocumentState::new(initial_source.to_owned(), Some(1)),
+        );
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, initial_source, &documents),
+            snapshot_for_source(&path, initial_source)
+        );
+        let change = json!({
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 2 },
+                "contentChanges": [{ "text": source }]
+            }
+        });
+        let (changed_uri, changed_state) = document_state_from_notification(&change, &documents)
+            .expect("sampling schema-tail edit should be accepted");
+        documents.insert(changed_uri.clone(), changed_state);
+        let affected = diagnostic_documents_after_change(&changed_uri, &documents);
+        invalidate_dependent_document_analyses(&changed_uri, &affected);
+
+        assert_eq!(
+            snapshot_for_open_documents(&path, source, &documents),
+            snapshot_for_source(&path, source)
+        );
+        assert_eq!(
+            documents[&uri].sampling_block_reuse_count(),
+            1,
+            "unchanged root schema tails should use sampling-block reuse"
+        );
+        let cache = documents[&uri]
+            .analysis_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let report = &cache
+            .analysis
+            .as_ref()
+            .expect("sampling schema-tail analysis should be cached")
+            .report;
+        assert_eq!(report.semantic_program.sample_generations[0].count, 12);
+        let schema = &report.semantic_program.schemas[0];
+        assert_eq!(schema.line, 9);
+        assert_eq!(schema.columns[0].line, 10);
+        assert_eq!(schema.constraints[0].line, 13);
+        assert_eq!(schema.missing_policies[0].line, 17);
+        assert!(schema
+            .constraints
+            .iter()
+            .all(|constraint| constraint.execution_plan.is_some()));
+        assert!(schema
+            .missing_policies
+            .iter()
+            .all(|policy| policy.execution_plan.is_some()));
+        drop(cache);
+
+        std::fs::remove_dir_all(&root).expect("sampling schema-tail fixture should be removed");
+    }
+
+    #[test]
     fn scalar_suffix_edits_after_rich_prefix_use_incremental_compiler_recheck() {
         let root = std::env::temp_dir().join(format!(
             "eng_lsp_rich_prefix_scalar_analysis_cache_{}",

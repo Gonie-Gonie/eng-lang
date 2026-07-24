@@ -5416,6 +5416,7 @@ fn assert_native_ide_ui_behavior_status_labels() -> Result<(), String> {
         "native_ide_reuses_sampling_blocks_before_component_assembly_tails",
         "native_ide_reuses_changed_blocks_before_function_tails",
         "native_ide_reuses_changed_blocks_before_const_tails",
+        "native_ide_reuses_changed_blocks_before_schema_tails",
         "native_ide_incremental_analysis_rejects_stale_or_different_context",
         "native_ide_signature_help_uses_compiler_analysis_and_utf16_positions",
     ] {
@@ -7543,6 +7544,107 @@ mod tests {
             reused.semantic_program.consts[2].expression,
             "baseline * factor"
         );
+    }
+
+    #[test]
+    fn native_ide_reuses_changed_blocks_before_schema_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+        }
+
+        let state = IdeState::default();
+        let path = Path::new("native_ide_sampling_schema_tail_cache.eng");
+        let documents = Vec::new();
+        let initial_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "schema SensorData {\n",
+            "    time: DateTime index\n",
+            "    value: Length [m]\n",
+            "    constraints {\n",
+            "        time is monotonic\n",
+            "        value between 0 m and 10 m\n",
+            "    }\n",
+            "    missing {\n",
+            "        value: interpolate max_gap=5 min\n",
+            "    }\n",
+            "}\n",
+            "print \"schema tail ready\"\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "schema SensorData {\n",
+            "    time: DateTime index\n",
+            "    value: Length [m]\n",
+            "    constraints {\n",
+            "        time is monotonic\n",
+            "        value between 0 m and 10 m\n",
+            "    }\n",
+            "    missing {\n",
+            "        value: interpolate max_gap=5 min\n",
+            "    }\n",
+            "}\n",
+            "print \"schema tail ready\"\n",
+        );
+
+        let initial = ide_analysis_report(&state, path, initial_source, &documents)
+            .expect("initial sampling schema-tail analysis");
+        let validated_at = state
+            .analysis
+            .lock()
+            .expect("analysis cache")
+            .as_ref()
+            .expect("cached sampling schema-tail analysis")
+            .validated_at;
+        let reused = ide_analysis_report(&state, path, source, &documents)
+            .expect("changed sampling schema-tail analysis");
+        assert!(!Arc::ptr_eq(&initial, &reused));
+        let fresh = check_source(path, source, &CheckOptions::default());
+        assert_fresh_equivalent(&reused, &fresh);
+        assert_eq!(
+            state
+                .analysis
+                .lock()
+                .expect("analysis cache")
+                .as_ref()
+                .expect("cached changed sampling schema-tail analysis")
+                .validated_at,
+            validated_at,
+            "schema-tail reuse must retain the original hard validation deadline"
+        );
+        assert_eq!(reused.semantic_program.sample_generations[0].count, 12);
+        let schema = &reused.semantic_program.schemas[0];
+        assert_eq!(schema.line, 9);
+        assert_eq!(schema.columns[0].line, 10);
+        assert_eq!(schema.constraints[0].line, 13);
+        assert_eq!(schema.missing_policies[0].line, 17);
+        assert!(schema
+            .constraints
+            .iter()
+            .all(|constraint| constraint.execution_plan.is_some()));
+        assert!(schema
+            .missing_policies
+            .iter()
+            .all(|policy| policy.execution_plan.is_some()));
     }
 
     #[test]

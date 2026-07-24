@@ -95,7 +95,13 @@ and next cleanup action.
   top-level `const` declarations are reanalyzed as complete `ConstInfo`,
   expected, typed, hover, type, and unit records; changed text, stale records,
   or import-owned const metadata select full analysis. Same-width sampling edits
-  also verify the old const records before reuse. This
+  also verify the old const records before reuse. Later root schemas follow the
+  same parser-owned rebuild contract for complete schema/column records, typed
+  constraint and missing-policy plans, and every expected/typed/hover/type/unit
+  column record. Changed stable-contract functions or schemas and changed
+  sampling blocks may retain those later schemas; same-width sampling edits
+  verify the old schema records, and ordered imported-schema prefixes remain
+  untouched. This
   includes Args field/default/unit changes with reproducible non-secret CLI
   overrides; function name/signature/unit/local/line-count changes; and schema
   name/column/type/unit/default/constraint/missing-policy changes; and canonical
@@ -136,7 +142,7 @@ and next cleanup action.
   ordered locals and inferred types, return expressions, statuses, spans, and
   lines are reconstructed and revalidated as one function-signature environment.
   Changed stable-contract functions may retain later unchanged functions. Root
-  function records with ambiguous source ownership, plus import-owned
+  function or schema records with ambiguous source ownership, plus import-owned
   state-space and component tails, retain full analysis.
 - Next cleanup: keep primary TimeSeries/schema/unit/report/check flows ahead of
   advanced system, component-graph, and kernel detail, then replace the current

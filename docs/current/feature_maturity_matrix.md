@@ -386,10 +386,14 @@ separate.
   The integrated entry point also replaces changed constraint and missing-policy
   execution plans before an unchanged workflow tail when the schema name and
   complete column contract remain stable. It validates and rebases unchanged
-  CSV/config promotions plus supported later workflow metadata. Additional root
-  schemas, invalid policies, column-contract or tail edits in the workflow form,
-  changed imports, stale ownership, unsupported source-ranged tail families,
-  and unsupported nested blocks use full analysis.
+  CSV/config promotions plus supported later workflow metadata. Later unchanged
+  root schemas are accepted in the workflow form under the common checked-tail
+  contract; the compiler rebuilds their columns, typed constraint/missing-policy
+  plans, and five parallel column records while preserving an ordered
+  imported-schema prefix. Additional changed schemas, invalid policies,
+  column-contract or tail edits, changed imports, stale or ambiguous ownership,
+  unsupported source-ranged tail families, and unsupported nested blocks use
+  full analysis.
   A fourth `recheck_sampling_block_incrementally` entry point first uses the
   compatibility `recheck_sampling_block_and_scalar_suffix_incrementally`
   path to reparse one root native `sample lhs|random|grid` binding and its attached
@@ -415,6 +419,10 @@ separate.
   `ConstInfo` and the expected/typed/hover/type/unit records must reproduce from
   the old report before complete records at new positions are accepted. A const
   tail likewise forces same-width sampling edits through old-report verification.
+  Root schema tails follow the same rule for complete schema/column metadata,
+  typed constraint and missing-policy execution plans, and each column's
+  expected/typed/hover/type/unit records. Same-width sampling edits verify the
+  old schema records too; ordered imported-schema prefixes remain untouched.
   Root component tails are reconstructed rather than shifted: templates,
   parameters, inputs, ports, local expressions/equations,
   constructor instances/arguments, connections, and the complete assembly
@@ -424,8 +432,8 @@ separate.
   Invalid sampling specifications, warning-producing
   compatibility aliases, nested option objects, changed compound sample-member
   expressions, static file imports during line movement, changed or stale
-  function, const, or component tails, ambiguous root-function ownership, or
-  import-owned const/component ownership,
+  function, const, schema, or component tails, ambiguous root-function/schema
+  ownership, or import-owned const/component ownership,
   unsupported source-ranged tail families, parameter-contract edits, and changed
   workflow statements use full analysis.
   Axis metadata is rebuilt and cache records are rekeyed

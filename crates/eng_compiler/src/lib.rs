@@ -1107,9 +1107,11 @@ fn recheck_function_block_with_unchanged_workflow_tail_incrementally(
 /// and missing-policy execution plans while validating and rebasing supported downstream compiler
 /// spans. Later root pure functions are reconstructed and revalidated from parser-owned source;
 /// later root `const` declarations and all five parallel typing records are reanalyzed as a unit.
-/// Imported const metadata, unsupported source-ranged workflow families, diagnostics, stale
-/// metadata, changed column contracts, or any changed tail text return `None` for a normal full
-/// check.
+/// Later unchanged root schemas are likewise rebuilt with every column, constraint/missing-policy
+/// execution plan, and five parallel column records. Imported schema prefixes remain ordered and
+/// untouched. Imported const metadata, unsupported source-ranged workflow families, diagnostics,
+/// stale metadata, changed column contracts, or any changed tail text return `None` for a normal
+/// full check.
 pub fn recheck_schema_block_incrementally(
     report: &CheckReport,
     previous_source: &str,
@@ -1315,7 +1317,19 @@ fn recheck_schema_block_with_unchanged_workflow_tail_incrementally(
     rebase_supported_workflow_tail_spans(&mut reused, &rebaser)?;
 
     let semantic = &mut reused.semantic_program;
-    semantic.schemas = replacement.schemas;
+    if semantic.schemas.len() != replacement.schemas.len() {
+        return None;
+    }
+    let source_schema_index = replacement
+        .schemas
+        .iter()
+        .position(|schema| schema.span.is_root_source())?;
+    if semantic.schemas.get(source_schema_index)?.name
+        != replacement.schemas[source_schema_index].name
+    {
+        return None;
+    }
+    semantic.schemas[source_schema_index] = replacement.schemas[source_schema_index].clone();
     replace_same_length_record_slice(
         &mut semantic.expected_types,
         record_offsets.expected,
@@ -1390,11 +1404,12 @@ fn recheck_schema_block_with_unchanged_workflow_tail_incrementally(
 /// removed inside the block when the report has no static file imports. Exact root-source spans and
 /// line metadata in the supported unchanged workflow tail are rebased by the resulting deltas. Root
 /// `const` declarations with their five parallel typing records, pure functions, state-space type
-/// blocks, scalar systems, state-space vectors, linear operators, component templates, constructor
-/// instances, connections, and assembly graphs are rebuilt from parser-owned source and derived
-/// metadata instead of being shifted blindly. Imported const metadata, unsupported source-ranged
-/// workflow families, any ownership, parameter-contract, source-span, diagnostic, or stale-report
-/// ambiguity return `None` for a normal full check.
+/// blocks, schemas with their columns/plans/five parallel records, scalar systems, state-space
+/// vectors, linear operators, component templates, constructor instances, connections, and
+/// assembly graphs are rebuilt from parser-owned source and derived metadata instead of being
+/// shifted blindly. Imported schema prefixes remain ordered; imported const metadata, unsupported
+/// source-ranged workflow families, any ownership, parameter-contract, source-span, diagnostic, or
+/// stale-report ambiguity return `None` for a normal full check.
 pub fn recheck_sampling_block_incrementally(
     report: &CheckReport,
     previous_source: &str,
@@ -1589,10 +1604,21 @@ fn recheck_sampling_block_with_unchanged_workflow_tail_incrementally(
         .consts
         .iter()
         .any(|constant| constant.line >= previous_tail_line);
+    let has_schema_tail = parser::parse_source(previous_source)
+        .items
+        .iter()
+        .any(|item| {
+            matches!(
+                item,
+                AstItem::Schema(schema)
+                    if schema.span.is_root_source() && schema.span.line >= previous_tail_line
+            )
+        });
     if previous_tail_offset != source_tail_offset
         || previous_tail_line != source_tail_line
         || has_function_tail
         || has_const_tail
+        || has_schema_tail
     {
         let rebaser = IncrementalRootSpanRebaser {
             previous_source,
@@ -1888,6 +1914,12 @@ struct IncrementalSchemaSemanticRecords {
     unit_derivations: Vec<UnitDerivation>,
 }
 
+struct RebuiltSchemaTailMetadata {
+    schema_offset: usize,
+    schemas: Vec<SchemaInfo>,
+    records: IncrementalSchemaSemanticRecords,
+}
+
 struct IncrementalSchemaBlockAnalysis {
     schema: SchemaInfo,
     records: IncrementalSchemaSemanticRecords,
@@ -1921,12 +1953,17 @@ fn incremental_schema_block_replacement(
         .position(|schema| schema.span.is_root_source())?;
     let imported_schemas = report.semantic_program.schemas.get(..root_schema_offset)?;
     let root_schemas = report.semantic_program.schemas.get(root_schema_offset..)?;
-    if root_schemas != std::slice::from_ref(&previous_analysis.schema)
+    if root_schemas.first() != Some(&previous_analysis.schema)
         || imported_schemas
             .iter()
             .any(|schema| schema.span.is_root_source())
+        || root_schemas
+            .iter()
+            .skip(1)
+            .any(|schema| !schema.span.is_root_source())
         || imported_schemas
             .iter()
+            .chain(root_schemas.iter().skip(1))
             .any(|schema| schema.name == source_analysis.schema.name)
     {
         return None;
@@ -1934,6 +1971,7 @@ fn incremental_schema_block_replacement(
 
     let mut schemas = imported_schemas.to_vec();
     schemas.push(source_analysis.schema);
+    schemas.extend_from_slice(&root_schemas[1..]);
     Some(IncrementalSchemaBlockReplacement {
         schemas,
         previous_records: previous_analysis.records,
@@ -2589,12 +2627,24 @@ fn rebase_supported_workflow_tail_spans(
     rebaser: &IncrementalRootSpanRebaser<'_>,
 ) -> Option<()> {
     let semantic = &report.semantic_program;
+    let parsed_previous_source = parser::parse_source(rebaser.previous_source);
     let rebuild_const_tail = semantic.consts.iter().any(|constant| {
         constant.span.is_root_source() && constant.line >= rebaser.previous_tail_line
     });
     let rebuild_function_tail = semantic.functions.iter().any(|function| {
         function.span.is_root_source() && function.line >= rebaser.previous_tail_line
     });
+    let rebuild_schema_tail =
+        semantic.schemas.iter().any(|schema| {
+            schema.span.is_root_source() && schema.line >= rebaser.previous_tail_line
+        }) || parsed_previous_source.items.iter().any(|item| {
+            matches!(
+                item,
+                AstItem::Schema(schema)
+                    if schema.span.is_root_source()
+                        && schema.span.line >= rebaser.previous_tail_line
+            )
+        });
     let rebuild_class_tail = !semantic.classes.is_empty() || !semantic.class_objects.is_empty();
     let rebuild_domain_tail = !semantic.domains.is_empty();
     let rebuild_state_space_type_tail = !semantic.state_space_type_blocks.is_empty();
@@ -2620,10 +2670,6 @@ fn rebase_supported_workflow_tail_spans(
                 .functions
                 .iter()
                 .any(|item| item.line >= rebaser.previous_tail_line))
-        || semantic
-            .schemas
-            .iter()
-            .any(|item| item.line >= rebaser.previous_tail_line)
         || semantic
             .args_blocks
             .iter()
@@ -2676,12 +2722,13 @@ fn rebase_supported_workflow_tail_spans(
     }
     let previous_tail_program = (rebuild_const_tail
         || rebuild_function_tail
+        || rebuild_schema_tail
         || rebuild_class_tail
         || rebuild_domain_tail
         || rebuild_state_space_type_tail
         || rebuild_system_tail
         || rebuild_component_tail)
-        .then(|| parser::parse_source(rebaser.previous_source));
+        .then_some(parsed_previous_source);
     if rebuild_const_tail {
         let rebuilt =
             semantic::rebuild_const_tail_metadata(previous_tail_program.as_ref()?, semantic)?;
@@ -2693,6 +2740,16 @@ fn rebase_supported_workflow_tail_spans(
         let functions =
             semantic::rebuild_function_tail_metadata(previous_tail_program.as_ref()?, semantic)?;
         if functions != semantic.functions {
+            return None;
+        }
+    }
+    if rebuild_schema_tail {
+        let rebuilt = rebuild_schema_tail_metadata(
+            previous_tail_program.as_ref()?,
+            semantic,
+            rebaser.previous_tail_line,
+        )?;
+        if !schema_tail_metadata_matches_derived(semantic, &rebuilt) {
             return None;
         }
     }
@@ -2806,6 +2863,7 @@ fn rebase_supported_workflow_tail_spans(
     }
     if rebuild_const_tail
         || rebuild_function_tail
+        || rebuild_schema_tail
         || rebuild_class_tail
         || rebuild_domain_tail
         || rebuild_state_space_type_tail
@@ -2819,6 +2877,11 @@ fn rebase_supported_workflow_tail_spans(
         if rebuild_const_tail {
             let rebuilt = semantic::rebuild_const_tail_metadata(&parsed, semantic)?;
             semantic::replace_const_tail_metadata(semantic, rebuilt)?;
+        }
+        if rebuild_schema_tail {
+            let rebuilt =
+                rebuild_schema_tail_metadata(&parsed, semantic, rebaser.source_tail_line)?;
+            replace_schema_tail_metadata(semantic, rebuilt)?;
         }
         if rebuild_class_tail {
             let (classes, class_objects) =
@@ -4592,6 +4655,427 @@ fn analyze_incremental_schema_block(
     output.semantic_program.axis_infos = empty.axis_infos.clone();
     output.semantic_program.workflow = empty.workflow.clone();
     (output.semantic_program == empty).then_some(IncrementalSchemaBlockAnalysis { schema, records })
+}
+
+fn rebuild_schema_tail_metadata(
+    parsed: &ParsedProgram,
+    program: &SemanticProgram,
+    tail_line: usize,
+) -> Option<RebuiltSchemaTailMetadata> {
+    let first_root_offset = program
+        .schemas
+        .iter()
+        .position(|schema| schema.span.is_root_source())
+        .unwrap_or(program.schemas.len());
+    if program.schemas[first_root_offset..]
+        .iter()
+        .any(|schema| !schema.span.is_root_source())
+        || program
+            .schemas
+            .iter()
+            .map(|schema| schema.name.as_str())
+            .collect::<HashSet<_>>()
+            .len()
+            != program.schemas.len()
+    {
+        return None;
+    }
+
+    let items = parsed
+        .items
+        .iter()
+        .filter(|item| match item {
+            AstItem::Schema(declaration) => {
+                declaration.span.is_root_source() && declaration.span.line >= tail_line
+            }
+            AstItem::ExplicitDecl(declaration) => {
+                declaration.context == ParseContext::Schema
+                    && declaration.span.is_root_source()
+                    && declaration.line >= tail_line
+            }
+            AstItem::FastBinding(binding) => {
+                binding.context == ParseContext::Schema
+                    && binding.span.is_root_source()
+                    && binding.line >= tail_line
+            }
+            AstItem::Constraint(declaration) => {
+                declaration.span.is_root_source() && declaration.line >= tail_line
+            }
+            AstItem::MissingPolicy(declaration) => {
+                declaration.span.is_root_source() && declaration.line >= tail_line
+            }
+            _ => false,
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let schema_count = items
+        .iter()
+        .filter(|item| matches!(item, AstItem::Schema(_)))
+        .count();
+    let schema_offset = program.schemas.len().checked_sub(schema_count)?;
+    let previous_tail = program.schemas.get(schema_offset..)?;
+    if schema_count == 0
+        || previous_tail
+            .iter()
+            .any(|schema| !schema.span.is_root_source())
+    {
+        return None;
+    }
+    let filtered = ParsedProgram {
+        lines: parsed.lines.clone(),
+        items,
+    };
+    let mut output = semantic::analyze(&filtered);
+    if !output.diagnostics.is_empty() || !output.inferred_declarations.is_empty() {
+        return None;
+    }
+    let schema_analysis = schema::analyze_schema(&filtered, None, &[]);
+    if !schema_analysis.diagnostics.is_empty()
+        || !schema_analysis.csv_promotions.is_empty()
+        || !schema_analysis.config_promotions.is_empty()
+        || schema_analysis.schemas.len() != previous_tail.len()
+    {
+        return None;
+    }
+    let records = IncrementalSchemaSemanticRecords {
+        expected_types: std::mem::take(&mut output.semantic_program.expected_types),
+        typed_bindings: std::mem::take(&mut output.semantic_program.typed_bindings),
+        hover_hints: std::mem::take(&mut output.semantic_program.hover_hints),
+        type_infos: std::mem::take(&mut output.semantic_program.type_infos),
+        unit_derivations: std::mem::take(&mut output.semantic_program.unit_derivations),
+    };
+    let last_line = parsed.lines.last()?.line;
+    incremental_schema_metadata_is_well_formed(
+        &schema_analysis.schemas,
+        &records,
+        tail_line,
+        last_line,
+    )?;
+
+    let empty = semantic::analyze(&ParsedProgram {
+        lines: Vec::new(),
+        items: Vec::new(),
+    })
+    .semantic_program;
+    output.semantic_program.axis_infos = empty.axis_infos.clone();
+    output.semantic_program.workflow = empty.workflow.clone();
+    if output.semantic_program != empty {
+        return None;
+    }
+    Some(RebuiltSchemaTailMetadata {
+        schema_offset,
+        schemas: schema_analysis.schemas,
+        records,
+    })
+}
+
+fn incremental_schema_metadata_is_well_formed(
+    schemas: &[SchemaInfo],
+    records: &IncrementalSchemaSemanticRecords,
+    first_line: usize,
+    last_line: usize,
+) -> Option<()> {
+    let column_count = schemas.iter().try_fold(0usize, |count, schema| {
+        count.checked_add(schema.columns.len())
+    })?;
+    if schemas.is_empty()
+        || !incremental_schema_records_have_count(records, column_count)
+        || schemas
+            .iter()
+            .map(|schema| schema.name.as_str())
+            .collect::<HashSet<_>>()
+            .len()
+            != schemas.len()
+    {
+        return None;
+    }
+
+    let source_id = SourceSpan::ROOT_SOURCE_ID;
+    let mut record_index = 0usize;
+    for (schema_index, schema) in schemas.iter().enumerate() {
+        let next_schema_line = schemas
+            .get(schema_index + 1)
+            .map(|schema| schema.line)
+            .unwrap_or(last_line.saturating_add(1));
+        let member_line_is_owned =
+            |line: usize| line > schema.line && line < next_schema_line && line <= last_line;
+        if schema.name.trim().is_empty()
+            || schema.span.source_id != source_id
+            || schema.span.start >= schema.span.end
+            || schema.line < first_line
+            || schema.line != schema.span.line
+            || next_schema_line <= schema.line
+            || schema.constraints.iter().any(|constraint| {
+                !member_line_is_owned(constraint.line)
+                    || !incremental_schema_constraint_ownership_matches(constraint, source_id)
+            })
+            || schema.missing_policies.iter().any(|policy| {
+                !member_line_is_owned(policy.line)
+                    || !incremental_missing_policy_ownership_matches(policy, source_id)
+            })
+        {
+            return None;
+        }
+
+        let mut column_names = HashSet::new();
+        for column in &schema.columns {
+            let expected = records.expected_types.get(record_index)?;
+            let typed = records.typed_bindings.get(record_index)?;
+            let hover = records.hover_hints.get(record_index)?;
+            let type_info = records.type_infos.get(record_index)?;
+            let derivation = records.unit_derivations.get(record_index)?;
+            if !column_names.insert(column.name.as_str())
+                || !member_line_is_owned(column.line)
+                || column.span.source_id != source_id
+                || column.span.start >= column.span.end
+                || column.line != column.span.line
+                || column.type_span.source_id != source_id
+                || column.type_span.line != column.line
+                || column.unit_span.is_some_and(|span| {
+                    span.source_id != source_id
+                        || span.line != column.line
+                        || span.start >= span.end
+                })
+                || expected.name != column.name
+                || expected.span != column.span
+                || expected.line != column.line
+                || expected.source != ExpectedTypeSource::PublicBoundary
+                || typed.name != column.name
+                || typed.span != column.span
+                || typed.line != column.line
+                || typed.is_top_level
+                || hover.name != column.name
+                || hover.span != column.span
+                || hover.line != column.line
+                || hover.column != hover.span.column
+                || type_info.name != column.name
+                || type_info.span != column.span
+                || type_info.line != column.line
+                || type_info.source != TypeInfoSource::PublicBoundary
+                || derivation.name != column.name
+                || derivation.line != column.line
+                || expected.quantity_kind != typed.semantic_type.quantity_kind
+                || hover.quantity_kind != typed.semantic_type.quantity_kind
+                || type_info.quantity_kind != typed.semantic_type.quantity_kind
+                || derivation.quantity_kind != typed.semantic_type.quantity_kind
+                || hover.display_unit != typed.semantic_type.display_unit
+                || type_info.display_unit != typed.semantic_type.display_unit
+                || derivation.display_unit != typed.semantic_type.display_unit
+                || type_info.canonical_unit != derivation.canonical_unit
+            {
+                return None;
+            }
+            record_index += 1;
+        }
+    }
+    (record_index == column_count).then_some(())
+}
+
+fn schema_tail_column_record_is_owned(
+    schemas: &[SchemaInfo],
+    name: &str,
+    span: SourceSpan,
+    line: usize,
+) -> bool {
+    schemas.iter().any(|schema| {
+        schema
+            .columns
+            .iter()
+            .any(|column| column.name == name && column.span == span && column.line == line)
+    })
+}
+
+fn schema_tail_unit_record_is_owned(schemas: &[SchemaInfo], name: &str, line: usize) -> bool {
+    schemas.iter().any(|schema| {
+        schema
+            .columns
+            .iter()
+            .any(|column| column.name == name && column.line == line)
+    })
+}
+
+fn schema_tail_records_match_derived(
+    program: &SemanticProgram,
+    rebuilt: &RebuiltSchemaTailMetadata,
+) -> bool {
+    let record_count = rebuilt
+        .schemas
+        .iter()
+        .map(|schema| schema.columns.len())
+        .sum::<usize>();
+    incremental_schema_records_have_count(&rebuilt.records, record_count)
+        && program
+            .expected_types
+            .iter()
+            .filter(|record| {
+                record.source == ExpectedTypeSource::PublicBoundary
+                    && schema_tail_column_record_is_owned(
+                        &rebuilt.schemas,
+                        &record.name,
+                        record.span,
+                        record.line,
+                    )
+            })
+            .count()
+            == record_count
+        && program
+            .typed_bindings
+            .iter()
+            .filter(|record| {
+                !record.is_top_level
+                    && schema_tail_column_record_is_owned(
+                        &rebuilt.schemas,
+                        &record.name,
+                        record.span,
+                        record.line,
+                    )
+            })
+            .count()
+            == record_count
+        && program
+            .hover_hints
+            .iter()
+            .filter(|record| {
+                schema_tail_column_record_is_owned(
+                    &rebuilt.schemas,
+                    &record.name,
+                    record.span,
+                    record.line,
+                )
+            })
+            .count()
+            == record_count
+        && program
+            .type_infos
+            .iter()
+            .filter(|record| {
+                record.source == TypeInfoSource::PublicBoundary
+                    && schema_tail_column_record_is_owned(
+                        &rebuilt.schemas,
+                        &record.name,
+                        record.span,
+                        record.line,
+                    )
+            })
+            .count()
+            == record_count
+        && program
+            .unit_derivations
+            .iter()
+            .filter(|record| {
+                schema_tail_unit_record_is_owned(&rebuilt.schemas, &record.name, record.line)
+            })
+            .count()
+            == record_count
+        && rebuilt
+            .records
+            .expected_types
+            .iter()
+            .all(|record| unique_record_index(&program.expected_types, record).is_some())
+        && rebuilt
+            .records
+            .typed_bindings
+            .iter()
+            .all(|record| unique_record_index(&program.typed_bindings, record).is_some())
+        && rebuilt
+            .records
+            .hover_hints
+            .iter()
+            .all(|record| unique_record_index(&program.hover_hints, record).is_some())
+        && rebuilt
+            .records
+            .type_infos
+            .iter()
+            .all(|record| unique_record_index(&program.type_infos, record).is_some())
+        && rebuilt
+            .records
+            .unit_derivations
+            .iter()
+            .all(|record| unique_record_index(&program.unit_derivations, record).is_some())
+}
+
+fn schema_tail_metadata_matches_derived(
+    program: &SemanticProgram,
+    rebuilt: &RebuiltSchemaTailMetadata,
+) -> bool {
+    program.schemas.get(rebuilt.schema_offset..) == Some(rebuilt.schemas.as_slice())
+        && schema_tail_records_match_derived(program, rebuilt)
+}
+
+fn schema_tail_contract_is_stable(previous: &SchemaInfo, source: &SchemaInfo) -> bool {
+    previous.name == source.name
+        && previous.columns.len() == source.columns.len()
+        && previous
+            .columns
+            .iter()
+            .zip(&source.columns)
+            .all(|(previous, source)| {
+                previous.name == source.name
+                    && previous.type_name == source.type_name
+                    && previous.unit == source.unit
+                    && previous.default_value == source.default_value
+                    && previous.is_index == source.is_index
+                    && previous.optional == source.optional
+            })
+        && previous.constraints.len() == source.constraints.len()
+        && previous
+            .constraints
+            .iter()
+            .zip(&source.constraints)
+            .all(|(previous, source)| previous.text == source.text)
+        && previous.missing_policies.len() == source.missing_policies.len()
+        && previous
+            .missing_policies
+            .iter()
+            .zip(&source.missing_policies)
+            .all(|(previous, source)| {
+                previous.column == source.column && previous.policy == source.policy
+            })
+}
+
+fn replace_schema_tail_metadata(
+    program: &mut SemanticProgram,
+    rebuilt: RebuiltSchemaTailMetadata,
+) -> Option<()> {
+    let previous_tail = program.schemas.get(rebuilt.schema_offset..)?;
+    if previous_tail.len() != rebuilt.schemas.len()
+        || previous_tail
+            .iter()
+            .any(|schema| !schema.span.is_root_source())
+        || !previous_tail
+            .iter()
+            .zip(&rebuilt.schemas)
+            .all(|(previous, source)| schema_tail_contract_is_stable(previous, source))
+        || !schema_tail_records_match_derived(program, &rebuilt)
+    {
+        return None;
+    }
+
+    for record in rebuilt.records.expected_types {
+        let index = unique_record_index(&program.expected_types, &record)?;
+        program.expected_types[index] = record;
+    }
+    for record in rebuilt.records.typed_bindings {
+        let index = unique_record_index(&program.typed_bindings, &record)?;
+        program.typed_bindings[index] = record;
+    }
+    for record in rebuilt.records.hover_hints {
+        let index = unique_record_index(&program.hover_hints, &record)?;
+        program.hover_hints[index] = record;
+    }
+    for record in rebuilt.records.type_infos {
+        let index = unique_record_index(&program.type_infos, &record)?;
+        program.type_infos[index] = record;
+    }
+    for record in rebuilt.records.unit_derivations {
+        let index = unique_record_index(&program.unit_derivations, &record)?;
+        program.unit_derivations[index] = record;
+    }
+    program
+        .schemas
+        .get_mut(rebuilt.schema_offset..)?
+        .clone_from_slice(&rebuilt.schemas);
+    Some(())
 }
 
 fn incremental_schema_constraint_ownership_matches(
@@ -21634,6 +22118,378 @@ factor = 0.5
         );
         assert_fresh_equivalent(&reused_schema, &fresh_schema, schema_source);
         assert_eq!(reused_schema.semantic_program.consts[0].line, 8);
+    }
+
+    #[test]
+    fn incrementally_rechecks_changed_blocks_before_unchanged_schema_tails() {
+        fn assert_fresh_equivalent(reused: &CheckReport, fresh: &CheckReport, source: &str) {
+            assert_eq!(reused.source_path, fresh.source_path);
+            assert_eq!(reused.source_files, fresh.source_files);
+            assert_eq!(reused.source_hash, fresh.source_hash);
+            assert_eq!(reused.source_lines, fresh.source_lines);
+            assert_eq!(reused.diagnostics, fresh.diagnostics);
+            assert_eq!(reused.inferred_declarations, fresh.inferred_declarations);
+            assert_eq!(reused.syntax_summary, fresh.syntax_summary);
+            assert_eq!(reused.semantic_program, fresh.semantic_program);
+            assert_eq!(
+                reused.quantity_completion_count,
+                fresh.quantity_completion_count
+            );
+            assert_eq!(reused.unit_info_count, fresh.unit_info_count);
+            assert_eq!(review_json(reused), review_json(fresh));
+            assert_eq!(
+                encode_bytecode(&build_bytecode_program(reused, source)),
+                encode_bytecode(&build_bytecode_program(fresh, source))
+            );
+        }
+
+        let previous_source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "schema SensorData {\n",
+            "    time: DateTime index\n",
+            "    value: Length [m]\n",
+            "    quality: Ratio [1] = 1\n",
+            "    constraints {\n",
+            "        time is monotonic\n",
+            "        value between 0 m and 10 m\n",
+            "    }\n",
+            "    missing {\n",
+            "        value: interpolate max_gap=5 min\n",
+            "        quality: error\n",
+            "    }\n",
+            "}\n",
+            "print \"schema tail ready\"\n",
+        );
+        let source = concat!(
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 12\n",
+            "\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "\n",
+            "schema SensorData {\n",
+            "    time: DateTime index\n",
+            "    value: Length [m]\n",
+            "    quality: Ratio [1] = 1\n",
+            "    constraints {\n",
+            "        time is monotonic\n",
+            "        value between 0 m and 10 m\n",
+            "    }\n",
+            "    missing {\n",
+            "        value: interpolate max_gap=5 min\n",
+            "        quality: error\n",
+            "    }\n",
+            "}\n",
+            "print \"schema tail ready\"\n",
+        );
+        let previous = check_source(
+            "incremental-sampling-schema-tail.eng",
+            previous_source,
+            &CheckOptions::default(),
+        );
+        assert!(
+            previous.diagnostics.is_empty(),
+            "unexpected previous diagnostics: {:#?}",
+            previous.diagnostics
+        );
+        let rebuilt = rebuild_schema_tail_metadata(
+            &parser::parse_source(previous_source),
+            &previous.semantic_program,
+            previous.semantic_program.schemas[0].line,
+        )
+        .expect("old-source schema metadata should rebuild exactly");
+        assert!(schema_tail_metadata_matches_derived(
+            &previous.semantic_program,
+            &rebuilt,
+        ));
+
+        let reused = recheck_sampling_block_incrementally(&previous, previous_source, source)
+            .expect("unchanged root schema tails should support checked rebuilding");
+        let fresh = check_source(
+            "incremental-sampling-schema-tail.eng",
+            source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused, &fresh, source);
+        assert_eq!(reused.semantic_program.schemas[0].line, 9);
+        assert_eq!(reused.semantic_program.schemas[0].columns[0].line, 10);
+        assert_eq!(reused.semantic_program.schemas[0].constraints[0].line, 14);
+        assert_eq!(
+            reused.semantic_program.schemas[0].missing_policies[0].line,
+            18
+        );
+        assert!(reused.semantic_program.schemas[0]
+            .constraints
+            .iter()
+            .all(|constraint| constraint.execution_plan.is_some()));
+        assert!(reused.semantic_program.schemas[0]
+            .missing_policies
+            .iter()
+            .all(|policy| policy.execution_plan.is_some()));
+
+        let same_width_source = previous_source.replacen("seed = 42", "seed = 84", 1);
+        let same_width_reused =
+            recheck_sampling_block_incrementally(&previous, previous_source, &same_width_source)
+                .expect("same-width sampling edits should preserve schema tails");
+        let same_width_fresh = check_source(
+            "incremental-sampling-schema-tail.eng",
+            &same_width_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&same_width_reused, &same_width_fresh, &same_width_source);
+
+        let changed_tail = source.replacen("10 m", "12 m", 1);
+        assert!(
+            recheck_sampling_block_incrementally(&previous, previous_source, &changed_tail)
+                .is_none(),
+            "changed schema tails must use full analysis"
+        );
+        let mut stale_schema = previous.clone();
+        stale_schema.semantic_program.schemas[0].constraints[0].execution_plan = None;
+        assert!(
+            recheck_sampling_block_incrementally(
+                &stale_schema,
+                previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "stale schema execution plans must reject same-width reuse"
+        );
+        let mut stale_missing_plan = previous.clone();
+        stale_missing_plan.semantic_program.schemas[0].missing_policies[0].execution_plan = None;
+        assert!(
+            recheck_sampling_block_incrementally(
+                &stale_missing_plan,
+                previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "stale missing-policy plans must reject same-width reuse"
+        );
+        let mut stale_parallel = previous.clone();
+        let value_line = stale_parallel.semantic_program.schemas[0].columns[1].line;
+        stale_parallel
+            .semantic_program
+            .type_infos
+            .iter_mut()
+            .find(|record| record.name == "value" && record.line == value_line)
+            .expect("schema column type info")
+            .canonical_unit = "s".to_owned();
+        assert!(
+            recheck_sampling_block_incrementally(
+                &stale_parallel,
+                previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "stale schema parallel metadata must reject same-width reuse"
+        );
+        let mut import_owned_schema = previous.clone();
+        import_owned_schema.semantic_program.schemas[0]
+            .span
+            .source_id = SourceSpan::ROOT_SOURCE_ID + 1;
+        assert!(
+            recheck_sampling_block_incrementally(
+                &import_owned_schema,
+                previous_source,
+                &same_width_source,
+            )
+            .is_none(),
+            "root schema tails with import-owned spans must retain full analysis"
+        );
+
+        let import_root = std::env::temp_dir().join(format!(
+            "eng_compiler_incremental_schema_tail_import_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&import_root);
+        std::fs::create_dir_all(&import_root)
+            .expect("schema-tail import fixture should be created");
+        std::fs::write(
+            import_root.join("shared.eng"),
+            concat!(
+                "schema ImportedData {\n",
+                "    imported_value: Length [m]\n",
+                "}\n",
+            ),
+        )
+        .expect("schema-tail import should be written");
+        let imported_previous_source = concat!(
+            "use \"shared.eng\"\n",
+            "designs = sample lhs\n",
+            "with {\n",
+            "    count = 4\n",
+            "    seed = 42\n",
+            "    load = uniform(1 kW, 2 kW)\n",
+            "}\n",
+            "schema LocalData {\n",
+            "    local_value: Length [m]\n",
+            "}\n",
+            "print \"imported schema prefix ready\"\n",
+        );
+        let imported_source = imported_previous_source.replacen("seed = 42", "seed = 84", 1);
+        let imported_path = import_root.join("main.eng");
+        let imported_previous = check_source(
+            &imported_path,
+            imported_previous_source,
+            &CheckOptions::default(),
+        );
+        let imported_reused = recheck_sampling_block_incrementally(
+            &imported_previous,
+            imported_previous_source,
+            &imported_source,
+        )
+        .expect("same-width edits should preserve an ordered imported-schema prefix");
+        let imported_fresh =
+            check_source(&imported_path, &imported_source, &CheckOptions::default());
+        assert_fresh_equivalent(&imported_reused, &imported_fresh, &imported_source);
+        assert_eq!(
+            imported_reused
+                .semantic_program
+                .schemas
+                .iter()
+                .map(|schema| schema.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ImportedData", "LocalData"]
+        );
+        assert!(!imported_reused.semantic_program.schemas[0]
+            .span
+            .is_root_source());
+        assert!(imported_reused.semantic_program.schemas[1]
+            .span
+            .is_root_source());
+        std::fs::remove_dir_all(&import_root)
+            .expect("schema-tail import fixture should be removed");
+
+        let previous_function_source = concat!(
+            "fn identity(value: Length [m]) -> Length [m] {\n",
+            "    result = value\n",
+            "    return result\n",
+            "}\n",
+            "schema FunctionTailData {\n",
+            "    value: Length [m]\n",
+            "    constraints {\n",
+            "        value >= 0 m\n",
+            "    }\n",
+            "}\n",
+            "print \"function schema tail ready\"\n",
+        );
+        let function_source = concat!(
+            "fn identity(value: Length [m]) -> Length [m] {\n",
+            "    adjusted = value\n",
+            "    result = adjusted\n",
+            "    return result\n",
+            "}\n",
+            "schema FunctionTailData {\n",
+            "    value: Length [m]\n",
+            "    constraints {\n",
+            "        value >= 0 m\n",
+            "    }\n",
+            "}\n",
+            "print \"function schema tail ready\"\n",
+        );
+        let previous_function = check_source(
+            "incremental-function-schema-tail.eng",
+            previous_function_source,
+            &CheckOptions::default(),
+        );
+        let reused_function = recheck_function_block_incrementally(
+            &previous_function,
+            previous_function_source,
+            function_source,
+        )
+        .expect("a stable changed function should preserve a later root schema");
+        let fresh_function = check_source(
+            "incremental-function-schema-tail.eng",
+            function_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused_function, &fresh_function, function_source);
+        assert_eq!(reused_function.semantic_program.schemas[0].line, 6);
+
+        let previous_schema_source = concat!(
+            "schema PrimaryData {\n",
+            "    primary: Length [m]\n",
+            "    constraints {\n",
+            "        primary >= 0 m\n",
+            "    }\n",
+            "}\n",
+            "schema SecondaryData {\n",
+            "    time: DateTime index\n",
+            "    secondary: Length [m]\n",
+            "    constraints {\n",
+            "        time is monotonic\n",
+            "        secondary between 0 m and 10 m\n",
+            "    }\n",
+            "    missing {\n",
+            "        secondary: interpolate max_gap=5 min\n",
+            "    }\n",
+            "}\n",
+            "print \"second schema tail ready\"\n",
+        );
+        let schema_source = concat!(
+            "schema PrimaryData {\n",
+            "    primary: Length [m]\n",
+            "    constraints {\n",
+            "        primary >= 0 m\n",
+            "        primary <= 10 m\n",
+            "    }\n",
+            "}\n",
+            "schema SecondaryData {\n",
+            "    time: DateTime index\n",
+            "    secondary: Length [m]\n",
+            "    constraints {\n",
+            "        time is monotonic\n",
+            "        secondary between 0 m and 10 m\n",
+            "    }\n",
+            "    missing {\n",
+            "        secondary: interpolate max_gap=5 min\n",
+            "    }\n",
+            "}\n",
+            "print \"second schema tail ready\"\n",
+        );
+        let previous_schema = check_source(
+            "incremental-schema-schema-tail.eng",
+            previous_schema_source,
+            &CheckOptions::default(),
+        );
+        let reused_schema = recheck_schema_block_incrementally(
+            &previous_schema,
+            previous_schema_source,
+            schema_source,
+        )
+        .expect("a stable changed schema should preserve a later root schema");
+        let fresh_schema = check_source(
+            "incremental-schema-schema-tail.eng",
+            schema_source,
+            &CheckOptions::default(),
+        );
+        assert_fresh_equivalent(&reused_schema, &fresh_schema, schema_source);
+        assert_eq!(
+            reused_schema
+                .semantic_program
+                .schemas
+                .iter()
+                .map(|schema| (schema.name.as_str(), schema.line))
+                .collect::<Vec<_>>(),
+            vec![("PrimaryData", 1), ("SecondaryData", 8)]
+        );
+        assert!(reused_schema.semantic_program.schemas[1]
+            .constraints
+            .iter()
+            .all(|constraint| constraint.execution_plan.is_some()));
+        assert!(reused_schema.semantic_program.schemas[1]
+            .missing_policies
+            .iter()
+            .all(|policy| policy.execution_plan.is_some()));
     }
 
     #[test]

@@ -39,10 +39,11 @@ embedding compiler logic in JavaScript.
   native workflow tail, including CSV/config promotions and native HTTP
   request/download, file-operation/process-run boundaries, and fully
   revalidated uncertainty, native test/expectation records, and rebuilt
-  root `const` plus expected/typed/hover/type/unit records, class/class-object,
-  root-domain, standalone state-space type, plus pure root-system, complete
-  state-space vector/operator, and root component template/instance/connection/
-  assembly metadata
+  root `const` plus expected/typed/hover/type/unit records, complete root schema/
+  column/constraint/missing-policy records, class/class-object, root-domain,
+  standalone state-space type, plus pure root-system, complete state-space
+  vector/operator, and root component template/instance/connection/assembly
+  metadata
 - quote/escape-aware call and workflow-option diagnostics, so commas, semicolons,
   parentheses, and arithmetic symbols inside strings do not become arguments,
   process `env` entries, or scalar operators
@@ -324,7 +325,12 @@ root top-level `const` tails are semantically rebuilt in source order with their
 complete `ConstInfo`, expected-type, typed-binding, hover, type-info, and
 unit-derivation records. Changed const text, stale primary or parallel records,
 and reports containing import-owned const metadata select full analysis.
-Unchanged
+Later root schemas are likewise regenerated with complete column/default data,
+typed constraint and missing-policy execution plans, and exact expected, typed,
+hover, type, and unit records for every column. A changed stable-contract schema
+can retain a later unchanged schema, and ordered imported-schema prefixes remain
+untouched. Changed tail text, stale plans or parallel records, duplicate schema
+names, and ambiguous root ownership select full analysis. Unchanged
 native HTTP request binding/URL spans and download URL/owner lines are included, with
 attached `with` and dependency metadata; unspanned query/header values and
 download targets remain eligible only while every outside line is byte-exact.
@@ -395,8 +401,9 @@ case/model/prediction/write/DB ownership. Variable-width method/count/seed/bound
 edits and token-free blank/comment insertion or removal inside the block
 validate and rebase supported root-source tail spans and line metadata. Root
 pure-function tails are reconstructed and revalidated even for same-width
-sampling edits; root const tails force the same old-report verification, so
-stale function or const metadata cannot bypass the check.
+sampling edits; root const and schema tails force the same old-report
+verification, so stale function, const, or schema metadata cannot bypass the
+check.
 Sampling line movement requires a root-only source registry. Remaining unsupported
 source-ranged tail families, static file imports during line movement,
 parameter-contract edits, changed workflow statements, diagnostics, or

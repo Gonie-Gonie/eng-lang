@@ -137,7 +137,11 @@ Editor
   declarations are likewise reanalyzed in source order. Their complete const,
   expected-type, typed-binding, hover, type-info, and unit-derivation records
   must match the prior report before the editor accepts rebuilt records at new
-  positions. This includes unchanged native
+  positions. Later root schemas are also rebuilt as complete schema/column,
+  typed constraint/missing-policy plan, and expected/typed/hover/type/unit
+  column records. This supports unchanged schema tails after function, schema,
+  or sampling edits, including a changed first schema before a later stable
+  schema; ordered imported-schema prefixes remain untouched. This includes unchanged native
   HTTP requests and downloads: their request binding, URL, and owner line metadata moves only
   after the old and new source slices match, and attached `with` options follow
   the same checked tail. Unchanged `copy`, `move`, `delete`, `mkdir`, and
@@ -186,15 +190,16 @@ Editor
   templates, parameters, inputs, ports, local expressions/equations, constructor
   instances/arguments, connections, and complete assembly graph metadata can
   move under the same exact reconstruction rule. Function tails force the same
-  old-report reconstruction even for same-width sampling edits; root const tails
-  force the same check. Root functions with ambiguous source ownership,
+  old-report reconstruction even for same-width sampling edits; root const and
+  root schema tails force the same check. Root functions or schemas with ambiguous source ownership,
   import-owned const/class/object/domain/state-space/component definitions,
-  changed or stale function/const/component tails, and sampling line movement
+  changed or stale function/const/schema/component tails, and sampling line movement
   with static file imports use full analysis.
   Redacted CLI
   values, runtime-dependent or invalid defaults,
   invalid returns, side effects, policies or nested blocks, functions outside
-  the verified later root-function tail, additional schemas, schema
+  the verified later root-function tail, additional changed schemas or schemas
+  outside the verified root tail, schema
   column-contract changes before workflow tails,
   changed function/schema/sampling workflow-tail text, function contract changes
   before a workflow tail, remaining unsupported source-ranged tail families, static-import
