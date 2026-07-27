@@ -15,7 +15,13 @@
       "state_space_rhs:ContinuousRoomStateSpace",
       "state_space_solver_step:ContinuousRoomStateSpace"
     ],
-    "result_contains": ["\"sim.T_air\"", "\"sim.T_wall\""]
+    "result_contains": [
+      "\"binding\": \"sim\"",
+      "\"state\": \"T_air\"",
+      "\"state\": \"T_wall\"",
+      "\"convergence_status\": \"fixed_step_completed\"",
+      "\"parse_failure_count\": 0"
+    ]
   },
   "timing": {
     "runtime_time": "measured by interpreter.runs[].elapsed_ms",
