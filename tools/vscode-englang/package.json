@@ -2,7 +2,7 @@
   "name": "englang",
   "displayName": "EngLang",
   "description": "EngLang editor tooling with diagnostics, hover, completion, and program execution.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "englang",
   "license": "MIT",
   "engines": {

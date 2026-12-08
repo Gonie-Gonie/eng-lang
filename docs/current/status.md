@@ -8,18 +8,18 @@ are summarized separately in [main_internal_status.md](main_internal_status.md).
 
 | Field | Value |
 |---|---|
-| Current public line | `v0.1.0` |
-| Active target | `v0.1.x` cleanup and scoped additions |
-| Workspace package version | `0.1.0` |
-| Release channel | initial portable package plus unreleased main work |
+| Current package line | `v0.2.0` |
+| Active target | `v0.2.0` consolidated research package |
+| Workspace package version | `0.2.0` |
+| Release channel | consolidated research package; publication state tracked separately |
 
-EngLang `v0.1.0` is the current published portable release. The GitHub Release
+EngLang `v0.2.0` is the current package version. The GitHub Release
 page and attached assets are audited in
 [release-state.md](../release/release-state.md).
 
 EngLang is a semantic engineering workflow language. It is not a complete
-engineering simulation solver. Later solver-centered commits on `main` are
-unreleased implementation work until a new package/tag is published.
+engineering simulation solver. Advanced solver-centered implementation tracks remain
+outside the stable public scope even when present in the package source.
 
 ## Product Statement
 

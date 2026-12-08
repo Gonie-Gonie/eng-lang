@@ -60,9 +60,9 @@ jobs:
         with:
           name: englang-windows-${{ env.RELEASE_TAG }}
           path: |
-            dist/englang-preview-v*-windows-x64.zip
-            dist/englang-preview-v*-windows-x64.zip.sha256
-            dist/englang-user-test-guide-v*.pdf
+            dist/englang-${{ env.RELEASE_TAG }}-windows-x64.zip
+            dist/englang-${{ env.RELEASE_TAG }}-windows-x64.zip.sha256
+            dist/englang-user-guide-${{ env.RELEASE_TAG }}.pdf
             dist/release-manifest.txt
           if-no-files-found: error
 
@@ -73,9 +73,9 @@ jobs:
           name: EngLang ${{ env.RELEASE_TAG }}
           body_path: build/release-notes.md
           files: |
-            dist/englang-preview-v*-windows-x64.zip
-            dist/englang-preview-v*-windows-x64.zip.sha256
-            dist/englang-user-test-guide-v*.pdf
+            dist/englang-${{ env.RELEASE_TAG }}-windows-x64.zip
+            dist/englang-${{ env.RELEASE_TAG }}-windows-x64.zip.sha256
+            dist/englang-user-guide-${{ env.RELEASE_TAG }}.pdf
             dist/release-manifest.txt
           fail_on_unmatched_files: true
           prerelease: ${{ contains(env.RELEASE_TAG, 'alpha') || contains(env.RELEASE_TAG, 'preview') || contains(env.RELEASE_TAG, 'beta') }}

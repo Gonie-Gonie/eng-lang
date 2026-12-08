@@ -5,10 +5,10 @@ It is intentionally short so agents do not need to load every planning file.
 
 ## Current Target
 
-- Current public line: `v0.1.0`
-- Active target: `v0.1.x` cleanup and scoped additions
-- Workspace package version: `0.1.0`
-- EngLang `v0.1.0` is an initial portable public package, not a general
+- Current package line: `v0.2.0`
+- Active target: `v0.2.0` consolidated research release
+- Workspace package version: `0.2.0`
+- EngLang `v0.2.0` is a consolidated portable research package, not a general
   engineering solver release.
 - The public package contract is the documented semantic workflow:
   typed data boundary, unit/quantity-aware TimeSeries work, report/review

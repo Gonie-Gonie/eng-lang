@@ -16,10 +16,10 @@ authoritative state layer.
 
 ## Current Public Package
 
-`v0.1.0` is the current published portable package line. It packages the
+`v0.2.0` is the consolidated portable package line. It packages the
 documented CLI/data/report workflow and curated user docs. It is not a general
-solver release, and it does not include every newer solver-centered change on
-`main`.
+solver release, and it does not promote every solver-centered change on
+`main` to stable support.
 
 Public package scope:
 

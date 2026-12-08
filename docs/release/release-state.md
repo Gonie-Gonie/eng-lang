@@ -1,13 +1,22 @@
 # Release State Audit
 
-Last checked: 2026-06-19, Asia/Seoul.
+Last checked: 2026-12-08, Asia/Seoul.
 
 This file records the release-publication state that should be true for the
 initial clean public package. It intentionally avoids treating historical tags,
 local readiness notes, or solver-centered internal fixtures as released product
 support.
 
-## Public Release Line
+## v0.2.0 Consolidated Package
+
+The package version is v0.2.0. Release publication and attached assets are
+verified on the exact GitHub Release page rather than inferred from Cargo's
+version or a tag. See [v0.2.0 release notes](v0.2.0.md).
+
+The following audit refers to the first public package, not the current
+development/package version.
+
+## v0.1.0 Historical Release
 
 `v0.1.0` is the only public release label for this cleanup.
 
@@ -33,7 +42,7 @@ Published timestamp:
 2026-06-18T09:34:34Z
 ```
 
-The tag and release assets point at commit `504f062`. Later solver-centered
+The initial tag and release assets point at commit `504f062`. Later solver-centered
 commits on `main` are unreleased implementation work until a new package/tag is
 published.
 
@@ -43,7 +52,7 @@ The repository previously had preview, alpha, stable, and patch tags such as
 `v0.1-preview`, `v0.7-alpha`, `v1.0-stable`, `v1.0.0`, `v1.0.1`, and `v1.0.2`.
 Those labels are historical readiness markers, not the clean public package line.
 
-For this release, remove those tags locally and remotely before publishing
+For the initial release, those historical tags were removed before publishing
 `v0.1.0`.
 
 ## Solver Claim Boundary

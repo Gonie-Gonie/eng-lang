@@ -1,6 +1,6 @@
 # Reviewability As A Language Feature
 
-Status: current public artifact family is stable for the v0.1.0 package scope.
+Status: current public artifact family is stable for the v0.2.0 package scope.
 `review.json.review_document`, `eng review <file.eng>`, and the IDE Review
 inspector are the first supported normalized Review IR slice. `eng review
 --against` and `eng review diff <old> <new>` emit the same CLI item-level

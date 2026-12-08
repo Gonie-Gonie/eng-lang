@@ -2870,7 +2870,7 @@ function Invoke-DocsCheck {
         (Join-Path $RepoRoot "docs\workflows\weather_api_to_standard_file.md"),
         (Join-Path $RepoRoot "docs\workflows\native_surrogate_case_workflow.md"),
         (Join-Path $RepoRoot "examples\workflows\01_weather_api_to_standard_file\README.md"),
-        (Join-Path $RepoRoot "docs\release\v0.1.0.md"),
+        (Join-Path $RepoRoot "docs\release\v0.2.0.md"),
         (Join-Path $RepoRoot "examples\workflows\02_native_surrogate_case_workflow\expected\review_summary.md")
     )
     Test-CurrentDocsImplementationWording -Paths @(

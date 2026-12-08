@@ -20,26 +20,26 @@ Before merging a development or release slice:
 [ ] Did docs/artifact/example checks pass in the dev environment?
 ```
 
-## v0.1.0 Public Package Gate
+## v0.2.0 Public Package Gate
 
-Before publishing or republishing `v0.1.0` assets:
+Before publishing or republishing `v0.2.0` assets:
 
 ```text
-[x] workspace package version is 0.1.0
-[x] public package label is v0.1.0
-[x] README, status, LLM context, release state, and release notes agree on v0.1.0
-[x] public package scope is documented separately from main-internal work
-[x] solver-heavy examples are not presented as first-user official workflows
-[x] advanced solver and internal fixtures stay outside the portable package examples
-[x] curated user guide focuses on semantic workflow, TimeSeries, reports, and IDE review
-[x] package assets use v0.1.0 names without preview labels
-[x] official examples and compatibility fixtures pass smoke checks
-[x] docs-check passes
-[x] artifacts-check passes
-[x] ide-check passes
-[x] lsp-check passes
-[x] package-smoke passes under a path with spaces and Korean characters
-[x] release-check passes
+[ ] workspace package version is 0.2.0
+[ ] public package label is v0.2.0
+[ ] README, status, LLM context, release state, and release notes agree on v0.2.0
+[ ] public package scope is documented separately from main-internal work
+[ ] solver-heavy examples are not presented as first-user official workflows
+[ ] advanced solver and internal fixtures stay outside the portable package examples
+[ ] curated user guide focuses on semantic workflow, TimeSeries, reports, and IDE review
+[ ] package assets use v0.2.0 names without preview labels
+[ ] official examples and compatibility fixtures pass smoke checks
+[ ] docs-check passes
+[ ] artifacts-check passes
+[ ] ide-check passes
+[ ] lsp-check passes
+[ ] package-smoke passes under a path with spaces and Korean characters
+[ ] release-check passes
 ```
 
 ## Local Verification

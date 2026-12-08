@@ -23,21 +23,21 @@ Do not call a tag-only state a published release.
 Current public release line:
 
 ```text
-v0.1.0
+v0.2.0
 ```
 
 Cargo uses the SemVer-compatible workspace package version:
 
 ```text
-0.1.0
+0.2.0
 ```
 
 Release assets use the public label:
 
 ```text
-dist\englang-v0.1.0-windows-x64.zip
-dist\englang-v0.1.0-windows-x64.zip.sha256
-dist\englang-user-guide-v0.1.0.pdf
+dist\englang-v0.2.0-windows-x64.zip
+dist\englang-v0.2.0-windows-x64.zip.sha256
+dist\englang-user-guide-v0.2.0.pdf
 dist\release-manifest.txt
 ```
 
@@ -79,7 +79,7 @@ stdlib/
 docs/EngLang_User_Guide.pdf
 docs/EngLang_Language_Grammar_Guide.pdf
 tools/vscode-englang/
-tools/englang-vscode-0.1.0.vsix
+tools/englang-vscode-0.2.0.vsix
 README.txt
 PACKAGE_ASSETS.txt
 ```
@@ -97,8 +97,8 @@ the full developer markdown tree.
 After `release-check` passes and the worktree is clean:
 
 ```bat
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 Do not reuse old preview, alpha, or high-numbered readiness tags for the current
@@ -106,14 +106,14 @@ public line.
 
 ## GitHub Release
 
-Use `docs\release\v0.1.0.md` as the public release note.
+Use `docs\release\v0.2.0.md` as the public release note.
 
 Attach:
 
 ```text
-dist\englang-v0.1.0-windows-x64.zip
-dist\englang-v0.1.0-windows-x64.zip.sha256
-dist\englang-user-guide-v0.1.0.pdf
+dist\englang-v0.2.0-windows-x64.zip
+dist\englang-v0.2.0-windows-x64.zip.sha256
+dist\englang-user-guide-v0.2.0.pdf
 dist\release-manifest.txt
 ```
 
@@ -138,5 +138,5 @@ Before publishing:
 [ ] official CSV, command where/with, and test/assert/golden examples run
 [ ] package docs folder contains curated PDFs only
 [ ] PACKAGE_ASSETS.txt documents official, compatibility, internal, and diagnostic examples
-[ ] release assets match v0.1.0 public labels
+[ ] release assets match v0.2.0 public labels
 ```

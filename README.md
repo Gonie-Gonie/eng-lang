@@ -11,13 +11,13 @@ unit-safe engineering computation that humans and LLMs can inspect.
 
 ## Status
 
-Current public line: `v0.1.0`
+Current package line: `v0.2.0`
 
-Active target: `v0.1.x` - repo cleanup and scoped additions
+Active target: `v0.2.0` - consolidated research release
 
-Workspace package version: `0.1.0`
+Workspace package version: `0.2.0`
 
-EngLang `0.1.0` is a clean initial portable release. The documented
+EngLang `0.2.0` consolidates the engineering workflow and review work developed after the initial portable release. The documented
 data-to-report workflow, artifact family, packaged runner, and native tester
 path are the public contract. Internal implementation tracks remain outside
 that contract unless a status document gives a narrow supported scope.
@@ -197,7 +197,7 @@ dist\main-standalone\run.bat
 popd
 ```
 
-`package` writes `dist\englang-v0.1.0-windows-x64.zip`, a matching `.sha256`
+`package` writes `dist\englang-v0.2.0-windows-x64.zip`, a matching `.sha256`
 file, and a curated PDF user guide. The portable package does not copy the full
 developer markdown documentation tree. `package-smoke` extracts that zip into a
 path with spaces and Korean characters, then runs the portable `eng.exe`,

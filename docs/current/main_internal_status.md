@@ -3,8 +3,8 @@
 This page summarizes implementation tracks on `main` that are useful for
 contributors but are not the first public package story.
 
-The public package line is still `v0.1.0`. Later work on `main` may be
-implemented and tested without being part of the published release assets.
+The package line is `v0.2.0`. Work included in the source may be
+implemented and tested without representing stable public support.
 
 ## Internal And Narrow Tracks
 

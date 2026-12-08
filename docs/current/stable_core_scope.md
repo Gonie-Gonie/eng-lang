@@ -1,10 +1,10 @@
 # Public Package Scope
 
-This file preserves the old stable-core link target, but the current published
-package line is `v0.1.0`. Public claims should be based on concrete package
+This file preserves the old stable-core link target, but the current
+package line is `v0.2.0`. Public claims should be based on concrete package
 scope and maturity status, not on old version ladders.
 
-`v0.1.0` is an initial portable release for the documented CLI/data/report
+`v0.2.0` is a consolidated portable research release for the documented CLI/data/report
 workflow. It is not a complete engineering simulation solver.
 
 ## Public Package Scope
@@ -58,7 +58,7 @@ breaking-change policy.
 ## Outside The Public Package Claim
 
 The repository may contain supported features or internal implementation tracks
-on `main` that are newer than the published `v0.1.0` assets:
+that are outside the stable public support contract:
 
 - General nonlinear/DAE simulation, broad behavior graph solving, broad
   adaptive solving, and general multi-state equation solving.

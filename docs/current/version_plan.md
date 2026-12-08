@@ -5,31 +5,28 @@ not use old milestone names as feature claims.
 
 ## Current Public Line
 
-The current published public line is:
+The current package line is:
 
 ```text
-v0.1.0
+v0.2.0
 ```
 
 Publication state is tracked in [release-state.md](../release/release-state.md).
-As of the latest audit, the GitHub Release page for `v0.1.0` exists and has the
-portable zip, checksum, user guide PDF, and release manifest attached. The tag
-points to the release commit recorded there; newer solver-centered work on
-`main` is not automatically part of those release assets.
+The initial v0.1.0 and subsequent v0.2.0 publication state are tracked in the release audit. Package inclusion does not promote internal features to stable support.
 
 ## Cargo Version
 
 Cargo uses the SemVer-compatible workspace package version:
 
 ```text
-0.1.0
+0.2.0
 ```
 
 Release assets use the public label:
 
 ```text
-englang-v0.1.0-windows-x64.zip
-englang-user-guide-v0.1.0.pdf
+englang-v0.2.0-windows-x64.zip
+englang-user-guide-v0.2.0.pdf
 ```
 
 ## Track Naming
